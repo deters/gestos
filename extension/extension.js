@@ -554,10 +554,14 @@ class WindowActions {
     }
 
     // A tiled window is watched, so that one that leaves its tile is found: apps can resize their
-    // windows themselves, or turn out bigger than they said they could get.
+    // windows themselves, or turn out bigger than they said they could get. One that's minimized
+    // stays tiled, but gives its tile to the others until it's back.
     _joinTiling(tiling, window, state) {
-        state.watchIds = ['position-changed', 'size-changed'].map(signal =>
-            window.connect(signal, () => this._onTileChanged(tiling, window)));
+        state.watchIds = [
+            ...['position-changed', 'size-changed'].map(signal =>
+                window.connect(signal, () => this._onTileChanged(tiling, window))),
+            window.connect('notify::minimized', () => this._layoutWhenReady(tiling)),
+        ];
         tiling.windows.set(window, state);
     }
 
@@ -612,7 +616,7 @@ class WindowActions {
     _layoutWhenReady(tiling) {
         this._stopWaiting(tiling);
         const waiting = [...tiling.windows.keys()]
-            .filter(window => !this._originals.get(window).rect);
+            .filter(window => !window.minimized && !this._originals.get(window).rect);
         if (waiting.length === 0) {
             this._layout(tiling);
             return;
@@ -652,10 +656,12 @@ class WindowActions {
     }
 
     // Plans the tiles of each monitor from the windows' original sizes, so the layout stays the same
-    // as windows join and leave.
+    // as windows join and leave. Minimized windows get no tile.
     _layout(tiling) {
         const monitors = new Map();
         for (const window of tiling.windows.keys()) {
+            if (window.minimized)
+                continue;
             const monitor = window.get_monitor();
             monitors.set(monitor, [...monitors.get(monitor) ?? [], window]);
         }
