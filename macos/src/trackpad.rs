@@ -215,7 +215,7 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
             recognizer.press();
             *state = Fingers::Drawing { recognizer, start: middle, screen, device };
             DRAWING.store(true, Ordering::Relaxed);
-            crate::app::hand_over(Drawing::Started(screen.0, screen.1));
+            crate::app::hand_over(Drawing::Started(screen.0, screen.1, true));
         }
         Fingers::Drawing { recognizer, start, screen, device: drawn_on } if *drawn_on == device => {
             if touching.len() == wanted {

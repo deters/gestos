@@ -92,7 +92,8 @@ extern "C" {
 /// What the main thread is told.
 #[derive(Debug)]
 pub enum Drawing {
-    Started(f64, f64),
+    /// Where it starts, and whether fingers on the trackpad draw it, rather than the mouse.
+    Started(f64, f64, bool),
     Moved(f64, f64),
     /// The path, and the modifiers held as it ended.
     Finished(Vec<Point2D>, Modifiers),
@@ -221,7 +222,7 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
             recognizer.set_y(at.y);
             recognizer.press();
             *tap = Some(Tap { recognizer, pressed_at: at, pressed_flags: unsafe { CGEventGetFlags(event) } });
-            crate::app::hand_over(Drawing::Started(at.x, at.y));
+            crate::app::hand_over(Drawing::Started(at.x, at.y, false));
             ptr::null_mut()
         }
         _ if kind == dragged => {

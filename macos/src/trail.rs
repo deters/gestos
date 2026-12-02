@@ -12,6 +12,32 @@ use std::cell::RefCell;
 
 const LINE_WIDTH: f64 = 4.0;
 
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGDisplayHideCursor(display: u32) -> i32;
+    fn CGDisplayShowCursor(display: u32) -> i32;
+    fn CGSMainConnectionID() -> i32;
+    // Private: macOS only lets the app in front hide the pointer, unless its connection to the
+    // window server says otherwise, as Cursorcerer's does. It's about Gestos's connection only.
+    fn CGSSetConnectionProperty(connection: i32, target: i32, key: *const std::ffi::c_void, value: *const std::ffi::c_void) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFBooleanTrue: *const std::ffi::c_void;
+}
+
+/// Lets Gestos hide the pointer while another app is in front, as gestures are drawn over it.
+fn allow_hiding_pointer() {
+    static ALLOWED: std::sync::Once = std::sync::Once::new();
+    ALLOWED.call_once(|| unsafe {
+        let key = objc2_foundation::NSString::from_str("SetsCursorInBackground");
+        let key = objc2::rc::Retained::as_ptr(&key) as *const std::ffi::c_void;
+        let connection = CGSMainConnectionID();
+        CGSSetConnectionProperty(connection, connection, key, kCFBooleanTrue);
+    });
+}
+
 define_class!(
     // SAFETY: NSView has no subclassing requirements, and TrailView doesn't implement Drop.
     #[unsafe(super(NSView, objc2_app_kit::NSResponder, objc2_foundation::NSObject))]
@@ -46,6 +72,11 @@ pub struct Trail {
     frame: NSRect,
     main_height: f64,
     pub shown: bool,
+    /// Whether the pointer is hidden, while a drawing moves, so only its trail is seen.
+    pointer_hidden: bool,
+    /// Whether the drawing is the trackpad's, where the pointer stays put while the trail moves
+    /// away from it, and is hidden. With the mouse, it's where the trail ends, and stays.
+    hides_pointer: bool,
 }
 
 /// All the screens together, and the main screen's height, which turns the top-left points of
@@ -92,7 +123,7 @@ impl Trail {
         let view = TrailView::alloc(mtm).set_ivars(RefCell::new(Vec::new()));
         let view: Retained<TrailView> = unsafe { msg_send![super(view), initWithFrame: frame] };
         window.setContentView(Some(&view));
-        Trail { window, view, frame, main_height, shown: false }
+        Trail { window, view, frame, main_height, shown: false, pointer_hidden: false, hides_pointer: false }
     }
 
     /// A point of a mouse event, from the top left of the main screen, in the view.
@@ -101,7 +132,8 @@ impl Trail {
     }
 
     /// Starts a path. The window is fitted to the screens first, as they may have changed.
-    pub fn start(&mut self, mtm: MainThreadMarker, x: f64, y: f64) {
+    pub fn start(&mut self, mtm: MainThreadMarker, x: f64, y: f64, hides_pointer: bool) {
+        self.hides_pointer = hides_pointer;
         let (frame, main_height) = screens(mtm);
         if frame != self.frame {
             self.frame = frame;
@@ -119,12 +151,22 @@ impl Trail {
         if !self.shown {
             return;
         }
+        // Hidden once the drawing moves, so a plain click doesn't make it flicker.
+        if self.hides_pointer && !self.pointer_hidden {
+            allow_hiding_pointer();
+            unsafe { CGDisplayHideCursor(0) };
+            self.pointer_hidden = true;
+        }
         let point = self.in_view(x, y);
         self.view.ivars().borrow_mut().push(point);
         self.view.setNeedsDisplay(true);
     }
 
     pub fn hide(&mut self) {
+        if self.pointer_hidden {
+            unsafe { CGDisplayShowCursor(0) };
+            self.pointer_hidden = false;
+        }
         self.view.ivars().borrow_mut().clear();
         self.window.orderOut(None);
         self.shown = false;

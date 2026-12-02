@@ -389,9 +389,9 @@ pub fn hand_over(drawing: Drawing) {
 
 fn on_drawing(state: &mut State, drawing: Drawing) {
     match drawing {
-        Drawing::Started(x, y) => {
+        Drawing::Started(x, y, on_trackpad) => {
             if state.gestures.show_path() {
-                state.trail.start(mtm(), x, y);
+                state.trail.start(mtm(), x, y, on_trackpad);
             }
         }
         Drawing::Moved(x, y) => state.trail.add(x, y),
