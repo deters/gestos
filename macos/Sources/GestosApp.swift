@@ -13,10 +13,33 @@ struct GestosApp: App {
             MenuContent()
                 .environmentObject(model)
         }
-        Settings {
-            SettingsView()
-                .environmentObject(model)
+    }
+}
+
+/// The Settings window, kept by the app rather than by SwiftUI, so that opening Gestos from
+/// Finder, Spotlight or Launchpad can show it: a menu bar icon alone is easy to miss, or hidden
+/// when the menu bar is full.
+final class SettingsWindow {
+    static let shared = SettingsWindow()
+    private var window: NSWindow?
+
+    func show() {
+        if window == nil {
+            let content = NSHostingController(rootView: SettingsView().environmentObject(GestosModel.shared))
+            content.sizingOptions = [.preferredContentSize]
+            let window = NSWindow(contentViewController: content)
+            window.title = "Gestos Settings"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.isReleasedWhenClosed = false
+            // Shown on the Space in use, even over an app in full screen, not on the Space it was
+            // last on.
+            window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            window.center()
+            self.window = window
         }
+        // Gestos has no Dock icon, so its window would otherwise open behind the app in front.
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -27,6 +50,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { GestosModel.shared.refresh() }
         }
         GestosModel.shared.refresh()
+        // Opened by the user, it shows its window; opened at login, it stays in the menu bar.
+        if !launchedAtLogin {
+            SettingsWindow.shared.show()
+        }
+    }
+
+    /// Opening Gestos while it runs, as from Finder, shows its window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        SettingsWindow.shared.show()
+        return false
+    }
+
+    private var launchedAtLogin: Bool {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        return event?.eventID == kAEOpenApplication
+            && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -138,7 +177,7 @@ struct MenuContent: View {
     }
 
     private var settingsButton: some View {
-        SettingsLink { Text("Settings…") }
+        Button("Settings…") { SettingsWindow.shared.show() }
             .keyboardShortcut(",")
     }
 }

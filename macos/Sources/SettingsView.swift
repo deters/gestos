@@ -78,8 +78,6 @@ struct SettingsView: View {
         .onAppear {
             model.refresh()
             loginItem.refresh()
-            // Gestos has no Dock icon, so its window would open behind the app in front.
-            NSApp.activate(ignoringOtherApps: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginItem.refresh()
