@@ -305,7 +305,7 @@ struct GesturesView: View {
         .onAppear {
             InstalledApps.share()
             model.changed()
-            BackKeys.install()
+            WindowKeys.install()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // The file may have been changed in an editor meanwhile.
@@ -314,30 +314,100 @@ struct GesturesView: View {
     }
 }
 
-/// Back a page, as Linux goes back with Escape, Alt+Left or the mouse's back button. On the Mac,
-/// ⌘[ is the Back shortcut, and Escape on the main page is left to its search.
-enum BackKeys {
+/// The Gestures window's keys, as the Linux app's: Back with Escape, ⌘[ (the Mac's Back, where
+/// Linux has Alt+Left) or the mouse's back button; ⌘F for the search, and typing anywhere on the
+/// main page goes to it; ⌘? for the Keyboard Shortcuts window; ⌘W closes a Gestos window. Gestos
+/// has no menu bar of its own, which would give it these otherwise.
+enum WindowKeys {
     private static var monitor: Any?
 
     static func install() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .otherMouseDown]) { event in
-            let model = GesturesWindowModel.shared
-            guard event.window?.identifier?.rawValue == "gestos.Gestures", model.flow == nil, !model.path.isEmpty else { return event }
-            let back: Bool
-            switch event.type {
-            case .keyDown:
-                let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                back = (event.keyCode == 53 && mods.isEmpty) || (event.keyCode == 33 && mods == .command)
-            case .otherMouseDown:
-                back = event.buttonNumber == 3
-            default:
-                back = false
-            }
-            guard back else { return event }
-            model.path.removeLast()
-            return nil
+            handle(event) ? nil : event
         }
+    }
+
+    private static func handle(_ event: NSEvent) -> Bool {
+        guard let window = event.window, window.isKeyWindow, window.attachedSheet == nil else { return false }
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let isGestos = window.identifier?.rawValue.hasPrefix("gestos.") == true
+        if event.type == .keyDown, mods == .command, event.keyCode == 13, isGestos {
+            window.performClose(nil)
+            return true
+        }
+        guard window.identifier?.rawValue == "gestos.Gestures" else { return false }
+        let model = GesturesWindowModel.shared
+        guard model.flow == nil else { return false }
+        if event.type == .otherMouseDown {
+            return event.buttonNumber == 3 && goBack()
+        }
+        switch (event.keyCode, mods) {
+        case (53, []) where !model.path.isEmpty, (33, .command):
+            return goBack()
+        case (3, .command):
+            focusSearch(in: window, typing: nil)
+            return true
+        case (44, [.command, .shift]):
+            AppWindow.shortcuts.show()
+            return true
+        default:
+            break
+        }
+        // Typing on the main page goes to its search, unless something else takes text.
+        let typing = window.firstResponder is NSText || window.firstResponder is NSTextView
+        if model.path.isEmpty, !typing, mods.subtracting(.shift).isEmpty,
+           let characters = event.characters, let first = characters.unicodeScalars.first,
+           !CharacterSet.controlCharacters.contains(first), first.value < 0xF700 {
+            focusSearch(in: window, typing: characters)
+            return true
+        }
+        return false
+    }
+
+    private static func goBack() -> Bool {
+        let model = GesturesWindowModel.shared
+        guard !model.path.isEmpty else { return false }
+        model.path.removeLast()
+        return true
+    }
+
+    private static func focusSearch(in window: NSWindow, typing: String?) {
+        let model = GesturesWindowModel.shared
+        if !model.path.isEmpty { model.path = [] }
+        if let typing { model.search += typing }
+        DispatchQueue.main.async {
+            guard let item = window.toolbar?.items.compactMap({ $0 as? NSSearchToolbarItem }).first else { return }
+            window.makeFirstResponder(item.searchField)
+            // After what's typed, rather than selecting it, so the next key adds to it.
+            let end = (item.searchField.stringValue as NSString).length
+            item.searchField.currentEditor()?.selectedRange = NSRange(location: end, length: 0)
+        }
+    }
+}
+
+/// The Keyboard Shortcuts window, as the Linux app's: the shortcuts of Gestos's own windows.
+struct ShortcutsView: View {
+    private let general: [(String, String)] = [
+        ("Search", "⌘F"),
+        ("Settings", "⌘,"),
+        ("Keyboard Shortcuts", "⌘?"),
+        ("Close Window", "⌘W"),
+    ]
+
+    var body: some View {
+        Form {
+            Section("General") {
+                ForEach(general, id: \.0) { name, keys in
+                    LabeledContent(name) {
+                        Text(keys).font(.body.monospaced()).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 340)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

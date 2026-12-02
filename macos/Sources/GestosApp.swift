@@ -23,6 +23,9 @@ final class AppWindow {
     static let gestures = AppWindow(title: "Gestures", resizable: true) {
         AnyView(GesturesView())
     }
+    static let shortcuts = AppWindow(title: "Keyboard Shortcuts", resizable: false) {
+        AnyView(ShortcutsView())
+    }
     static let settings = AppWindow(title: "Gestos Settings", resizable: false) {
         AnyView(SettingsView().environmentObject(GestosModel.shared))
     }
