@@ -87,6 +87,7 @@ struct GestureEditor: View {
     @State private var similar: String?
     @State private var redrawing = false
     @State private var editingCommand = false
+    @State private var recordingKeys = false
     @State private var problem: String?
 
     private var title: String {
@@ -102,78 +103,41 @@ struct GestureEditor: View {
                 .lineLimit(1)
                 .padding(.top, 16)
                 .padding(.horizontal)
-            Form {
-                if let info, info.ownName || info.detail == "command" || info.detail == "steps" {
-                    Section("Action Details") {
-                        if info.ownName {
-                            TextField("Name", text: $draft.name, prompt: Text(info.defaultName))
+            ScrollView {
+                // Laid out as the Linux editor: as wide as the Gestures window's lists, in the
+                // middle, what the action does first, then what triggers it.
+                Clamped {
+                    VStack(alignment: .leading, spacing: 12) {
+                        details
+                        trigger
+                        if info?.worksHere == false {
+                            Text("This action doesn't work on macOS.")
+                                .foregroundStyle(.secondary)
                         }
-                        if info.detail == "command" {
-                            LabeledContent("Command to Execute") {
-                                HStack {
-                                    Text(draft.detail.isEmpty ? "None" : draft.detail)
-                                        .font(.body.monospaced())
-                                        .foregroundStyle(draft.detail.isEmpty ? .tertiary : .primary)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                    Button("Edit Command…") { editingCommand = true }
-                                }
+                        if let problem {
+                            Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                        }
+                        if info?.customizable == true {
+                            // Optional, so it's a quiet button at the end, as on Linux.
+                            Button("Customize Action…", action: customize)
+                                .buttonStyle(.borderless)
+                                .frame(maxWidth: .infinity)
+                                .help("Make it an advanced action, to do more once the app is open")
+                        }
+                        if let id = draft.id {
+                            // Last, with room above it, as GNOME's apps place destructive buttons.
+                            Button("Delete Gesture", role: .destructive) {
+                                model.flow = nil
+                                model.delete(id)
                             }
-                        }
-                        if info.detail == "steps" {
-                            StepsEditor(text: $draft.detail)
-                        }
-                    }
-                }
-                if info?.customizable == true {
-                    Section {
-                        Button("Customize Action…", action: customize)
-                            .buttonStyle(.borderless)
                             .frame(maxWidth: .infinity)
-                            .help("Make it an advanced action, to do more once the app is open")
-                    }
-                }
-
-                Section("Trigger") {
-                    Button {
-                        redrawing = true
-                    } label: {
-                        DrawingThumbnail(points: draft.points, held: draft.held, apps: draft.apps, lineWidth: 3)
-                            .frame(height: 150)
-                            .frame(maxWidth: .infinity)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Record a New Gesture")
-                    .accessibilityLabel("Record a New Gesture")
-                    if let similar {
-                        Label("Very similar to “\(similar)”", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                    }
-                }
-
-                if info?.worksHere == false {
-                    Section {
-                        Label("This action doesn't work on macOS.", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if let problem {
-                    Section {
-                        Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red)
-                    }
-                }
-                if let id = draft.id {
-                    Section {
-                        Button("Delete Gesture", role: .destructive) {
-                            model.flow = nil
-                            model.delete(id)
+                            .padding(.top, 18)
                         }
-                        .frame(maxWidth: .infinity)
                     }
+                    .padding(.top, 18)
+                    .padding(.bottom, 24)
                 }
             }
-            .formStyle(.grouped)
 
             Divider()
             HStack {
@@ -187,8 +151,8 @@ struct GestureEditor: View {
             }
             .padding()
         }
-        .frame(width: 540)
-        .frame(minHeight: 420, idealHeight: 560)
+        .frame(width: 640)
+        .frame(minHeight: 480, idealHeight: 640)
         .onAppear(perform: refresh)
         .onChange(of: draft) { _, _ in refresh() }
         .sheet(isPresented: $redrawing) {
@@ -200,6 +164,14 @@ struct GestureEditor: View {
                 redrawing = false
             }
         }
+        .sheet(isPresented: $recordingKeys) {
+            ShortcutSheet(title: draft.title, keys: draft.detail) { keys in
+                draft.detail = keys
+                recordingKeys = false
+            } cancel: {
+                recordingKeys = false
+            }
+        }
         .sheet(isPresented: $editingCommand) {
             CommandSheet(command: draft.detail, variables: draft.variables) { command, variables in
                 draft.detail = command
@@ -207,6 +179,75 @@ struct GestureEditor: View {
                 editingCommand = false
             } cancel: {
                 editingCommand = false
+            }
+        }
+    }
+
+    /// What there is to fill in for the action: a name of its own, in a box of its own, as it
+    /// names the whole gesture, then its keys, command or steps.
+    @ViewBuilder private var details: some View {
+        if let info, info.ownName || info.detail != nil {
+            Heading("Action Details")
+            if info.ownName {
+                Boxed {
+                    SettingsRow(title: "Name") {
+                        TextField("Name", text: $draft.name, prompt: Text(info.defaultName))
+                            .labelsHidden()
+                            .frame(maxWidth: 300)
+                    }
+                }
+            }
+            switch info.detail {
+            case "keys":
+                Boxed {
+                    SettingsRow(title: "Shortcut") {
+                        Text(draft.detail.isEmpty ? "None" : shortcutLabel(draft.detail))
+                            .foregroundStyle(draft.detail.isEmpty ? .tertiary : .secondary)
+                        Button("Record…") { recordingKeys = true }
+                    }
+                }
+            case "command":
+                Boxed {
+                    SettingsRow(title: "Command to Execute") {
+                        Text(draft.detail.isEmpty ? "None" : draft.detail)
+                            .font(.body.monospaced())
+                            .foregroundStyle(draft.detail.isEmpty ? .tertiary : .secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Button("Edit Command…") { editingCommand = true }
+                    }
+                }
+            case "steps":
+                Boxed {
+                    StepsEditor(text: $draft.detail)
+                }
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    /// The drawing, with the keys to hold and the apps in its corner, twice as wide as tall, as on
+    /// Linux. Clicking it draws it again.
+    @ViewBuilder private var trigger: some View {
+        Heading("Trigger")
+        Boxed {
+            Button {
+                redrawing = true
+            } label: {
+                DrawingThumbnail(points: draft.points, held: draft.held, apps: draft.apps, lineWidth: 3)
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(2, contentMode: .fit)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Record a New Gesture")
+            .accessibilityLabel("Record a New Gesture")
+        }
+        if let similar {
+            WarningBox {
+                Text("Very similar to “\(similar)”")
             }
         }
     }

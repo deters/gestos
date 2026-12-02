@@ -554,48 +554,6 @@ struct PageView: View {
     }
 }
 
-/// The column the Linux app keeps its pages in, as its `adw::Clamp`: at most 500 wide, in the
-/// middle, with room on each side.
-struct Clamped<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        content
-            .frame(maxWidth: 500)
-            .padding(.horizontal, 24)
-            .frame(maxWidth: .infinity)
-    }
-}
-
-/// A list in a rounded box with lines between its rows, under its heading, as the Linux app's
-/// boxed lists, drawn as macOS draws its grouped lists.
-struct BoxedList<Item, Row: View>: View {
-    let heading: String?
-    let items: [Item]
-    @ViewBuilder let row: (Item) -> Row
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let heading {
-                Text(heading)
-                    .font(.headline)
-                    .padding(.top, 8)
-                    .padding(.bottom, 8)
-            }
-            VStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    if index > 0 {
-                        Divider().padding(.horizontal, 16)
-                    }
-                    row(item)
-                }
-            }
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
-        }
-    }
-}
-
 /// At the top of a category's or an app's page, so it's plain which it is: its icon, large, with
 /// its name.
 struct PageHeading: View {

@@ -108,6 +108,9 @@ struct StepsEditor: View {
     var body: some View {
         let steps = Steps.read(text)
         ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+            if index > 0 {
+                RowDivider()
+            }
             HStack(spacing: 10) {
                 Image(systemName: step.symbol).frame(width: 18).foregroundStyle(.secondary)
                 Text(step.kind).frame(width: 70, alignment: .leading)
@@ -120,6 +123,12 @@ struct StepsEditor: View {
                 Button { change(steps) { $0.remove(at: index) } } label: { Image(systemName: "minus.circle") }
                     .buttonStyle(.borderless).help("Remove")
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+        }
+        if !steps.isEmpty {
+            RowDivider()
         }
         HStack {
             Text(steps.isEmpty ? "No steps yet." : "")
@@ -135,6 +144,9 @@ struct StepsEditor: View {
             }
             .fixedSize()
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
         .sheet(isPresented: Binding(get: { recording != nil }, set: { if !$0 { recording = nil } })) {
             ShortcutSheet(title: "", keys: "") { keys in
                 if let index = recording {

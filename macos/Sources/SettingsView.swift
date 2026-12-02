@@ -15,148 +15,44 @@ struct SettingsView: View {
     /// What macOS does itself with the fingers that draw, which runs as well.
     @State private var trackpadConflicts: [TrackpadConflict] = []
     @State private var failure: String?
+    @State private var contentHeight: CGFloat = 600
 
     var body: some View {
-        Form {
-            if !model.trusted {
-                Section {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.title2)
-                            .foregroundStyle(.yellow)
-                        VStack(alignment: .leading, spacing: 4) {
+        ScrollView {
+            // Laid out as the Linux Preferences page: a column of groups, each a heading over a
+            // box of rows, with their controls at the end.
+            Clamped(width: 600, margin: 12) {
+                VStack(alignment: .leading, spacing: 24) {
+                    if !model.trusted {
+                        WarningBox {
                             Text("Gestos Needs Accessibility Access")
                                 .font(.headline)
                             Text("Gestures and window tiling need permission to control your computer.")
                                 .foregroundStyle(.secondary)
                             Button("Open Privacy & Security Settings…") { gestos_open_accessibility_settings() }
-                                .padding(.top, 4)
                         }
                     }
-                }
-            }
-
-            Section("Gestures") {
-                Toggle(isOn: Binding(get: { loginItem.enabled }, set: { loginItem.set($0) })) {
-                    Text("Start When I Log In")
-                    Text(loginItem.needsApproval ? "Allow Gestos in Login Items in System Settings" : "Start gestures automatically")
-                }
-                if loginItem.needsApproval {
-                    Button("Open Login Items Settings…") { SMAppService.openSystemSettingsLoginItems() }
-                }
-                if let problem = loginItem.problem {
-                    Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red)
-                }
-                LabeledContent {
-                    Picker("Draw With", selection: setting(\.drawButton)) {
-                        ForEach(drawButtons, id: \.1) { name, number in
-                            Text(name).tag(number)
-                        }
+                    gestures
+                    tiling
+                    yourGestures
+                    troubleshooting
+                    Button("About Gestos", action: showAbout)
+                        .buttonStyle(.borderless)
+                        .frame(maxWidth: .infinity)
+                    if let problem = model.problem {
+                        Label(problem, systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.red)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                } label: {
-                    Text("Draw With")
-                    Text("The mouse button that draws gestures")
                 }
-                LabeledContent {
-                    Picker("Draw With Fingers", selection: setting(\.trackpadFingers)) {
-                        Text("Off").tag(0)
-                        Text("Three").tag(3)
-                        Text("Four").tag(4)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                } label: {
-                    Text("Draw With Fingers")
-                    Text("Draw gestures on the trackpad, as with the mouse button")
-                }
-                if model.settings.trackpadFingers != 0 && !trackpadConflicts.isEmpty {
-                    TrackpadNote(fingers: model.settings.trackpadFingers, conflicts: trackpadConflicts)
-                }
-                // It's the right button that's held, so it only works while the right one draws.
-                Toggle(isOn: setting(\.overviewClick)) {
-                    Text("Show Overview With Both Buttons")
-                    Text("Hold right, then click left")
-                }
-                .disabled(model.settings.drawButton != 3)
-                Toggle(isOn: setting(\.showPath)) {
-                    Text("Show Gesture Path")
-                    Text("Draw each gesture on screen as you draw it")
-                }
-                Toggle(isOn: setting(\.hideGestures)) {
-                    Text("Hide Gesture List in the Main Page")
-                    Text("Show only the categories")
-                }
-            }
-
-            Section("Window Tiling") {
-                Toggle(isOn: setting(\.tileAutomatically)) {
-                    Text("Tile Automatically")
-                    Text("Tile every Space, also new ones")
-                }
-                LabeledContent {
-                    Stepper("\(model.settings.windowGap)", value: gap, in: 0...100)
-                } label: {
-                    Text("Window Gap")
-                    Text("Space around tiled windows")
-                }
-                LabeledContent {
-                    ShortcutRecorder()
-                } label: {
-                    Text("Keyboard Shortcut")
-                    Text("Switches tiling on and off")
-                }
-            }
-
-            Section("Your Gestures") {
-                LabeledContent {
-                    Button("Export…", action: export)
-                } label: {
-                    Text("Export Configuration")
-                    Text("Save your gestures to a YAML file")
-                }
-                LabeledContent {
-                    Button("Import…", action: chooseImport)
-                } label: {
-                    Text("Import Configuration")
-                    Text("Load gestures from a YAML file")
-                }
-                LabeledContent {
-                    Button("Remove All…") { confirming = .removeAll }
-                } label: {
-                    Text("Remove All Gestures")
-                    Text("Delete every gesture and start over")
-                }
-            }
-
-            Section("Troubleshooting") {
-                LabeledContent {
-                    Button("Create Report", action: createReport)
-                } label: {
-                    Text("Debugging Information")
-                    Text("Details about your setup for a bug report")
-                }
-            }
-
-            Section {
-                Button("About Gestos", action: showAbout)
-                    .buttonStyle(.borderless)
-                    .frame(maxWidth: .infinity)
-            }
-
-            if let problem = model.problem {
-                Section {
-                    Label(problem, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.red)
-                }
+                .padding(.vertical, 24)
+                .background(GeometryReader { geometry in
+                    Color.clear.preference(key: ContentHeight.self, value: geometry.size.height)
+                })
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 560)
-        .fixedSize(horizontal: false, vertical: true)
+        // As tall as what's in it, as the Linux Preferences open, up to most of the screen.
+        .onPreferenceChange(ContentHeight.self) { contentHeight = $0 }
+        .frame(width: 560, height: min(contentHeight, (NSScreen.main?.visibleFrame.height ?? 800) - 120))
         .onAppear {
             model.refresh()
             loginItem.refresh()
@@ -183,6 +79,117 @@ struct SettingsView: View {
             Button("OK") { failure = nil }
         } message: {
             Text(failure ?? "")
+        }
+    }
+
+    private var gestures: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Heading("Gestures")
+            Boxed {
+                SettingsRow(title: "Start When I Log In",
+                            subtitle: loginItem.needsApproval ? "Allow Gestos in Login Items in System Settings" : "Start gestures automatically") {
+                    if loginItem.needsApproval {
+                        Button("Open Login Items Settings…") { SMAppService.openSystemSettingsLoginItems() }
+                    }
+                    RowSwitch(label: "Start When I Log In", isOn: Binding(get: { loginItem.enabled }, set: { loginItem.set($0) }))
+                }
+                if let problem = loginItem.problem {
+                    Label(problem, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                }
+                RowDivider()
+                SettingsRow(title: "Draw With", subtitle: "The mouse button that draws gestures") {
+                    Picker("Draw With", selection: setting(\.drawButton)) {
+                        ForEach(drawButtons, id: \.1) { name, number in
+                            Text(name).tag(number)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                RowDivider()
+                SettingsRow(title: "Draw With Fingers", subtitle: "Draw gestures on the trackpad, as with the mouse button") {
+                    Picker("Draw With Fingers", selection: setting(\.trackpadFingers)) {
+                        Text("Off").tag(0)
+                        Text("Three").tag(3)
+                        Text("Four").tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                if model.settings.trackpadFingers != 0 && !trackpadConflicts.isEmpty {
+                    TrackpadNote(fingers: model.settings.trackpadFingers, conflicts: trackpadConflicts)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 12)
+                }
+                RowDivider()
+                // It's the right button that's held, so it only works while the right one draws.
+                SettingsRow(title: "Show Overview With Both Buttons", subtitle: "Hold right, then click left") {
+                    RowSwitch(label: "Show Overview With Both Buttons", isOn: setting(\.overviewClick))
+                }
+                .disabled(model.settings.drawButton != 3)
+                RowDivider()
+                SettingsRow(title: "Show Gesture Path", subtitle: "Draw each gesture on screen as you draw it") {
+                    RowSwitch(label: "Show Gesture Path", isOn: setting(\.showPath))
+                }
+                RowDivider()
+                SettingsRow(title: "Hide Gesture List in the Main Page", subtitle: "Show only the categories") {
+                    RowSwitch(label: "Hide Gesture List in the Main Page", isOn: setting(\.hideGestures))
+                }
+            }
+        }
+    }
+
+    private var tiling: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Heading("Window Tiling")
+            Boxed {
+                SettingsRow(title: "Tile Automatically", subtitle: "Tile every Space, also new ones") {
+                    RowSwitch(label: "Tile Automatically", isOn: setting(\.tileAutomatically))
+                }
+                RowDivider()
+                SettingsRow(title: "Window Gap", subtitle: "Space around tiled windows") {
+                    Stepper("\(model.settings.windowGap)", value: gap, in: 0...100)
+                }
+                RowDivider()
+                SettingsRow(title: "Keyboard Shortcut", subtitle: "Switches tiling on and off") {
+                    ShortcutRecorder()
+                }
+            }
+        }
+    }
+
+    private var yourGestures: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Heading("Your Gestures")
+            Boxed {
+                SettingsRow(title: "Export Configuration", subtitle: "Save your gestures to a YAML file") {
+                    Button("Export…", action: export)
+                }
+                RowDivider()
+                SettingsRow(title: "Import Configuration", subtitle: "Load gestures from a YAML file") {
+                    Button("Import…", action: chooseImport)
+                }
+                RowDivider()
+                SettingsRow(title: "Remove All Gestures", subtitle: "Delete every gesture and start over") {
+                    Button("Remove All…") { confirming = .removeAll }
+                }
+            }
+        }
+    }
+
+    private var troubleshooting: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Heading("Troubleshooting")
+            Boxed {
+                SettingsRow(title: "Debugging Information", subtitle: "Details about your setup for a bug report") {
+                    Button("Create Report", action: createReport)
+                }
+            }
         }
     }
 
@@ -274,6 +281,14 @@ struct SettingsView: View {
             .applicationName: "Gestos",
             .credits: NSAttributedString(string: "Mouse gestures for macOS\nby Lucas Augusto Deters"),
         ])
+    }
+}
+
+/// How tall the Settings' content is, which the window takes.
+private struct ContentHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 600
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
 
