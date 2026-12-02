@@ -126,8 +126,31 @@ impl From<StepFile> for KeyStep {
 
 /// The folders the templates that come with Gestos are read from: the system's, where Gestos
 /// installs them.
+#[cfg(target_os = "linux")]
 fn template_dirs() -> Vec<PathBuf> {
     gio::glib::system_data_dirs().into_iter().map(|dir| dir.join("gestos").join("action-templates")).collect()
+}
+
+/// On macOS, none are installed yet.
+#[cfg(not(target_os = "linux"))]
+fn template_dirs() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// Whether a program is in the PATH.
+#[cfg(target_os = "linux")]
+fn is_installed(program: &str) -> bool {
+    gio::glib::find_program_in_path(program).is_some()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_installed(program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(program))
+            .any(|file| file.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+    })
 }
 
 /// The user's own templates, each as its file's text, which their configuration keeps by ID. Set
@@ -381,7 +404,7 @@ impl ActionTemplate {
     pub fn missing_package(&self) -> Option<&str> {
         self.needs
             .iter()
-            .find(|need| gio::glib::find_program_in_path(&need.program).is_none())
+            .find(|need| !is_installed(&need.program))
             .map(|need| need.package.as_str())
     }
 
@@ -692,6 +715,8 @@ steps:
     }
 
     #[test]
+    // Some templates run programs macOS doesn't have, like sha256sum.
+    #[cfg_attr(not(target_os = "linux"), ignore = "uses Linux programs")]
     fn templates_show_their_results() {
         let dir = TempDir::new("results");
         dir.write("a.txt", "", 0o644);
@@ -708,7 +733,7 @@ steps:
     }
 
     fn installed(program: &str) -> bool {
-        gio::glib::find_program_in_path(program).is_some()
+        is_installed(program)
     }
 
     /// A PDF of some pages, made by Ghostscript.

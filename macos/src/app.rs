@@ -1,7 +1,10 @@
 //! The app around tiling: the menu bar icon, the shortcut, and telling tiling what happens to
 //! windows, all on the main thread.
 
+use crate::gestures::Gestures;
 use crate::hotkey::{self, Hotkey};
+use crate::mouse::Drawing;
+use crate::trail::Trail;
 use crate::layout::Rect;
 use crate::settings;
 use crate::tiling::{Change, Tiler};
@@ -33,6 +36,10 @@ struct State {
     trusted: bool,
     check_pending: bool,
     drag_pending: bool,
+    gestures: Gestures,
+    trail: Trail,
+    /// Whether the right button is caught, which needs the Accessibility permission.
+    tapping: bool,
     tile_item: Retained<NSMenuItem>,
     permission_item: Retained<NSMenuItem>,
     // Kept so they stay registered while the app runs.
@@ -99,6 +106,12 @@ define_class!(
         #[unsafe(method(toggleTiling:))]
         fn toggle_tiling(&self, _sender: Option<&AnyObject>) {
             toggle();
+        }
+
+        #[unsafe(method(openGestures:))]
+        fn open_gestures(&self, _sender: Option<&AnyObject>) {
+            crate::gestures::make_starter_file();
+            open_file(&crate::gestures::path());
         }
 
         #[unsafe(method(openSettings:))]
@@ -184,6 +197,7 @@ pub fn run() {
     menu.addItem(&permission_item);
     menu.addItem(&tile_item);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
+    menu.addItem(&menu_item("Open Gestures File", sel!(openGestures:), &target));
     menu.addItem(&menu_item("Open Settings File", sel!(openSettings:), &target));
     menu.addItem(&menu_item("Open Log", sel!(openLog:), &target));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -217,6 +231,9 @@ pub fn run() {
             hotkey: None,
             trusted,
             check_pending: false,
+            gestures: Gestures::new(),
+            trail: Trail::new(mtm),
+            tapping: false,
             drag_pending: false,
             tile_item,
             permission_item,
@@ -227,7 +244,9 @@ pub fn run() {
     });
 
     hotkey::when_pressed(toggle);
+    crate::gestures::make_starter_file();
     with_state(|state| {
+        start_tapping(state);
         register_shortcut(state, &settings::load().tile_shortcut);
         update_menu(state);
         sync_observers(state);
@@ -242,11 +261,77 @@ pub fn run() {
                 println!("gestos: {}", if trusted { "Gestos may control windows now." } else { "Gestos may no longer control windows." });
                 update_menu(state);
             }
+            start_tapping(state);
             sync_observers(state);
         })
     });
 
     app.run();
+}
+
+/// Catches the right button, once Gestos may.
+fn start_tapping(state: &mut State) {
+    if state.tapping || !state.trusted {
+        return;
+    }
+    match crate::mouse::start() {
+        Ok(()) => {
+            state.tapping = true;
+            println!("gestos: Gestures are drawn with the right button.");
+        }
+        Err(e) => eprintln!("gestos: {e}"),
+    }
+}
+
+type Work = Box<dyn FnOnce() + Send>;
+
+#[link(name = "System")]
+extern "C" {
+    static _dispatch_main_q: c_void;
+    fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+}
+
+extern "C" fn run_work(context: *mut c_void) {
+    let work = unsafe { Box::from_raw(context as *mut Work) };
+    work();
+}
+
+/// Runs something on the main thread, from any other.
+pub fn on_main(work: Work) {
+    let context = Box::into_raw(Box::new(work)) as *mut c_void;
+    unsafe { dispatch_async_f(&_dispatch_main_q as *const c_void, context, run_work) };
+}
+
+/// What the mouse tap saw, handed to the main thread, as it must answer at once.
+pub fn hand_over(drawing: Drawing) {
+    on_main(Box::new(move || with_state(|state| on_drawing(state, drawing))));
+}
+
+fn on_drawing(state: &mut State, drawing: Drawing) {
+    match drawing {
+        Drawing::Started(x, y) => {
+            if state.gestures.show_path() {
+                state.trail.start(mtm(), x, y);
+            }
+        }
+        Drawing::Moved(x, y) => state.trail.add(x, y),
+        Drawing::Cancelled => state.trail.hide(),
+        Drawing::Finished(points, modifiers) => {
+            state.trail.hide();
+            let app = NSWorkspace::sharedWorkspace()
+                .frontmostApplication()
+                .and_then(|app| app.bundleIdentifier())
+                .map(|id| id.to_string());
+            match state.gestures.find(&points, modifiers, app.as_deref()) {
+                Some(gesture) => {
+                    println!("gestos: \"{}\" in {}.", gesture.name, app.as_deref().unwrap_or("an unknown app"));
+                    let context = crate::actions::Context { gesture: gesture.name.clone(), app };
+                    crate::actions::run(gesture.actions.clone(), context);
+                }
+                None => println!("gestos: The drawing ({} points) matches no gesture.", points.len()),
+            }
+        }
+    }
 }
 
 fn register_shortcut(state: &mut State, text: &str) {
@@ -302,7 +387,7 @@ fn key_label(key_code: u32) -> Option<String> {
 }
 
 /// Switches tiling on or off. The settings are read again each time it's switched on.
-fn toggle() {
+pub fn toggle() {
     with_state(|state| {
         if !state.trusted {
             state.trusted = windows::is_trusted(true);

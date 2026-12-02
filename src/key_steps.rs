@@ -236,6 +236,7 @@ pub fn installed_apps() -> Vec<(String, String)> {
     APPS.get(read_installed_apps)
 }
 
+#[cfg(target_os = "linux")]
 fn read_installed_apps() -> Vec<(String, String)> {
     use gio::prelude::AppInfoExt;
     let apps = gio::AppInfo::all()
@@ -247,6 +248,12 @@ fn read_installed_apps() -> Vec<(String, String)> {
         })
         .collect();
     distinct_names(apps)
+}
+
+/// On macOS, apps aren't listed yet: gestures name them by bundle ID.
+#[cfg(not(target_os = "linux"))]
+fn read_installed_apps() -> Vec<(String, String)> {
+    Vec::new()
 }
 
 /// Gives apps that share a name, as file managers often call themselves "Files", the last part of
@@ -271,6 +278,7 @@ fn distinct_names(mut apps: Vec<(String, String)>) -> Vec<(String, String)> {
 }
 
 /// An app's name, as installed_apps has it, or its ID if it isn't installed.
+#[cfg(target_os = "linux")]
 pub fn app_name(id: &str) -> String {
     use gio::prelude::AppInfoExt;
     installed_apps()
@@ -282,6 +290,11 @@ pub fn app_name(id: &str) -> String {
                 .map(|info| info.display_name().to_string())
         })
         .unwrap_or_else(|| id.to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn app_name(id: &str) -> String {
+    id.to_string()
 }
 
 #[cfg(test)]

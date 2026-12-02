@@ -1,0 +1,176 @@
+//! The user's gestures, from the same `gestos.yaml` as on Linux, and finding the one drawn.
+
+use crate::config::{Configuration, Gesture};
+use crate::modifiers::Modifiers;
+use crate::protractor::{match_gesture_candidates, Point2D};
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+/// Gestures to start with, made when there's no file yet, so there's something to try.
+const STARTER_GESTURES: &str = r#"# Gestos gestures. Hold the right mouse button, draw, and let go.
+#
+# Each gesture has a path, "move", as points x,y, and what it does, "do". The format is the one
+# Gestos uses on Linux, and so are key names, like "do: keypress Super+T": Super is Command, and
+# Alt is Option. Save the file and the next gesture uses it.
+global:
+  Next Space:
+    move: "0,0 100,0"
+    do: workspace-right
+  Previous Space:
+    move: "100,0 0,0"
+    do: workspace-left
+  Mission Control:
+    move: "0,100 0,0"
+    do: show-overview
+  Minimize:
+    move: "0,0 0,100"
+    do: iconify
+  Close Window:
+    move: "0,0 0,100 100,100"
+    do: kill
+  Full Screen:
+    move: "0,0 100,0 100,100"
+    do: toggle-fullscreen
+  Tile Windows:
+    move: "0,100 0,0 100,0"
+    do: toggle-tile-windows
+  New Tab:
+    move: "0,100 50,0 100,100"
+    do: keypress Super+T
+  Terminal:
+    move: "0,0 0,100 100,100 100,0"
+    do: terminal
+"#;
+
+pub fn path() -> PathBuf {
+    crate::config::get_default_config_path()
+}
+
+/// Writes the starter gestures, unless there's a file already, which is the user's.
+pub fn make_starter_file() {
+    let path = path();
+    if path.exists() {
+        return;
+    }
+    let made = path.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&path, STARTER_GESTURES));
+    match made {
+        Ok(()) => println!("gestos: Made {} with gestures to start with.", path.display()),
+        Err(e) => eprintln!("gestos: Couldn't make {}: {e}", path.display()),
+    }
+}
+
+pub struct Gestures {
+    config: Option<Configuration>,
+    modified: Option<SystemTime>,
+}
+
+impl Gestures {
+    pub fn new() -> Self {
+        Gestures { config: None, modified: None }
+    }
+
+    /// Reads the file again when it's changed since it was read.
+    fn load(&mut self) {
+        let path = path();
+        let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if self.config.is_some() && modified == self.modified {
+            return;
+        }
+        self.modified = modified;
+        match Configuration::load_trusted(&path) {
+            Ok(config) => {
+                println!("gestos: Read {} gestures from {}.", config.gestures.len(), path.display());
+                self.config = Some(config);
+            }
+            Err(problem) => {
+                eprintln!("gestos: Couldn't read the gestures: {problem}");
+                self.config = None;
+            }
+        }
+    }
+
+    /// Whether the path is drawn as it's drawn.
+    pub fn show_path(&mut self) -> bool {
+        self.load();
+        self.config.as_ref().is_none_or(|config| config.show_path)
+    }
+
+    /// The gesture drawn, with the modifiers held, in the app in front. One made for that app is
+    /// an exception to those that work everywhere, as on Linux. Where a drawing is close to
+    /// several, the closest is taken, as the Mac has no chooser yet.
+    pub fn find(&mut self, points: &[Point2D], modifiers: Modifiers, app: Option<&str>) -> Option<Gesture> {
+        self.load();
+        let config = self.config.as_ref()?;
+        let templates: Vec<(String, Vec<Point2D>)> = config
+            .gestures
+            .iter()
+            .filter(|g| !g.is_deleted && g.modifiers == modifiers && g.works_in(app))
+            .map(|g| (g.name.clone(), g.points.clone()))
+            .collect();
+        let candidates: Vec<&Gesture> = match_gesture_candidates(points, &templates)
+            .iter()
+            .filter_map(|name| config.gestures.iter().find(|g| &g.name == name))
+            .collect();
+        if candidates.len() > 1 {
+            let names: Vec<&str> = candidates.iter().map(|g| g.name.as_str()).collect();
+            println!("gestos: The drawing is close to {}; taking the first.", names.join(", "));
+        }
+        let for_app = candidates.iter().find(|g| !g.apps.is_empty());
+        for_app.or(candidates.first()).map(|g| (*g).clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn starter() -> Configuration {
+        let dir = std::env::temp_dir().join(format!("gestos-starter-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("gestos.yaml");
+        std::fs::write(&file, STARTER_GESTURES).unwrap();
+        let config = Configuration::load_trusted(&file).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        config
+    }
+
+    #[test]
+    fn the_starter_gestures_all_do_something_on_macos() {
+        let config = starter();
+        assert_eq!(config.gestures.len(), 9);
+        for gesture in &config.gestures {
+            assert_eq!(gesture.actions.len(), 1, "{}", gesture.name);
+        }
+    }
+
+    #[test]
+    fn tells_the_starter_gestures_apart() {
+        let config = starter();
+        let templates: Vec<(String, Vec<Point2D>)> =
+            config.gestures.iter().map(|g| (g.name.clone(), g.points.clone())).collect();
+        for gesture in &config.gestures {
+            // Drawn bigger and a little off, as a hand would.
+            let drawn: Vec<Point2D> = gesture
+                .points
+                .iter()
+                .enumerate()
+                .map(|(i, p)| Point2D { x: p.x * 3.0 + 40.0 + (i % 2) as f64 * 4.0, y: p.y * 3.0 + 70.0 })
+                .collect();
+            let drawn = interpolate(&drawn);
+            let matched = match_gesture_candidates(&drawn, &templates);
+            assert_eq!(matched.first(), Some(&gesture.name), "{} matched {matched:?}", gesture.name);
+        }
+    }
+
+    /// Points every few pixels along a path, as a mouse gives them.
+    fn interpolate(corners: &[Point2D]) -> Vec<Point2D> {
+        let mut points = vec![corners[0]];
+        for pair in corners.windows(2) {
+            for step in 1..=20 {
+                let t = step as f64 / 20.0;
+                points.push(Point2D { x: pair[0].x + (pair[1].x - pair[0].x) * t, y: pair[0].y + (pair[1].y - pair[0].y) * t });
+            }
+        }
+        points
+    }
+}

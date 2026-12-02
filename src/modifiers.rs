@@ -42,6 +42,7 @@ impl Modifiers {
 
     /// The modifier keys held now, anywhere on the screen, on X11. GTK only follows them for the
     /// window with focus. None when the X server can't be asked.
+    #[cfg(target_os = "linux")]
     pub fn held_on_x11() -> Option<Self> {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::ConnectionExt;
@@ -293,6 +294,7 @@ mod tests {
 
     /// Run with an X server whose keys are held, as `DISPLAY=:1 HELD=ctrl+shift cargo test --
     /// --ignored held_on_x11`.
+    #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "needs an X server with keys held"]
     fn held_on_x11_says_the_keys_held() {

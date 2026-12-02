@@ -1,0 +1,132 @@
+//! The path of a gesture, drawn over every screen while it's drawn, in a window that lets the
+//! mouse through.
+
+use objc2::rc::Retained;
+use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
+use objc2_app_kit::{
+    NSBackingStoreType, NSBezierPath, NSColor, NSLineCapStyle, NSLineJoinStyle, NSScreen,
+    NSScreenSaverWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
+use std::cell::RefCell;
+
+const LINE_WIDTH: f64 = 4.0;
+
+define_class!(
+    // SAFETY: NSView has no subclassing requirements, and TrailView doesn't implement Drop.
+    #[unsafe(super(NSView, objc2_app_kit::NSResponder, objc2_foundation::NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "GestosTrailView"]
+    #[ivars = RefCell<Vec<NSPoint>>]
+    struct TrailView;
+
+    impl TrailView {
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            let points = self.ivars().borrow();
+            let Some(first) = points.first() else { return };
+            let path = NSBezierPath::bezierPath();
+            path.moveToPoint(*first);
+            for point in points.iter().skip(1) {
+                path.lineToPoint(*point);
+            }
+            path.setLineWidth(LINE_WIDTH);
+            path.setLineCapStyle(NSLineCapStyle::Round);
+            path.setLineJoinStyle(NSLineJoinStyle::Round);
+            NSColor::controlAccentColor().colorWithAlphaComponent(0.8).setStroke();
+            path.stroke();
+        }
+    }
+);
+
+pub struct Trail {
+    window: Retained<NSWindow>,
+    view: Retained<TrailView>,
+    /// The window's frame, as AppKit counts, from the bottom left of the main screen.
+    frame: NSRect,
+    main_height: f64,
+    pub shown: bool,
+}
+
+/// All the screens together, and the main screen's height, which turns the top-left points of
+/// mouse events into AppKit's.
+fn screens(mtm: MainThreadMarker) -> (NSRect, f64) {
+    let screens = NSScreen::screens(mtm);
+    let mut frames = screens.iter().map(|screen| screen.frame());
+    let Some(main) = frames.next() else { return (NSRect::ZERO, 0.0) };
+    let (mut left, mut bottom) = (main.origin.x, main.origin.y);
+    let (mut right, mut top) = (left + main.size.width, bottom + main.size.height);
+    for frame in frames {
+        left = left.min(frame.origin.x);
+        bottom = bottom.min(frame.origin.y);
+        right = right.max(frame.origin.x + frame.size.width);
+        top = top.max(frame.origin.y + frame.size.height);
+    }
+    (NSRect::new(NSPoint::new(left, bottom), NSSize::new(right - left, top - bottom)), main.size.height)
+}
+
+impl Trail {
+    pub fn new(mtm: MainThreadMarker) -> Self {
+        let (frame, main_height) = screens(mtm);
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                frame,
+                NSWindowStyleMask::Borderless,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setOpaque(false);
+        window.setBackgroundColor(Some(&NSColor::clearColor()));
+        window.setHasShadow(false);
+        window.setIgnoresMouseEvents(true);
+        window.setLevel(NSScreenSaverWindowLevel);
+        window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::Stationary
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::IgnoresCycle,
+        );
+        let view = TrailView::alloc(mtm).set_ivars(RefCell::new(Vec::new()));
+        let view: Retained<TrailView> = unsafe { msg_send![super(view), initWithFrame: frame] };
+        window.setContentView(Some(&view));
+        Trail { window, view, frame, main_height, shown: false }
+    }
+
+    /// A point of a mouse event, from the top left of the main screen, in the view.
+    fn in_view(&self, x: f64, y: f64) -> NSPoint {
+        NSPoint::new(x - self.frame.origin.x, self.main_height - y - self.frame.origin.y)
+    }
+
+    /// Starts a path. The window is fitted to the screens first, as they may have changed.
+    pub fn start(&mut self, mtm: MainThreadMarker, x: f64, y: f64) {
+        let (frame, main_height) = screens(mtm);
+        if frame != self.frame {
+            self.frame = frame;
+            self.main_height = main_height;
+            self.window.setFrame_display(frame, false);
+        }
+        let point = self.in_view(x, y);
+        *self.view.ivars().borrow_mut() = vec![point];
+        self.view.setNeedsDisplay(true);
+        self.window.orderFrontRegardless();
+        self.shown = true;
+    }
+
+    pub fn add(&mut self, x: f64, y: f64) {
+        if !self.shown {
+            return;
+        }
+        let point = self.in_view(x, y);
+        self.view.ivars().borrow_mut().push(point);
+        self.view.setNeedsDisplay(true);
+    }
+
+    pub fn hide(&mut self) {
+        self.view.ivars().borrow_mut().clear();
+        self.window.orderOut(None);
+        self.shown = false;
+    }
+}

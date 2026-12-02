@@ -246,9 +246,40 @@ pub fn uris(uri_list: &str) -> Vec<String> {
 
 /// The local paths of copied files. Those with none, like a folder on a server that isn't
 /// mounted, only have their URIs.
+#[cfg(target_os = "linux")]
 pub fn file_paths(uris: &[String]) -> Vec<PathBuf> {
     use gio::prelude::FileExt;
     uris.iter().filter_map(|uri| gio::File::for_uri(uri).path()).collect()
+}
+
+/// On macOS, only `file://` URIs on this computer have paths.
+#[cfg(not(target_os = "linux"))]
+pub fn file_paths(uris: &[String]) -> Vec<PathBuf> {
+    uris.iter()
+        .filter_map(|uri| uri.strip_prefix("file://"))
+        .map(|rest| rest.strip_prefix("localhost").unwrap_or(rest))
+        .filter(|path| path.starts_with('/'))
+        .filter_map(percent_decoded)
+        .map(PathBuf::from)
+        .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn percent_decoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = text.get(i + 1..i + 3)?;
+            decoded.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
 }
 
 /// The variables a command is given, by name. Those for a file manager's scripts are only there
@@ -292,12 +323,19 @@ pub fn clipboard_reader(is_x11: bool) -> (&'static str, &'static str) {
 }
 
 /// The package to install for commands to get what's copied, if it isn't installed.
+#[cfg(target_os = "linux")]
 pub fn missing_clipboard_reader() -> Option<&'static str> {
     if crate::config::get_environment_suffix() == Some("gnome") {
         return None;
     }
     let (program, package) = clipboard_reader(crate::active_app::is_x11_session());
     (!crate::wayland::is_installed(program)).then_some(package)
+}
+
+/// macOS always has `pbpaste`.
+#[cfg(not(target_os = "linux"))]
+pub fn missing_clipboard_reader() -> Option<&'static str> {
+    None
 }
 
 /// Whether a variable is too big to give a command, which then wouldn't start at all.

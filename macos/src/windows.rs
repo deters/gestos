@@ -85,6 +85,9 @@ extern "C" {
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> u8;
     static kAXTrustedCheckOptionPrompt: CFStringRef;
     fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
+    fn AXUIElementCreateSystemWide() -> AXUIElementRef;
+    fn AXUIElementPerformAction(element: AXUIElementRef, action: CFStringRef) -> AXError;
+    fn AXUIElementGetTypeID() -> usize;
     fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: *mut CFTypeRef) -> AXError;
     fn AXUIElementSetAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: CFTypeRef) -> AXError;
     fn AXUIElementIsAttributeSettable(element: AXUIElementRef, attribute: CFStringRef, settable: *mut u8) -> AXError;
@@ -296,6 +299,27 @@ impl Element {
         moved && sized
     }
 
+    /// An element another one points to, like an app's focused window, or a window's buttons.
+    pub fn child(&self, name: &str) -> Option<Element> {
+        let value = self.attribute(name)?;
+        (unsafe { CFGetTypeID(value.0) == AXUIElementGetTypeID() }).then(|| Element::retained(value.0))
+    }
+
+    /// Does what the element does when clicked, like a window's close button.
+    pub fn press(&self) -> bool {
+        let action = CfString::new("AXPress");
+        unsafe { AXUIElementPerformAction(self.0, action.0) == AX_SUCCESS }
+    }
+
+    pub fn raise(&self) -> bool {
+        let action = CfString::new("AXRaise");
+        unsafe { AXUIElementPerformAction(self.0, action.0) == AX_SUCCESS }
+    }
+
+    pub fn set_full_screen(&self, full: bool) -> bool {
+        self.set_attribute("AXFullScreen", unsafe { if full { kCFBooleanTrue } else { kCFBooleanFalse } })
+    }
+
     pub fn is_minimized(&self) -> bool {
         self.flag("AXMinimized")
     }
@@ -322,6 +346,13 @@ impl Element {
             && self.is_settable("AXPosition")
             && self.is_settable("AXSize")
     }
+}
+
+/// The window with focus, in the app in front.
+pub fn focused_window() -> Option<Element> {
+    let system = Element(unsafe { AXUIElementCreateSystemWide() });
+    unsafe { AXUIElementSetMessagingTimeout(system.0, 1.0) };
+    system.child("AXFocusedApplication")?.child("AXFocusedWindow")
 }
 
 /// A window on screen, as the window server lists it.
