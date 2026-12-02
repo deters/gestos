@@ -42,6 +42,20 @@ global:
     do: terminal
 "#;
 
+/// The button that draws when none is chosen: the right one, numbered as on Linux.
+pub const DEFAULT_BUTTON: i32 = 3;
+
+/// The buttons that can draw, as Linux names and numbers them.
+pub const DRAW_BUTTONS: [(&str, i32); 4] = [("Right", 3), ("Middle", 2), ("Back", 8), ("Forward", 9)];
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GestureOptions {
+    pub show_path: bool,
+    pub draw_button: i32,
+    pub overview_click: bool,
+    pub hide_gestures: bool,
+}
+
 pub fn path() -> PathBuf {
     crate::config::get_default_config_path()
 }
@@ -70,7 +84,9 @@ impl Gestures {
     }
 
     /// Reads the file again when it's changed since it was read.
-    fn load(&mut self) {
+    /// Reads the file again when it's changed since it was read, and has the mouse draw as it
+    /// says.
+    pub fn load(&mut self) {
         let path = path();
         let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         if self.config.is_some() && modified == self.modified {
@@ -80,6 +96,7 @@ impl Gestures {
         match Configuration::load_trusted(&path) {
             Ok(config) => {
                 println!("gestos: Read {} gestures from {}.", config.gestures.len(), path.display());
+                crate::mouse::set_options(config.button.unwrap_or(DEFAULT_BUTTON), config.overview_click);
                 self.config = Some(config);
             }
             Err(problem) => {
@@ -91,19 +108,41 @@ impl Gestures {
 
     /// Whether the path is drawn as it's drawn.
     pub fn show_path(&mut self) -> bool {
-        self.load();
-        self.config.as_ref().is_none_or(|config| config.show_path)
+        self.options().show_path
     }
 
-    /// Draws the path or not, saved in the gestures' file, where Linux keeps it too.
-    pub fn set_show_path(&mut self, show: bool) -> Result<(), String> {
+    /// The settings kept in the gestures' file, as Linux keeps them there.
+    pub fn options(&mut self) -> GestureOptions {
         self.load();
-        let config = self.config.as_mut().ok_or("The gestures' file can't be read, so the setting can't be saved in it")?;
-        if config.show_path == show {
+        match &self.config {
+            Some(config) => GestureOptions {
+                show_path: config.show_path,
+                draw_button: config.button.unwrap_or(DEFAULT_BUTTON),
+                overview_click: config.overview_click,
+                hide_gestures: config.hide_gestures,
+            },
+            None => GestureOptions { show_path: true, draw_button: DEFAULT_BUTTON, overview_click: false, hide_gestures: false },
+        }
+    }
+
+    /// Saves the settings kept in the gestures' file, when they've changed.
+    pub fn set_options(&mut self, options: &GestureOptions) -> Result<(), String> {
+        self.load();
+        let config = self.config.as_mut().ok_or("The gestures' file can't be read, so the settings can't be saved in it")?;
+        let button = (options.draw_button != DEFAULT_BUTTON).then_some(options.draw_button);
+        if config.show_path == options.show_path
+            && config.button == button
+            && config.overview_click == options.overview_click
+            && config.hide_gestures == options.hide_gestures
+        {
             return Ok(());
         }
-        config.show_path = show;
+        config.show_path = options.show_path;
+        config.button = button;
+        config.overview_click = options.overview_click;
+        config.hide_gestures = options.hide_gestures;
         config.save_to_file().map_err(|e| format!("Couldn't save the gestures' file: {e}"))?;
+        crate::mouse::set_options(options.draw_button, options.overview_click);
         self.modified = std::fs::metadata(path()).and_then(|m| m.modified()).ok();
         Ok(())
     }

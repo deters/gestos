@@ -10,6 +10,7 @@ mod editing;
 mod ffi;
 mod gestures;
 mod hotkey;
+mod housekeeping;
 mod keycodes;
 mod mouse;
 mod trail;

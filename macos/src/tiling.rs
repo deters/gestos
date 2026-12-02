@@ -106,8 +106,11 @@ impl Tiler {
         let on_screen = windows::on_screen();
         let mut apps: HashMap<i32, Vec<Element>> = HashMap::new();
         let mut joined = 0;
+        let own = std::process::id() as i32;
         for window in on_screen.iter().rev() {
-            if self.is_tracked(window.id) {
+            // Gestos's own windows aren't tiled: asking itself about them, from the thread that
+            // would answer, would only wait.
+            if self.is_tracked(window.id) || window.pid == own {
                 continue;
             }
             let elements = apps.entry(window.pid).or_insert_with(|| Element::app(window.pid).windows());

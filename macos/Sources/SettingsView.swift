@@ -3,9 +3,16 @@
 import ServiceManagement
 import SwiftUI
 
+/// The buttons that can draw, as Linux names and numbers them.
+let drawButtons: [(String, Int)] = [("Right", 3), ("Middle", 2), ("Back", 8), ("Forward", 9)]
+
+/// The Settings window, as the Linux Preferences lay it out, with what only the Mac has: the
+/// Accessibility permission, and the shortcut that switches tiling.
 struct SettingsView: View {
     @EnvironmentObject private var model: GestosModel
     @StateObject private var loginItem = LoginItem()
+    @State private var confirming: Confirmation?
+    @State private var failure: String?
 
     var body: some View {
         Form {
@@ -27,42 +34,95 @@ struct SettingsView: View {
                 }
             }
 
-            Section {
+            Section("Gestures") {
+                Toggle(isOn: Binding(get: { loginItem.enabled }, set: { loginItem.set($0) })) {
+                    Text("Start When I Log In")
+                    Text(loginItem.needsApproval ? "Allow Gestos in Login Items in System Settings" : "Start gestures automatically")
+                }
+                if loginItem.needsApproval {
+                    Button("Open Login Items Settings…") { SMAppService.openSystemSettingsLoginItems() }
+                }
+                if let problem = loginItem.problem {
+                    Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                }
+                LabeledContent {
+                    Picker("Draw With", selection: setting(\.drawButton)) {
+                        ForEach(drawButtons, id: \.1) { name, number in
+                            Text(name).tag(number)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                } label: {
+                    Text("Draw With")
+                    Text("The mouse button that draws gestures")
+                }
+                // It's the right button that's held, so it only works while the right one draws.
+                Toggle(isOn: setting(\.overviewClick)) {
+                    Text("Show Overview With Both Buttons")
+                    Text("Hold right, then click left")
+                }
+                .disabled(model.settings.drawButton != 3)
                 Toggle(isOn: setting(\.showPath)) {
                     Text("Show Gesture Path")
-                    Text("Draws the path on the screen as you draw a gesture.")
+                    Text("Draw each gesture on screen as you draw it")
                 }
-                LabeledContent("Gestures") {
-                    Button("Edit Gestures File…") { gestos_open_gestures_file() }
+                Toggle(isOn: setting(\.hideGestures)) {
+                    Text("Hide Gesture List in the Main Page")
+                    Text("Show only the categories")
                 }
-            } header: {
-                Text("Gestures")
-            } footer: {
-                Text("Hold the right mouse button and draw. A quick right click still opens menus.")
-                    .foregroundStyle(.secondary)
             }
 
             Section("Window Tiling") {
-                LabeledContent("Space Between Windows") {
-                    Stepper("\(model.settings.windowGap) pt", value: gap, in: 0...100, step: 2)
+                LabeledContent {
+                    Stepper("\(model.settings.windowGap)", value: gap, in: 0...100)
+                } label: {
+                    Text("Window Gap")
+                    Text("Space around tiled windows")
                 }
-                LabeledContent("Keyboard Shortcut") {
+                LabeledContent {
                     ShortcutRecorder()
+                } label: {
+                    Text("Keyboard Shortcut")
+                    Text("Switches tiling on and off")
                 }
             }
 
-            Section("General") {
-                Toggle("Open at Login", isOn: Binding(get: { loginItem.enabled }, set: { loginItem.set($0) }))
-                if loginItem.needsApproval {
-                    LabeledContent("Gestos needs your approval to open at login.") {
-                        Button("Open Login Items Settings…") { SMAppService.openSystemSettingsLoginItems() }
-                    }
-                    .foregroundStyle(.secondary)
+            Section("Your Gestures") {
+                LabeledContent {
+                    Button("Export…", action: export)
+                } label: {
+                    Text("Export Configuration")
+                    Text("Save your gestures to a YAML file")
                 }
-                if let problem = loginItem.problem {
-                    Label(problem, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.red)
+                LabeledContent {
+                    Button("Import…", action: chooseImport)
+                } label: {
+                    Text("Import Configuration")
+                    Text("Load gestures from a YAML file")
                 }
+                LabeledContent {
+                    Button("Remove All…") { confirming = .removeAll }
+                } label: {
+                    Text("Remove All Gestures")
+                    Text("Delete every gesture and start over")
+                }
+            }
+
+            Section("Troubleshooting") {
+                LabeledContent {
+                    Button("Create Report", action: createReport)
+                } label: {
+                    Text("Debugging Information")
+                    Text("Details about your setup for a bug report")
+                }
+            }
+
+            Section {
+                Button("About Gestos", action: showAbout)
+                    .buttonStyle(.borderless)
+                    .frame(maxWidth: .infinity)
             }
 
             if let problem = model.problem {
@@ -73,7 +133,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
+        .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             model.refresh()
@@ -82,15 +142,32 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginItem.refresh()
         }
+        .alert(confirming?.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { confirmation in
+            Button("Cancel", role: .cancel) { confirming = nil }
+            switch confirmation {
+            case .importFile(let path, _):
+                Button("Import") { importFile(path) }
+            case .removeAll:
+                Button("Remove All", role: .destructive, action: removeAll)
+            }
+        } message: { confirmation in
+            Text(confirmation.message)
+        }
+        .alert("Something Went Wrong", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK") { failure = nil }
+        } message: {
+            Text(failure ?? "")
+        }
     }
 
-    private func setting(_ field: WritableKeyPath<GestosSettings, Bool>) -> Binding<Bool> {
+    private func setting<T>(_ field: WritableKeyPath<GestosSettings, T>) -> Binding<T> {
         Binding(
             get: { model.settings[keyPath: field] },
             set: { value in
                 var changed = model.settings
                 changed[keyPath: field] = value
                 model.save(changed)
+                GesturesWindowModel.shared.changed()
             }
         )
     }
@@ -104,6 +181,97 @@ struct SettingsView: View {
                 model.save(changed)
             }
         )
+    }
+
+    private func export() {
+        let panel = NSSavePanel()
+        panel.title = "Export Configuration"
+        panel.allowedContentTypes = [.yaml]
+        panel.nameFieldStringValue = taken(gestos_export_name()) ?? "Gestos.yaml"
+        panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if case .failure(let problem) = url.path.withCString({ answer(gestos_export_gestures($0), as: Bool.self) }) {
+            failure = problem
+        }
+    }
+
+    private func chooseImport() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Configuration"
+        panel.allowedContentTypes = [.yaml]
+        panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        // A file from someone else can run anything as this user, so what it runs is shown first.
+        switch url.path.withCString({ answer(gestos_import_preview($0), as: [String].self) }) {
+        case .success(let commands):
+            confirming = .importFile(url.path, commands)
+        case .failure(let problem):
+            failure = problem
+        }
+    }
+
+    private func importFile(_ path: String) {
+        confirming = nil
+        if case .failure(let problem) = path.withCString({ answer(gestos_import_gestures($0), as: Bool.self) }) {
+            failure = problem
+        }
+        model.refresh()
+        GesturesWindowModel.shared.changed()
+    }
+
+    private func removeAll() {
+        confirming = nil
+        if case .failure(let problem) = answer(gestos_remove_all_gestures(), as: Bool.self) {
+            failure = problem
+        }
+        GesturesWindowModel.shared.changed()
+    }
+
+    /// Saves the report and opens it in the app for text files, as Linux does.
+    private func createReport() {
+        switch answer(gestos_save_report(), as: String.self) {
+        case .success(let path):
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        case .failure(let problem):
+            failure = problem
+        }
+    }
+
+    private func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "Gestos",
+            .credits: NSAttributedString(string: "Mouse gestures for macOS\nby Lucas Augusto Deters"),
+        ])
+    }
+}
+
+/// What Settings asks before doing it, as the Linux Preferences ask.
+enum Confirmation {
+    case importFile(String, [String])
+    case removeAll
+
+    var title: String {
+        switch self {
+        case .importFile: return "Confirm Import"
+        case .removeAll: return "Remove All Gestures?"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .importFile(_, let commands):
+            var message = "Are you sure you want to import this configuration? This will overwrite your existing gestures."
+            guard !commands.isEmpty else { return message }
+            message += "\n\nIts gestures run these commands:\n"
+            for command in commands.prefix(10) {
+                message += "\n" + (command.count > 200 ? String(command.prefix(200)) + "…" : command)
+            }
+            if commands.count > 10 { message += "\nand \(commands.count - 10) more" }
+            return message
+        case .removeAll:
+            return "Every gesture will be deleted. This can't be undone."
+        }
     }
 }
 

@@ -163,6 +163,8 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
     hotkey::when_pressed(toggle);
     crate::gestures::make_starter_file();
     with_state(|state| {
+        // So the mouse draws with the button chosen from the start.
+        state.gestures.load();
         start_tapping(state);
         register_shortcut(state, &settings::load().tile_shortcut);
         sync_observers(state);
@@ -213,18 +215,19 @@ pub struct SettingsView {
     pub tile_shortcut: String,
     #[serde(default)]
     pub shortcut_label: String,
-    pub show_path: bool,
+    #[serde(flatten)]
+    pub gestures: crate::gestures::GestureOptions,
 }
 
 pub fn settings_view() -> SettingsView {
     let settings = settings::load();
-    let mut show_path = true;
-    with_state(|state| show_path = state.gestures.show_path());
+    let mut gestures = None;
+    with_state(|state| gestures = Some(state.gestures.options()));
     SettingsView {
         shortcut_label: crate::keycodes::label(&settings.tile_shortcut).unwrap_or_default(),
         window_gap: settings.window_gap,
         tile_shortcut: settings.tile_shortcut,
-        show_path,
+        gestures: gestures.unwrap_or_else(|| crate::gestures::Gestures::new().options()),
     }
 }
 
@@ -236,7 +239,7 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
     settings::save(&saved).map_err(|e| format!("Couldn't save the settings: {e}"))?;
     let mut result = Ok(());
     with_state(|state| {
-        if let Err(e) = state.gestures.set_show_path(view.show_path) {
+        if let Err(e) = state.gestures.set_options(&view.gestures) {
             result = Err(e);
         }
         state.hotkey = None;
@@ -250,6 +253,19 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
         notify(state);
     });
     result
+}
+
+/// Saves the debugging report, and gives back where it is.
+pub fn save_report() -> Result<std::path::PathBuf, String> {
+    let mut report = None;
+    with_state(|state| {
+        let app = NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .and_then(|app| app.bundleIdentifier())
+            .map(|id| id.to_string());
+        report = Some(crate::housekeeping::ReportState { tapping: state.tapping, tiling: state.tiler.on, trusted: state.trusted, app });
+    });
+    crate::housekeeping::save_report(&report.ok_or("Gestos hasn't started")?)
 }
 
 /// Hands the next drawing to the draw window, while it's open.
@@ -317,6 +333,13 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
         }
         Drawing::Moved(x, y) => state.trail.add(x, y),
         Drawing::Cancelled => state.trail.hide(),
+        // Both buttons show the overview, which is Mission Control on the Mac.
+        Drawing::Chord => {
+            state.trail.hide();
+            println!("gestos: Both buttons were pressed: Mission Control.");
+            let context = crate::actions::Context { gesture: "Show Overview".to_string(), app: None };
+            crate::actions::run(vec![crate::config::ActionType::ShowOverview], context);
+        }
         Drawing::Finished(points, modifiers) => {
             state.trail.hide();
             // The draw window takes it, as the Linux editor does, rather than running it.

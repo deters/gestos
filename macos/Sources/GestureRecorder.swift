@@ -67,7 +67,7 @@ struct DrawSheet: View {
                 .font(.system(size: 44))
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 6)
-            Text("Use the right button of the mouse.")
+            Text(drawHint)
             ModifierKeycaps(held: held)
             Text("Hold the keys the gesture needs while you draw it.")
                 .font(.callout)
@@ -93,6 +93,13 @@ struct DrawSheet: View {
         .frame(width: 420)
         .onAppear(perform: start)
         .onDisappear(perform: stop)
+    }
+
+    /// What a gesture is drawn with, as Linux names the button.
+    private var drawHint: String {
+        let button = GestosModel.shared.settings.drawButton
+        let name = drawButtons.first { $0.1 == button }?.0 ?? "right"
+        return "Use the \(name.lowercased()) button of the mouse."
     }
 
     private func start() {

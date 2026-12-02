@@ -187,3 +187,36 @@ pub extern "C" fn gestos_steps(text: *const c_char) -> *mut c_char {
 pub extern "C" fn gestos_steps_text(json: *const c_char) -> *mut c_char {
     answer(read::<Vec<crate::key_steps::KeyStep>>(json).map(|steps| crate::editing::steps_text(&steps)))
 }
+
+/// The commands a file to import would run, as JSON, or why it can't be imported.
+#[no_mangle]
+pub extern "C" fn gestos_import_preview(path: *const c_char) -> *mut c_char {
+    answer(given(path).ok_or_else(|| "No file was given".to_string()).and_then(|p| crate::housekeeping::import_preview(std::path::Path::new(&p))))
+}
+
+#[no_mangle]
+pub extern "C" fn gestos_import_gestures(path: *const c_char) -> *mut c_char {
+    answer(given(path).ok_or_else(|| "No file was given".to_string()).and_then(|p| crate::housekeeping::import(std::path::Path::new(&p))).map(|()| true))
+}
+
+#[no_mangle]
+pub extern "C" fn gestos_export_gestures(path: *const c_char) -> *mut c_char {
+    answer(given(path).ok_or_else(|| "No file was given".to_string()).and_then(|p| crate::housekeeping::export(std::path::Path::new(&p))).map(|()| true))
+}
+
+/// The name an export is suggested.
+#[no_mangle]
+pub extern "C" fn gestos_export_name() -> *mut c_char {
+    handed_back(crate::housekeeping::export_name())
+}
+
+#[no_mangle]
+pub extern "C" fn gestos_remove_all_gestures() -> *mut c_char {
+    answer(crate::housekeeping::remove_all().map(|()| true))
+}
+
+/// Saves the debugging report, and answers with where it is.
+#[no_mangle]
+pub extern "C" fn gestos_save_report() -> *mut c_char {
+    answer(app::save_report().map(|path| path.display().to_string()))
+}

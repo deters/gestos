@@ -11,7 +11,7 @@ use crate::modifiers::Modifiers;
 use crate::protractor::Point2D;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 use std::sync::Mutex;
 
 type CGEventRef = *mut c_void;
@@ -27,12 +27,18 @@ struct CGPoint {
 const SESSION_TAP: u32 = 1;
 const HEAD_INSERT: u32 = 0;
 const TAP_DEFAULT: u32 = 0;
+const LEFT_MOUSE_DOWN: u32 = 1;
+const LEFT_MOUSE_UP: u32 = 2;
 const RIGHT_MOUSE_DOWN: u32 = 3;
 const RIGHT_MOUSE_UP: u32 = 4;
 const RIGHT_MOUSE_DRAGGED: u32 = 7;
+const OTHER_MOUSE_DOWN: u32 = 25;
+const OTHER_MOUSE_UP: u32 = 26;
+const OTHER_MOUSE_DRAGGED: u32 = 27;
+/// The field with an event's button: 0 left, 1 right, 2 middle, 3 back, 4 forward.
+const BUTTON_NUMBER: u32 = 3;
 const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
 const TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
-const RIGHT_BUTTON: u32 = 1;
 pub const SOURCE_USER_DATA: u32 = 42;
 const CLICK_STATE: u32 = 1;
 /// Marks the clicks Gestos sends on, so the tap lets them through.
@@ -89,6 +95,8 @@ pub enum Drawing {
     Finished(Vec<Point2D>, Modifiers),
     /// It was a click, sent on to the app.
     Cancelled,
+    /// The left button was clicked while the right one drew, for the overview.
+    Chord,
 }
 
 struct Tap {
@@ -99,6 +107,37 @@ struct Tap {
 }
 
 static TAP: Mutex<Option<Tap>> = Mutex::new(None);
+/// The button that draws, numbered as on Linux: 3 right, 2 middle, 8 back, 9 forward.
+static DRAW_BUTTON: AtomicI32 = AtomicI32::new(3);
+/// Whether clicking left while right is held shows the overview, instead of drawing.
+static OVERVIEW_CLICK: AtomicBool = AtomicBool::new(false);
+/// A left click taken for the overview, whose release is taken too, and the right button's.
+static CHORD_TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// What draws, from the gestures' settings: the button, and whether both buttons show the
+/// overview.
+pub fn set_options(button: i32, overview_click: bool) {
+    DRAW_BUTTON.store(button, Ordering::Relaxed);
+    OVERVIEW_CLICK.store(overview_click, Ordering::Relaxed);
+}
+
+/// The macOS button number of a Linux one.
+fn mac_button(linux: i32) -> i64 {
+    match linux {
+        2 => 2,
+        8 => 3,
+        9 => 4,
+        _ => 1,
+    }
+}
+
+/// The events of a button, by its macOS number: down, dragged and up.
+fn events_of(button: i64) -> (u32, u32, u32) {
+    match button {
+        1 => (RIGHT_MOUSE_DOWN, RIGHT_MOUSE_DRAGGED, RIGHT_MOUSE_UP),
+        _ => (OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP),
+    }
+}
 static PORT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 fn modifiers_of(flags: u64) -> Modifiers {
@@ -110,11 +149,12 @@ fn modifiers_of(flags: u64) -> Modifiers {
     }
 }
 
-/// Sends a right click on, as the app under the pointer would have had it without Gestos.
-fn send_click(at: CGPoint, flags: u64) {
-    for kind in [RIGHT_MOUSE_DOWN, RIGHT_MOUSE_UP] {
+/// Sends the click on, as the app under the pointer would have had it without Gestos.
+fn send_click(button: i64, at: CGPoint, flags: u64) {
+    let (down, _, up) = events_of(button);
+    for kind in [down, up] {
         unsafe {
-            let event = CGEventCreateMouseEvent(ptr::null(), kind, at, RIGHT_BUTTON);
+            let event = CGEventCreateMouseEvent(ptr::null(), kind, at, button as u32);
             if event.is_null() {
                 continue;
             }
@@ -141,8 +181,33 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
     }
     let Ok(mut tap) = TAP.lock() else { return event };
     let at = unsafe { CGEventGetLocation(event) };
+    let button = mac_button(DRAW_BUTTON.load(Ordering::Relaxed));
+    // The left button, clicked while the right one draws, shows the overview, as on Linux. Its
+    // release, and the right button's after it, go nowhere.
+    if kind == LEFT_MOUSE_DOWN || kind == LEFT_MOUSE_UP {
+        if kind == LEFT_MOUSE_DOWN && tap.is_some() && button == 1 && OVERVIEW_CLICK.load(Ordering::Relaxed) {
+            *tap = None;
+            CHORD_TAKEN.store(true, Ordering::Relaxed);
+            crate::app::hand_over(Drawing::Chord);
+            return ptr::null_mut();
+        }
+        if kind == LEFT_MOUSE_UP && CHORD_TAKEN.load(Ordering::Relaxed) {
+            return ptr::null_mut();
+        }
+        return event;
+    }
+    let pressed = if kind == RIGHT_MOUSE_DOWN || kind == RIGHT_MOUSE_DRAGGED || kind == RIGHT_MOUSE_UP {
+        1
+    } else {
+        unsafe { CGEventGetIntegerValueField(event, BUTTON_NUMBER) }
+    };
+    if pressed != button {
+        return event;
+    }
+    let (down, dragged, up) = events_of(button);
     match kind {
-        RIGHT_MOUSE_DOWN => {
+        _ if kind == up && CHORD_TAKEN.swap(false, Ordering::Relaxed) => ptr::null_mut(),
+        _ if kind == down => {
             let mut recognizer = GestureRecognizer::new(SAMPLE_DISTANCE, MIN_PATH_LENGTH);
             recognizer.set_x(at.x);
             recognizer.set_y(at.y);
@@ -151,7 +216,7 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
             crate::app::hand_over(Drawing::Started(at.x, at.y));
             ptr::null_mut()
         }
-        RIGHT_MOUSE_DRAGGED => {
+        _ if kind == dragged => {
             let Some(drawing) = tap.as_mut() else { return event };
             drawing.recognizer.set_x(at.x);
             drawing.recognizer.set_y(at.y);
@@ -160,7 +225,7 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
             }
             ptr::null_mut()
         }
-        RIGHT_MOUSE_UP => {
+        _ if kind == up => {
             let Some(mut drawing) = tap.take() else { return event };
             drawing.recognizer.set_x(at.x);
             drawing.recognizer.set_y(at.y);
@@ -171,7 +236,7 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
                 }
                 None => {
                     crate::app::hand_over(Drawing::Cancelled);
-                    send_click(drawing.pressed_at, drawing.pressed_flags);
+                    send_click(button, drawing.pressed_at, drawing.pressed_flags);
                 }
             }
             ptr::null_mut()
@@ -186,7 +251,11 @@ pub fn start() -> Result<(), String> {
     std::thread::Builder::new()
         .name("mouse tap".to_string())
         .spawn(move || {
-            let events = (1u64 << RIGHT_MOUSE_DOWN) | (1u64 << RIGHT_MOUSE_UP) | (1u64 << RIGHT_MOUSE_DRAGGED);
+            // Every button that can draw, and the left one, for the overview. Mouse events only.
+            let events = [LEFT_MOUSE_DOWN, LEFT_MOUSE_UP, RIGHT_MOUSE_DOWN, RIGHT_MOUSE_UP, RIGHT_MOUSE_DRAGGED,
+                OTHER_MOUSE_DOWN, OTHER_MOUSE_UP, OTHER_MOUSE_DRAGGED]
+                .iter()
+                .fold(0u64, |mask, kind| mask | (1u64 << kind));
             let port = unsafe { CGEventTapCreate(SESSION_TAP, HEAD_INSERT, TAP_DEFAULT, events, on_event, ptr::null_mut()) };
             if port.is_null() {
                 let _ = ready.send(Err("macOS refused the mouse tap; is the Accessibility permission given?".to_string()));
@@ -208,6 +277,13 @@ pub fn start() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draws_with_the_buttons_linux_names() {
+        assert_eq!([3, 2, 8, 9].map(mac_button), [1, 2, 3, 4]);
+        assert_eq!(events_of(1), (RIGHT_MOUSE_DOWN, RIGHT_MOUSE_DRAGGED, RIGHT_MOUSE_UP));
+        assert_eq!(events_of(3), (OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP));
+    }
 
     #[test]
     fn reads_the_modifiers_held() {
