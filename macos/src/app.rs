@@ -528,12 +528,34 @@ fn sync_observers(state: &mut State) {
         .filter(|pid| *pid != std::process::id() as i32)
         .collect();
     state.observers.retain(|pid, _| running.contains(pid));
+    let mut started = false;
     for pid in running {
         if !state.observers.contains_key(&pid) {
             if let Some(observer) = Observer::new(pid, on_window_event) {
                 state.observers.insert(pid, observer);
+                started = true;
             }
         }
+    }
+    // An app is only watched once it's ready, which is often after it opened its first window,
+    // so the windows it has then join too.
+    if started {
+        adopt_soon();
+    }
+}
+
+/// Tiles the windows on screen that aren't yet, in a moment, and again a little later, for apps
+/// that are slow to place theirs. A window its app opened at a size tiling gave one gets its own
+/// back, as a window opening does.
+fn adopt_soon() {
+    for delay in [0.3, 1.5] {
+        after(delay, || {
+            with_state(|state| {
+                if state.tiler.app_opened_windows(&screen_areas()) {
+                    arrange(state);
+                }
+            })
+        });
     }
 }
 
@@ -613,6 +635,8 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
             after(1.0, || with_state(sync_observers));
         });
         observe(NSWorkspaceDidTerminateApplicationNotification, || with_state(sync_observers));
+        // An app in front may have windows Gestos wasn't told about, as its first.
+        observe(objc2_app_kit::NSWorkspaceDidActivateApplicationNotification, adopt_soon);
         observe(NSWorkspaceActiveSpaceDidChangeNotification, || {
             // A tiled Space gets the windows that came meanwhile, and one shown for the first time
             // is tiled, while tiling is automatic. The menu's tick follows the Space in front.
