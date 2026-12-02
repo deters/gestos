@@ -1,0 +1,441 @@
+//! Tiling on macOS: which windows are tiled, the size each had before, and putting them where
+//! `tile.js` says. It follows the GNOME extension's tiling, with what macOS can't do left out.
+
+use crate::layout::{Layout, Rect, Size};
+use crate::windows::{self, Element, WindowId};
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+/// How long after Gestos moves or resizes a window the changes it's told about are taken as its
+/// own, and not the user's.
+const OWN_CHANGE_TIME: Duration = Duration::from_millis(600);
+/// How many times a window that didn't take its tile is asked again, before what it took is
+/// believed to be its smallest size.
+const MAX_RETRIES: u32 = 2;
+/// How far off a window can be and still count as where it was put, as apps round their size.
+const PLACE_TOLERANCE: f64 = 2.0;
+
+struct Tiled {
+    element: Element,
+    /// Its size and place before it was tiled, or where the user last left it.
+    original: Rect,
+    tile: Option<Rect>,
+    /// The smallest size it's been seen to take.
+    minimum: Option<Size>,
+    asked_at: Option<Instant>,
+    retries: u32,
+}
+
+/// A window set apart from tiling for now: minimized for lack of room, minimized by the user, or
+/// in full screen. It keeps its original size and place, for when it's back.
+struct Apart {
+    element: Element,
+    original: Rect,
+    /// Whether Gestos minimized it, to make room, rather than the user.
+    for_room: bool,
+}
+
+pub struct Tiler {
+    layout: Layout,
+    pub on: bool,
+    gap: f64,
+    /// The tiled windows, the one touched last first.
+    order: Vec<WindowId>,
+    windows: HashMap<WindowId, Tiled>,
+    /// Windows apart, the one set apart last first.
+    apart: Vec<(WindowId, Apart)>,
+    dragged: Option<WindowId>,
+    pub mouse_down: bool,
+    pointer_x: f64,
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= PLACE_TOLERANCE
+}
+
+/// The area a rectangle is on: the one with its middle, or else the first, the main screen's.
+pub fn area_of(rect: Rect, areas: &[Rect]) -> Option<Rect> {
+    let (x, y) = rect.center();
+    areas.iter().find(|area| area.contains(x, y)).or(areas.first()).copied()
+}
+
+impl Tiler {
+    pub fn new() -> Result<Self, String> {
+        Ok(Tiler {
+            layout: Layout::new()?,
+            on: false,
+            gap: 0.0,
+            order: Vec::new(),
+            windows: HashMap::new(),
+            apart: Vec::new(),
+            dragged: None,
+            mouse_down: false,
+            pointer_x: 0.0,
+        })
+    }
+
+    /// The tiled windows, and the apps they're of, so that each one's closing is watched.
+    pub fn tiled_windows(&self) -> impl Iterator<Item = (WindowId, &Element)> {
+        self.windows.iter().map(|(id, window)| (*id, &window.element))
+    }
+
+    fn is_tracked(&self, id: WindowId) -> bool {
+        self.windows.contains_key(&id) || self.apart.iter().any(|(apart, _)| *apart == id)
+    }
+
+    /// Starts tiling the windows on screen, the frontmost one keeping its size.
+    pub fn start(&mut self, gap: f64, areas: &[Rect]) {
+        self.on = true;
+        self.gap = gap;
+        let joined = self.adopt_on_screen();
+        println!("gestos: Tiling {joined} windows.");
+        self.arrange(areas);
+    }
+
+    /// Tiles the windows on screen that aren't yet, such as those on a Space just switched to.
+    /// They join front to back, so the frontmost is the one touched last.
+    pub fn adopt_on_screen(&mut self) -> usize {
+        let on_screen = windows::on_screen();
+        let mut apps: HashMap<i32, Vec<Element>> = HashMap::new();
+        let mut joined = 0;
+        for window in on_screen.iter().rev() {
+            if self.is_tracked(window.id) {
+                continue;
+            }
+            let elements = apps.entry(window.pid).or_insert_with(|| Element::app(window.pid).windows());
+            let Some(element) = elements.iter().find(|e| e.window_id() == Some(window.id)) else { continue };
+            if element.is_tileable() {
+                if let Some(frame) = element.frame() {
+                    self.join(window.id, element.clone(), frame);
+                    joined += 1;
+                }
+            }
+        }
+        joined
+    }
+
+    fn join(&mut self, id: WindowId, element: Element, original: Rect) {
+        println!("gestos: Window {id} ({}) joins at {original:?}.", element.title());
+        self.order.retain(|other| *other != id);
+        self.order.insert(0, id);
+        self.windows.insert(id, Tiled { element, original, tile: None, minimum: None, asked_at: None, retries: 0 });
+    }
+
+    fn leave(&mut self, id: WindowId) -> Option<Tiled> {
+        self.order.retain(|other| *other != id);
+        self.windows.remove(&id)
+    }
+
+    /// Stops tiling, and gives every window its original size and place back.
+    pub fn stop(&mut self, areas: &[Rect]) {
+        self.on = false;
+        for (_, window) in self.windows.drain() {
+            // Kept on its screen, and no bigger than it, as screens may have changed meanwhile.
+            let original = area_of(window.original, areas)
+                .map(|area| {
+                    let size = self.layout.fit_size(window.original.size(), area.size());
+                    let fitted = Rect::new(window.original.x, window.original.y, size.width, size.height);
+                    self.layout.keep_inside(fitted, area)
+                })
+                .unwrap_or(window.original);
+            window.element.set_frame(original);
+        }
+        for (_, apart) in self.apart.drain(..) {
+            if apart.for_room {
+                apart.element.set_minimized(false);
+                apart.element.set_frame(apart.original);
+            }
+        }
+        self.order.clear();
+        self.dragged = None;
+        println!("gestos: Tiling stopped; windows have their sizes back.");
+    }
+
+    /// Puts each tiled window where `tile.js` says, screen by screen. While one is dragged, it's
+    /// left where it is and the others make room for it.
+    pub fn arrange(&mut self, areas: &[Rect]) {
+        if !self.on {
+            return;
+        }
+        let visible: HashSet<WindowId> = windows::on_screen().iter().map(|w| w.id).collect();
+        let dragged = self.dragged;
+        // Windows on another Space keep their tiles until they're seen again.
+        let mut entries: Vec<(WindowId, Rect, bool)> = self
+            .order
+            .iter()
+            .filter(|id| visible.contains(id))
+            .filter_map(|id| {
+                let window = &self.windows[id];
+                let rect = if Some(*id) == dragged { window.element.frame()? } else { window.original };
+                Some((*id, rect, false))
+            })
+            .collect();
+        // Windows minimized for room come back when there's room, unless a drag is under way.
+        if dragged.is_none() {
+            entries.extend(self.apart.iter().filter(|(_, a)| a.for_room).map(|(id, a)| (*id, a.original, true)));
+        }
+
+        for area in areas {
+            let group: Vec<&(WindowId, Rect, bool)> =
+                entries.iter().filter(|(_, rect, _)| area_of(*rect, areas) == Some(*area)).collect();
+            if group.is_empty() {
+                continue;
+            }
+            let rects: Vec<Rect> = group.iter().map(|(_, rect, _)| *rect).collect();
+            let minimums: Vec<(usize, Size)> = group
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (id, _, _))| {
+                    let minimum = self.windows.get(id)?.minimum?;
+                    self.layout.is_believable_minimum(minimum, area.size()).then_some((i, minimum))
+                })
+                .collect();
+            let placed = self.layout.tile_windows(&rects, *area, self.gap, &minimums);
+            for ((id, _, parked), rect) in group.iter().zip(placed) {
+                self.place(*id, *parked, rect, dragged);
+            }
+        }
+    }
+
+    fn place(&mut self, id: WindowId, parked: bool, rect: Option<Rect>, dragged: Option<WindowId>) {
+        if parked {
+            if let Some(rect) = rect {
+                let Some(index) = self.apart.iter().position(|(apart, _)| *apart == id) else { return };
+                let (_, apart) = self.apart.remove(index);
+                println!("gestos: Window {id} comes back, as there's room.");
+                apart.element.set_minimized(false);
+                self.order.push(id);
+                self.windows.insert(
+                    id,
+                    Tiled { element: apart.element, original: apart.original, tile: None, minimum: None, asked_at: None, retries: 0 },
+                );
+                self.put(id, rect);
+            }
+            return;
+        }
+        if Some(id) == dragged {
+            return;
+        }
+        match rect {
+            Some(rect) => self.put(id, rect),
+            // There's no room for it even at the smallest size: it's minimized until there is.
+            None if dragged.is_none() => {
+                let Some(window) = self.leave(id) else { return };
+                println!("gestos: Window {id} is minimized, as there's no room for it.");
+                window.element.set_frame(window.original);
+                window.element.set_minimized(true);
+                self.apart.insert(0, (id, Apart { element: window.element, original: window.original, for_room: true }));
+            }
+            None => {}
+        }
+    }
+
+    fn put(&mut self, id: WindowId, rect: Rect) {
+        let Some(window) = self.windows.get_mut(&id) else { return };
+        window.tile = Some(rect);
+        let frame = window.element.frame();
+        let there = frame.is_some_and(|f| close(f.x, rect.x) && close(f.y, rect.y) && close(f.width, rect.width) && close(f.height, rect.height));
+        if !there {
+            window.asked_at = Some(Instant::now());
+            window.element.set_frame(rect);
+        }
+    }
+
+    fn id_of(&self, element: &Element) -> Option<WindowId> {
+        element.window_id().or_else(|| {
+            self.windows
+                .iter()
+                .find(|(_, w)| w.element == *element)
+                .map(|(id, _)| *id)
+                .or_else(|| self.apart.iter().find(|(_, a)| a.element == *element).map(|(id, _)| *id))
+        })
+    }
+
+    fn is_own_change(&self, id: WindowId) -> bool {
+        self.windows.get(&id).and_then(|w| w.asked_at).is_some_and(|at| at.elapsed() < OWN_CHANGE_TIME)
+    }
+
+    /// An app opened windows: those on screen and tileable join, as the one touched last.
+    /// Returns whether any did.
+    pub fn app_opened_windows(&mut self) -> bool {
+        self.on && self.adopt_on_screen() > 0
+    }
+
+    /// A window closed. Returns whether the tiles change.
+    pub fn window_closed(&mut self, element: &Element) -> bool {
+        let Some(id) = self.id_of(element) else { return false };
+        let apart = self.apart.len();
+        self.apart.retain(|(other, _)| *other != id);
+        let left = self.leave(id).is_some();
+        if left {
+            println!("gestos: Window {id} closed.");
+        }
+        left || apart != self.apart.len()
+    }
+
+    /// A window was minimized. One the user minimized leaves the tiles until it's shown again.
+    pub fn window_minimized(&mut self, element: &Element) -> bool {
+        let Some(id) = self.id_of(element) else { return false };
+        let Some(window) = self.leave(id) else { return false };
+        println!("gestos: Window {id} was minimized, and leaves the tiles until it's back.");
+        self.apart.insert(0, (id, Apart { element: window.element, original: window.original, for_room: false }));
+        true
+    }
+
+    /// A window was shown again. Whether the user or Gestos minimized it, it comes back as the
+    /// one touched last, and the others make room for it.
+    pub fn window_shown(&mut self, element: &Element) -> bool {
+        let Some(id) = self.id_of(element) else { return false };
+        if self.windows.contains_key(&id) {
+            return false;
+        }
+        let Some(index) = self.apart.iter().position(|(apart, _)| *apart == id) else { return false };
+        let (_, apart) = self.apart.remove(index);
+        println!("gestos: Window {id} is back.");
+        self.join(id, apart.element, apart.original);
+        true
+    }
+
+    /// A window was moved or resized. Returns what to do about it.
+    pub fn window_changed(&mut self, element: &Element) -> Change {
+        let Some(id) = self.id_of(element) else { return Change::Nothing };
+        // One that went to full screen is set apart, and comes back when it leaves full screen.
+        if self.windows.contains_key(&id) && element.is_full_screen() {
+            let window = self.leave(id).expect("tracked");
+            println!("gestos: Window {id} is in full screen, and leaves the tiles until it's back.");
+            self.apart.insert(0, (id, Apart { element: window.element, original: window.original, for_room: false }));
+            return Change::Arrange;
+        }
+        if !self.windows.contains_key(&id) {
+            let apart = self.apart.iter().find(|(apart, a)| *apart == id && !a.for_room);
+            if apart.is_some() && !element.is_full_screen() && !element.is_minimized() {
+                return if self.window_shown(element) { Change::Arrange } else { Change::Nothing };
+            }
+            return Change::Nothing;
+        }
+        if self.is_own_change(id) {
+            return Change::Check;
+        }
+        if self.mouse_down {
+            if self.dragged.is_none() {
+                self.start_drag(id);
+            }
+            return if self.dragged == Some(id) { Change::Drag } else { Change::Nothing };
+        }
+        Change::Check
+    }
+
+    /// The user started moving or resizing a tiled window with the mouse. It becomes the one
+    /// touched last, and one being moved gets its original size back, as on GNOME.
+    fn start_drag(&mut self, id: WindowId) {
+        self.dragged = Some(id);
+        self.order.retain(|other| *other != id);
+        self.order.insert(0, id);
+        let pointer_x = self.pointer_x;
+        let window = self.windows.get_mut(&id).expect("tracked");
+        let (Some(frame), Some(tile)) = (window.element.frame(), window.tile) else { return };
+        println!("gestos: Window {id} is being dragged.");
+        let moving = self.layout.has_size(frame, tile.size());
+        if moving && !self.layout.has_size(frame, window.original.size()) {
+            let restored = self.layout.restore_rect(frame, window.original.size(), pointer_x);
+            window.asked_at = Some(Instant::now());
+            window.element.set_frame(restored);
+        }
+    }
+
+    pub fn mouse_pressed(&mut self, pointer_x: f64) {
+        self.mouse_down = true;
+        self.pointer_x = pointer_x;
+    }
+
+    /// The mouse was let go of. Where a dragged window was left becomes its own size and place.
+    /// Returns whether a drag ended.
+    pub fn mouse_released(&mut self) -> bool {
+        self.mouse_down = false;
+        let Some(id) = self.dragged.take() else { return false };
+        if let Some(window) = self.windows.get_mut(&id) {
+            if let Some(frame) = window.element.frame() {
+                println!("gestos: Window {id} was left at {frame:?}.");
+                window.original = frame;
+                window.minimum = None;
+            }
+        }
+        true
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.dragged.is_some()
+    }
+
+    /// Checks that tiled windows are where they were put, a moment after they changed, as the
+    /// extension does. One that stays bigger than its tile can't get that small, which the others
+    /// make room for. One moved or resized by something else keeps that, as its own. Returns
+    /// whether the tiles need arranging again.
+    pub fn check(&mut self) -> bool {
+        if !self.on || self.dragged.is_some() {
+            return false;
+        }
+        let mut again = false;
+        let mut touched = Vec::new();
+        for (id, window) in self.windows.iter_mut() {
+            let (Some(tile), Some(frame)) = (window.tile, window.element.frame()) else { continue };
+            let in_place = close(frame.x, tile.x) && close(frame.y, tile.y);
+            let sized = self.layout.has_size(frame, tile.size());
+            if in_place && sized {
+                window.retries = 0;
+                continue;
+            }
+            let own = window.asked_at.is_some_and(|at| at.elapsed() < OWN_CHANGE_TIME * 3);
+            if own && window.retries < MAX_RETRIES {
+                window.retries += 1;
+                window.asked_at = Some(Instant::now());
+                window.element.set_frame(tile);
+            } else if own && (frame.width > tile.width + PLACE_TOLERANCE || frame.height > tile.height + PLACE_TOLERANCE) {
+                let minimum = Size { width: frame.width.max(tile.width), height: frame.height.max(tile.height) };
+                println!("gestos: Window {id} can't get smaller than {minimum:?}.");
+                window.minimum = Some(minimum);
+                window.retries = 0;
+                again = true;
+            } else if !own {
+                println!("gestos: Window {id} was moved to {frame:?}, which it keeps.");
+                window.original = frame;
+                window.retries = 0;
+                touched.push(*id);
+                again = true;
+            }
+        }
+        for id in touched {
+            self.order.retain(|other| *other != id);
+            self.order.insert(0, id);
+        }
+        again
+    }
+}
+
+/// What a window's change calls for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Change {
+    Nothing,
+    /// Check the tiles in a moment, when the change has settled.
+    Check,
+    /// Arrange the others around the dragged window.
+    Drag,
+    Arrange,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_screen_a_window_is_mostly_on() {
+        let main = Rect::new(0.0, 25.0, 1440.0, 875.0);
+        let right = Rect::new(1440.0, 0.0, 1920.0, 1080.0);
+        let areas = [main, right];
+        assert_eq!(area_of(Rect::new(1300.0, 100.0, 600.0, 400.0), &areas), Some(right));
+        assert_eq!(area_of(Rect::new(100.0, 100.0, 600.0, 400.0), &areas), Some(main));
+        // One off every screen goes to the main one.
+        assert_eq!(area_of(Rect::new(-5000.0, 0.0, 100.0, 100.0), &areas), Some(main));
+        assert_eq!(area_of(Rect::new(0.0, 0.0, 100.0, 100.0), &[]), None);
+    }
+}

@@ -1,0 +1,464 @@
+//! Other apps' windows, through the Accessibility API: where they are, moving and resizing them,
+//! and being told when they change. Also which windows are on screen now, which is the current
+//! Space's, from the window server.
+
+use crate::layout::{Rect, Size};
+use std::ffi::{c_void, CString};
+use std::ptr;
+
+pub type CFTypeRef = *const c_void;
+type CFStringRef = *const c_void;
+type CFArrayRef = *const c_void;
+type CFDictionaryRef = *const c_void;
+type AXUIElementRef = *const c_void;
+type AXObserverRef = *const c_void;
+type AXValueRef = *const c_void;
+type AXError = i32;
+pub type WindowId = u32;
+
+const AX_SUCCESS: AXError = 0;
+const AX_VALUE_CGPOINT: u32 = 1;
+const AX_VALUE_CGSIZE: u32 = 2;
+const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+const CF_NUMBER_SINT64: i64 = 4;
+const WINDOW_LIST_ON_SCREEN_ONLY: u32 = 1 << 0;
+const WINDOW_LIST_EXCLUDE_DESKTOP: u32 = 1 << 4;
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct CGSize {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct CGRect {
+    origin: CGPoint,
+    size: CGSize,
+}
+
+pub type ObserverCallback = extern "C" fn(AXObserverRef, AXUIElementRef, CFStringRef, *mut c_void);
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
+    fn CFRelease(cf: CFTypeRef);
+    fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> u8;
+    fn CFGetTypeID(cf: CFTypeRef) -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFBooleanGetValue(boolean: CFTypeRef) -> u8;
+    fn CFStringCreateWithCString(alloc: *const c_void, text: *const i8, encoding: u32) -> CFStringRef;
+    fn CFStringGetCString(string: CFStringRef, buffer: *mut i8, size: isize, encoding: u32) -> u8;
+    fn CFArrayGetCount(array: CFArrayRef) -> isize;
+    fn CFArrayGetValueAtIndex(array: CFArrayRef, index: isize) -> CFTypeRef;
+    fn CFDictionaryGetValue(dict: CFDictionaryRef, key: CFTypeRef) -> CFTypeRef;
+    fn CFDictionaryCreate(
+        alloc: *const c_void,
+        keys: *const CFTypeRef,
+        values: *const CFTypeRef,
+        count: isize,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> CFDictionaryRef;
+    fn CFNumberGetValue(number: CFTypeRef, kind: i64, value: *mut c_void) -> u8;
+    fn CFRunLoopGetMain() -> *const c_void;
+    fn CFRunLoopAddSource(run_loop: *const c_void, source: *const c_void, mode: CFStringRef);
+    fn CFRunLoopRemoveSource(run_loop: *const c_void, source: *const c_void, mode: CFStringRef);
+    static kCFBooleanTrue: CFTypeRef;
+    static kCFBooleanFalse: CFTypeRef;
+    static kCFRunLoopDefaultMode: CFStringRef;
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    static kCFTypeDictionaryValueCallBacks: c_void;
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> u8;
+    static kAXTrustedCheckOptionPrompt: CFStringRef;
+    fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
+    fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: *mut CFTypeRef) -> AXError;
+    fn AXUIElementSetAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: CFTypeRef) -> AXError;
+    fn AXUIElementIsAttributeSettable(element: AXUIElementRef, attribute: CFStringRef, settable: *mut u8) -> AXError;
+    fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
+    fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, seconds: f32) -> AXError;
+    fn AXValueCreate(kind: u32, value: *const c_void) -> AXValueRef;
+    fn AXValueGetValue(value: AXValueRef, kind: u32, out: *mut c_void) -> u8;
+    fn AXObserverCreate(pid: i32, callback: ObserverCallback, observer: *mut AXObserverRef) -> AXError;
+    fn AXObserverAddNotification(
+        observer: AXObserverRef,
+        element: AXUIElementRef,
+        notification: CFStringRef,
+        refcon: *mut c_void,
+    ) -> AXError;
+    fn AXObserverGetRunLoopSource(observer: AXObserverRef) -> *const c_void;
+    // Private, but read-only and long-lived: the window server's number for a window, which is
+    // how the on-screen list is matched to Accessibility windows. Rectangle and AeroSpace use it.
+    fn _AXUIElementGetWindow(element: AXUIElementRef, window: *mut WindowId) -> AXError;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: WindowId) -> CFArrayRef;
+    fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect) -> u8;
+}
+
+/// A CoreFoundation string made from Rust's, released when dropped.
+struct CfString(CFStringRef);
+
+impl CfString {
+    fn new(text: &str) -> Self {
+        let text = CString::new(text).unwrap_or_default();
+        CfString(unsafe { CFStringCreateWithCString(ptr::null(), text.as_ptr(), CF_STRING_ENCODING_UTF8) })
+    }
+}
+
+impl Drop for CfString {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CFRelease(self.0) };
+        }
+    }
+}
+
+/// A retained CoreFoundation object, released when dropped.
+struct Owned(CFTypeRef);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CFRelease(self.0) };
+        }
+    }
+}
+
+/// Whether Gestos may control other apps' windows. With `ask`, macOS asks the user the first time.
+pub fn is_trusted(ask: bool) -> bool {
+    unsafe {
+        let value = if ask { kCFBooleanTrue } else { kCFBooleanFalse };
+        let key = kAXTrustedCheckOptionPrompt;
+        let options = Owned(CFDictionaryCreate(
+            ptr::null(),
+            &key,
+            &value,
+            1,
+            &kCFTypeDictionaryKeyCallBacks as *const c_void,
+            &kCFTypeDictionaryValueCallBacks as *const c_void,
+        ));
+        AXIsProcessTrustedWithOptions(options.0) != 0
+    }
+}
+
+pub fn cf_string_text(string: CFStringRef) -> String {
+    if string.is_null() {
+        return String::new();
+    }
+    let mut buffer = [0i8; 256];
+    unsafe {
+        if CFGetTypeID(string) != CFStringGetTypeID()
+            || CFStringGetCString(string, buffer.as_mut_ptr(), buffer.len() as isize, CF_STRING_ENCODING_UTF8) == 0
+        {
+            return String::new();
+        }
+        std::ffi::CStr::from_ptr(buffer.as_ptr()).to_string_lossy().into_owned()
+    }
+}
+
+/// A window, or an app, as Accessibility knows it.
+pub struct Element(AXUIElementRef);
+
+impl Clone for Element {
+    fn clone(&self) -> Self {
+        Element(unsafe { CFRetain(self.0) })
+    }
+}
+
+impl Drop for Element {
+    fn drop(&mut self) {
+        unsafe { CFRelease(self.0) };
+    }
+}
+
+impl PartialEq for Element {
+    fn eq(&self, other: &Self) -> bool {
+        unsafe { CFEqual(self.0, other.0) != 0 }
+    }
+}
+
+impl std::fmt::Debug for Element {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Element({:?})", self.0)
+    }
+}
+
+impl Element {
+    /// Takes one more reference to an element given by Accessibility, such as to a callback.
+    pub fn retained(element: CFTypeRef) -> Self {
+        Element(unsafe { CFRetain(element) })
+    }
+
+    pub fn app(pid: i32) -> Self {
+        let element = Element(unsafe { AXUIElementCreateApplication(pid) });
+        // An app that hangs mustn't hang Gestos for the default 6 seconds.
+        unsafe { AXUIElementSetMessagingTimeout(element.0, 1.0) };
+        element
+    }
+
+    fn attribute(&self, name: &str) -> Option<Owned> {
+        let name = CfString::new(name);
+        let mut value: CFTypeRef = ptr::null();
+        let error = unsafe { AXUIElementCopyAttributeValue(self.0, name.0, &mut value) };
+        (error == AX_SUCCESS && !value.is_null()).then_some(Owned(value))
+    }
+
+    fn set_attribute(&self, name: &str, value: CFTypeRef) -> bool {
+        let name = CfString::new(name);
+        unsafe { AXUIElementSetAttributeValue(self.0, name.0, value) == AX_SUCCESS }
+    }
+
+    fn is_settable(&self, name: &str) -> bool {
+        let name = CfString::new(name);
+        let mut settable = 0u8;
+        unsafe { AXUIElementIsAttributeSettable(self.0, name.0, &mut settable) == AX_SUCCESS && settable != 0 }
+    }
+
+    fn text(&self, name: &str) -> String {
+        self.attribute(name).map(|value| cf_string_text(value.0)).unwrap_or_default()
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        self.attribute(name).is_some_and(|value| unsafe {
+            CFGetTypeID(value.0) == CFBooleanGetTypeID() && CFBooleanGetValue(value.0) != 0
+        })
+    }
+
+    pub fn pid(&self) -> i32 {
+        let mut pid = 0;
+        unsafe { AXUIElementGetPid(self.0, &mut pid) };
+        pid
+    }
+
+    /// The window server's number for a window.
+    pub fn window_id(&self) -> Option<WindowId> {
+        let mut id = 0;
+        (unsafe { _AXUIElementGetWindow(self.0, &mut id) } == AX_SUCCESS && id != 0).then_some(id)
+    }
+
+    /// An app's windows.
+    pub fn windows(&self) -> Vec<Element> {
+        let Some(array) = self.attribute("AXWindows") else { return Vec::new() };
+        let count = unsafe { CFArrayGetCount(array.0) };
+        (0..count).map(|i| Element::retained(unsafe { CFArrayGetValueAtIndex(array.0, i) })).collect()
+    }
+
+    /// Where the window is, and its size, from the top left of the main screen.
+    pub fn frame(&self) -> Option<Rect> {
+        let mut origin = CGPoint::default();
+        let mut size = CGSize::default();
+        unsafe {
+            let position = self.attribute("AXPosition")?;
+            let extent = self.attribute("AXSize")?;
+            if AXValueGetValue(position.0, AX_VALUE_CGPOINT, &mut origin as *mut _ as *mut c_void) == 0
+                || AXValueGetValue(extent.0, AX_VALUE_CGSIZE, &mut size as *mut _ as *mut c_void) == 0
+            {
+                return None;
+            }
+        }
+        Some(Rect::new(origin.x, origin.y, size.width, size.height))
+    }
+
+    fn set_position(&self, x: f64, y: f64) -> bool {
+        let point = CGPoint { x, y };
+        let value = Owned(unsafe { AXValueCreate(AX_VALUE_CGPOINT, &point as *const _ as *const c_void) });
+        self.set_attribute("AXPosition", value.0)
+    }
+
+    fn set_size(&self, size: Size) -> bool {
+        let size = CGSize { width: size.width, height: size.height };
+        let value = Owned(unsafe { AXValueCreate(AX_VALUE_CGSIZE, &size as *const _ as *const c_void) });
+        self.set_attribute("AXSize", value.0)
+    }
+
+    /// Moves and resizes the window. It's sized both before and after moving, as a window can't
+    /// grow past the screen's edge from where it is, nor move where it doesn't fit yet.
+    pub fn set_frame(&self, rect: Rect) -> bool {
+        self.set_size(rect.size());
+        let moved = self.set_position(rect.x, rect.y);
+        let sized = self.set_size(rect.size());
+        moved && sized
+    }
+
+    pub fn is_minimized(&self) -> bool {
+        self.flag("AXMinimized")
+    }
+
+    pub fn set_minimized(&self, minimized: bool) -> bool {
+        self.set_attribute("AXMinimized", unsafe { if minimized { kCFBooleanTrue } else { kCFBooleanFalse } })
+    }
+
+    pub fn is_full_screen(&self) -> bool {
+        self.flag("AXFullScreen")
+    }
+
+    pub fn title(&self) -> String {
+        self.text("AXTitle")
+    }
+
+    /// Whether it's an ordinary window that can be moved and resized, rather than a dialog, a
+    /// panel, a window in full screen, or one of a fixed size.
+    pub fn is_tileable(&self) -> bool {
+        self.text("AXRole") == "AXWindow"
+            && self.text("AXSubrole") == "AXStandardWindow"
+            && !self.is_minimized()
+            && !self.is_full_screen()
+            && self.is_settable("AXPosition")
+            && self.is_settable("AXSize")
+    }
+}
+
+/// A window on screen, as the window server lists it.
+#[derive(Debug, Clone)]
+pub struct OnScreen {
+    pub id: WindowId,
+    pub pid: i32,
+}
+
+fn number(dict: CFDictionaryRef, key: &str) -> Option<i64> {
+    let key = CfString::new(key);
+    let value = unsafe { CFDictionaryGetValue(dict, key.0) };
+    if value.is_null() {
+        return None;
+    }
+    let mut number = 0i64;
+    (unsafe { CFNumberGetValue(value, CF_NUMBER_SINT64, &mut number as *mut _ as *mut c_void) } != 0).then_some(number)
+}
+
+/// The ordinary windows on screen, front to back. Those are the current Space's, and those
+/// shown on every Space.
+pub fn on_screen() -> Vec<OnScreen> {
+    let list = unsafe { CGWindowListCopyWindowInfo(WINDOW_LIST_ON_SCREEN_ONLY | WINDOW_LIST_EXCLUDE_DESKTOP, 0) };
+    if list.is_null() {
+        return Vec::new();
+    }
+    let list = Owned(list);
+    let bounds_key = CfString::new("kCGWindowBounds");
+    let count = unsafe { CFArrayGetCount(list.0) };
+    (0..count)
+        .filter_map(|i| {
+            let info = unsafe { CFArrayGetValueAtIndex(list.0, i) };
+            // Layer 0 has the ordinary windows; menus, the Dock and the menu bar are above it.
+            if number(info, "kCGWindowLayer")? != 0 {
+                return None;
+            }
+            // One with no size is drawn nowhere, like some apps' hidden helper windows.
+            let mut rect = CGRect::default();
+            let bounds = unsafe { CFDictionaryGetValue(info, bounds_key.0) };
+            if bounds.is_null()
+                || unsafe { CGRectMakeWithDictionaryRepresentation(bounds, &mut rect) } == 0
+                || rect.size.width < 1.0
+                || rect.size.height < 1.0
+            {
+                return None;
+            }
+            Some(OnScreen {
+                id: number(info, "kCGWindowNumber")? as WindowId,
+                pid: number(info, "kCGWindowOwnerPID")? as i32,
+            })
+        })
+        .collect()
+}
+
+/// Tells about changes to an app's windows, on the main run loop, until dropped.
+pub struct Observer {
+    observer: AXObserverRef,
+}
+
+/// What an observer is told about.
+pub const WINDOW_NOTIFICATIONS: [&str; 6] = [
+    "AXWindowCreated",
+    "AXUIElementDestroyed",
+    "AXWindowMoved",
+    "AXWindowResized",
+    "AXWindowMiniaturized",
+    "AXWindowDeminiaturized",
+];
+
+impl Observer {
+    pub fn new(pid: i32, callback: ObserverCallback) -> Option<Self> {
+        let mut observer: AXObserverRef = ptr::null();
+        if unsafe { AXObserverCreate(pid, callback, &mut observer) } != AX_SUCCESS || observer.is_null() {
+            return None;
+        }
+        let observer = Observer { observer };
+        let app = Element::app(pid);
+        let watched = WINDOW_NOTIFICATIONS
+            .iter()
+            .filter(|name| observer.watch(&app, name))
+            .count();
+        // Apps that aren't ready yet, or have no windows to tell about, can't be watched.
+        if watched == 0 {
+            return None;
+        }
+        unsafe {
+            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer.observer), kCFRunLoopDefaultMode);
+        }
+        Some(observer)
+    }
+
+    /// Whether this is the observer Accessibility called back.
+    pub fn is(&self, observer: *const c_void) -> bool {
+        self.observer == observer
+    }
+
+    fn watch(&self, element: &Element, notification: &str) -> bool {
+        let name = CfString::new(notification);
+        unsafe { AXObserverAddNotification(self.observer, element.0, name.0, ptr::null_mut()) == AX_SUCCESS }
+    }
+
+    /// Also tells when this window closes, which app-wide watching doesn't always.
+    pub fn watch_window(&self, window: &Element) {
+        self.watch(window, "AXUIElementDestroyed");
+    }
+}
+
+impl Drop for Observer {
+    fn drop(&mut self) {
+        unsafe {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(self.observer), kCFRunLoopDefaultMode);
+            CFRelease(self.observer);
+        }
+    }
+}
+
+/// The screens' areas for windows, from the top left of the main screen, as windows are placed.
+/// AppKit counts from the bottom left, so each is flipped against the main screen's height.
+pub fn flip(frame: Rect, main_height: f64) -> Rect {
+    Rect::new(frame.x, main_height - frame.y - frame.height, frame.width, frame.height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flips_a_screen_from_the_bottom_left_to_the_top_left() {
+        // A main screen 1000 high with the menu bar's 25 taken, and the Dock's 70 at the bottom.
+        assert_eq!(flip(Rect::new(0.0, 70.0, 1600.0, 905.0), 1000.0), Rect::new(0.0, 25.0, 1600.0, 905.0));
+        // A second screen above the main one.
+        assert_eq!(flip(Rect::new(0.0, 1000.0, 1920.0, 1080.0), 1000.0), Rect::new(0.0, -1080.0, 1920.0, 1080.0));
+    }
+
+    #[test]
+    fn lists_windows_on_screen_without_failing() {
+        // Whatever is open; this only checks reading the list doesn't fail.
+        let _ = on_screen();
+    }
+}
