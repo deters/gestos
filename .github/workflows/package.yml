@@ -211,9 +211,54 @@ jobs:
           name: alpine-apk-${{ matrix.arch }}
           path: apk/*.apk
 
+  build-macos:
+    name: Build macOS app
+    needs: beta
+    # Also when there's no beta to number.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: macos-15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Add the Rust targets for both kinds of Mac
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            macos/target
+          key: ${{ runner.os }}-macos-cargo-${{ hashFiles('macos/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-macos-cargo-
+
+      # Signed ad hoc: there's no Apple Developer ID to sign it with, or to notarize it.
+      - name: Build the app
+        env:
+          ARCHS: arm64 x86_64
+          VERSION: ${{ inputs.beta || github.ref_name }}
+          NUMBER: ${{ needs.beta.outputs.number }}
+        run: |
+          version=${VERSION#v}
+          file=$version
+          if [ -n "$NUMBER" ]; then
+            file="$version-beta$NUMBER"
+          fi
+          macos/build-app.sh - "$version"
+          mkdir -p mac
+          ditto -c -k --keepParent macos/target/Gestos.app "mac/Gestos-$file-macos.zip"
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-app
+          path: mac/*.zip
+
   release:
     name: Publish Github Release
-    needs: [beta, build-fedora, build-debian, build-alpine]
+    needs: [beta, build-fedora, build-debian, build-alpine, build-macos]
     runs-on: ubuntu-latest
     if: ${{ !failure() && !cancelled() && (startsWith(github.ref, 'refs/tags/v') || inputs.beta != '') }}
     permissions:
@@ -247,7 +292,7 @@ jobs:
       # What install.sh checks each package against before installing it.
       - name: Write the checksums
         run: |
-          find packages -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.apk' \) | sort |
+          find packages -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.apk' -o -name '*.zip' \) | sort |
             while read -r file; do
               (cd "$(dirname "$file")" && sha256sum "$(basename "$file")")
             done > SHA256SUMS
@@ -297,3 +342,4 @@ jobs:
             packages/**/*.rpm
             packages/**/*.deb
             packages/**/*.apk
+            packages/**/*.zip

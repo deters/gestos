@@ -8,6 +8,12 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Gestos now also runs on macOS 14 and later. Draw gestures with the right mouse button, and make and change them in the Gestures window, as on Linux. Some actions don't work on macOS yet, and the Gestures window marks them with a warning sign. (macOS)
+- Gestures can also be drawn with three or four fingers on the trackpad, after choosing how many in "Draw With Fingers" in Settings. Gestos then shows which macOS gestures use the same fingers, to change them in Trackpad settings. (macOS)
+- Gestos tiles windows on macOS as the GNOME extension does. Control+Option+T tiles the windows of the Space in front, or untiles them. "Tile Automatically" in Settings tiles every Space, also new ones. (macOS)
+
 ### Changed
 
 - The install script now also removes an older copy of Gestos installed from the source in `/usr/local`, which ran in place of the one it installed, and lists the files it removed.

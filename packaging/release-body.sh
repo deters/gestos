@@ -44,4 +44,9 @@ alpine=$(find_package 'gestos-*-x86_64.apk')
 row "Alpine" "${alpine:-$(find_package 'gestos-*-r[0-9].apk')}" "doas apk add --allow-untrusted"
 row "Alpine on ARM" "$(find_package 'gestos-*-aarch64.apk')" "doas apk add --allow-untrusted"
 echo
+mac=$(find_package 'Gestos-*-macos.zip')
+if [ -n "$mac" ]; then
+	echo "On a Mac with macOS 14 or later, download \`$mac\`, open it, and move Gestos to Applications. Gestos isn't signed by Apple, so macOS refuses to open it the first time: then open System Settings, go to Privacy & Security, and click Open Anyway. Gestos then asks for Accessibility access, which it needs to draw gestures and tile windows. After updating Gestos, turn its Accessibility access off and on again."
+	echo
+fi
 echo "On GNOME, log out and back in after installing, then turn on the Gestos extension in Preferences."
