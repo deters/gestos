@@ -272,6 +272,17 @@ struct GesturesView: View {
                 .disabled(model.path.isEmpty)
                 .opacity(model.path.isEmpty ? 0 : 1)
             }
+            // At the end of the header, as Linux has its Preferences button, which macOS calls
+            // Settings.
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    AppWindow.settings.show()
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .help("Settings")
+                .keyboardShortcut(",", modifiers: .command)
+            }
         }
         .safeAreaInset(edge: .bottom) {
             if let deleted = model.deleted {
