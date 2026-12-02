@@ -1,8 +1,11 @@
-//! Gestos on macOS: gestures drawn with the right mouse button, and window tiling, without the
-//! settings app yet. Gestures are read from the same `gestos.yaml` as on Linux.
+//! Gestos on macOS: gestures drawn with the right mouse button, and window tiling. This is the
+//! part that does the work, built as a library that the Swift app, in `Sources/`, starts and
+//! shows the settings of, through the functions in `ffi.rs`. Gestures are read from the same
+//! `gestos.yaml` as on Linux.
 
 mod actions;
 mod app;
+mod ffi;
 mod gestures;
 mod hotkey;
 mod keycodes;
@@ -49,7 +52,7 @@ pub fn log_path() -> PathBuf {
 }
 
 /// Started from Finder, an app's output goes nowhere, so it's written to the log instead.
-fn log_to_file() {
+pub fn log_to_file() {
     if unsafe { libc::isatty(1) } == 1 {
         return;
     }
@@ -63,10 +66,4 @@ fn log_to_file() {
         libc::dup2(file.as_raw_fd(), 1);
         libc::dup2(file.as_raw_fd(), 2);
     }
-}
-
-fn main() {
-    log_to_file();
-    println!("gestos: Gestos {} for macOS.", env!("CARGO_PKG_VERSION"));
-    app::run();
 }

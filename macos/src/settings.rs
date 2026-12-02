@@ -3,20 +3,32 @@
 use serde::Deserialize;
 use std::path::PathBuf;
 
-const DEFAULT_SETTINGS: &str = "\
-# Gestos on macOS: settings for testing.
-# Save this file, then switch tiling off and on again for them to apply.
+/// The file, with comments, for the values given. Gestos's settings window writes it too.
+fn file_text(settings: &Settings) -> String {
+    format!(
+        "# Gestos on macOS. These are also in Gestos's Settings window, which writes this file.\n\
+         \n\
+         # Space between tiled windows, and around them, in points. GNOME's default is 0.\n\
+         window_gap: {}\n\
+         \n\
+         # The shortcut that switches tiling on and off: modifiers and a key, joined by +.\n\
+         # Modifiers: Control, Alt (Option), Shift, Super (Command).\n\
+         # Keys: A to Z, 0 to 9, F1 to F20, Left, Right, Up, Down, space, Return, Tab.\n\
+         tile_shortcut: {}\n",
+        settings.window_gap, settings.tile_shortcut
+    )
+}
 
-# Space between tiled windows, and around them, in points. GNOME's default is 0.
-window_gap: 8
+/// Saves the settings, as the settings window changes them.
+pub fn save(settings: &Settings) -> std::io::Result<()> {
+    let path = path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, file_text(settings))
+}
 
-# The shortcut that switches tiling on and off: modifiers and a key, joined by +.
-# Modifiers: Control, Alt (Option), Shift, Super (Command).
-# Keys: A to Z, 0 to 9, F1 to F12, Left, Right, Up, Down, Space, Return, Tab.
-tile_shortcut: Control+Alt+T
-";
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct Settings {
     pub window_gap: u32,
@@ -39,8 +51,7 @@ pub fn path() -> PathBuf {
 pub fn load() -> Settings {
     let path = path();
     if !path.exists() {
-        let made = path.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&path, DEFAULT_SETTINGS));
-        if let Err(e) = made {
+        if let Err(e) = save(&Settings::default()) {
             eprintln!("gestos: Couldn't make {}: {e}", path.display());
         }
     }
@@ -87,7 +98,9 @@ mod tests {
 
     #[test]
     fn reads_the_default_file() {
-        assert_eq!(parse(DEFAULT_SETTINGS).unwrap(), Settings::default());
+        assert_eq!(parse(&file_text(&Settings::default())).unwrap(), Settings::default());
+        let changed = Settings { window_gap: 0, tile_shortcut: "Super+Shift+F5".to_string() };
+        assert_eq!(parse(&file_text(&changed)).unwrap(), changed);
     }
 
     #[test]

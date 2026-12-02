@@ -1,0 +1,17 @@
+// What the Rust part of Gestos offers the Swift app. See src/ffi.rs.
+#include <stdbool.h>
+#include <stdint.h>
+
+void gestos_free(char *text);
+void gestos_start(void (*changed)(void));
+void gestos_stop(void);
+bool gestos_is_trusted(void);
+void gestos_open_accessibility_settings(void);
+bool gestos_is_tiling(void);
+void gestos_toggle_tiling(void);
+void gestos_open_gestures_file(void);
+void gestos_open_log(void);
+char *gestos_settings(void);
+char *gestos_save_settings(const char *json);
+char *gestos_shortcut_text(uint16_t key_code, uint64_t flags);
+void gestos_pause_shortcut(bool paused);

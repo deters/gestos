@@ -1,5 +1,5 @@
-//! The app around tiling: the menu bar icon, the shortcut, and telling tiling what happens to
-//! windows, all on the main thread.
+//! Gestos itself, under the Swift app's windows: the shortcut, gestures, and telling tiling what
+//! happens to windows, all on the main thread.
 
 use crate::gestures::Gestures;
 use crate::hotkey::{self, Hotkey};
@@ -12,15 +12,12 @@ use crate::windows::{self, cf_string_text, Element, Observer, WindowId};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::runtime::ProtocolObject;
-use objc2::{define_class, msg_send, sel, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSControlStateValueOff, NSControlStateValueOn, NSEvent,
-    NSEventMask, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSScreen, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
-    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
+    NSApplicationActivationPolicy, NSEvent, NSEventMask, NSScreen, NSWorkspace,
+    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidLaunchApplicationNotification,
+    NSWorkspaceDidTerminateApplicationNotification,
 };
-use objc2_foundation::{ns_string, MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSString, NSTimer, NSURL};
+use objc2_foundation::{MainThreadMarker, NSNotification, NSString, NSTimer, NSURL};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -40,11 +37,10 @@ struct State {
     trail: Trail,
     /// Whether the right button is caught, which needs the Accessibility permission.
     tapping: bool,
-    tile_item: Retained<NSMenuItem>,
-    permission_item: Retained<NSMenuItem>,
+    /// Whether the shortcut is let go of while a new one is typed.
+    shortcut_paused: bool,
+    changed: Option<extern "C" fn()>,
     // Kept so they stay registered while the app runs.
-    _status_item: Retained<NSStatusItem>,
-    _target: Retained<MenuTarget>,
     _keep: Vec<Retained<AnyObject>>,
 }
 
@@ -95,129 +91,47 @@ fn screen_areas() -> Vec<Rect> {
         .collect()
 }
 
-define_class!(
-    // SAFETY: NSObject has no subclassing requirements, and MenuTarget doesn't implement Drop.
-    #[unsafe(super = NSObject)]
-    #[thread_kind = MainThreadOnly]
-    #[name = "GestosMenuTarget"]
-    struct MenuTarget;
-
-    impl MenuTarget {
-        #[unsafe(method(toggleTiling:))]
-        fn toggle_tiling(&self, _sender: Option<&AnyObject>) {
-            toggle();
-        }
-
-        #[unsafe(method(openGestures:))]
-        fn open_gestures(&self, _sender: Option<&AnyObject>) {
-            crate::gestures::make_starter_file();
-            open_file(&crate::gestures::path());
-        }
-
-        #[unsafe(method(openSettings:))]
-        fn open_settings(&self, _sender: Option<&AnyObject>) {
-            settings::load();
-            open_file(&settings::path());
-        }
-
-        #[unsafe(method(openLog:))]
-        fn open_log(&self, _sender: Option<&AnyObject>) {
-            open_file(&crate::log_path());
-        }
-
-        #[unsafe(method(openAccessibility:))]
-        fn open_accessibility(&self, _sender: Option<&AnyObject>) {
-            windows::is_trusted(true);
-            if let Some(url) = NSURL::URLWithString(&NSString::from_str(ACCESSIBILITY_SETTINGS)) {
-                NSWorkspace::sharedWorkspace().openURL(&url);
-            }
-        }
-
-        #[unsafe(method(quit:))]
-        fn quit(&self, _sender: Option<&AnyObject>) {
-            NSApplication::sharedApplication(self.mtm()).terminate(None);
-        }
-    }
-
-    unsafe impl NSObjectProtocol for MenuTarget {}
-
-    unsafe impl NSApplicationDelegate for MenuTarget {
-        /// However Gestos is quit, windows get their sizes back, as when tiling is switched off.
-        #[unsafe(method(applicationWillTerminate:))]
-        fn will_terminate(&self, _notification: &NSNotification) {
-            with_state(|state| {
-                if state.tiler.on {
-                    state.tiler.stop(&screen_areas());
-                }
-            });
-            println!("gestos: Quit.");
-        }
-    }
-);
-
-impl MenuTarget {
-    fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(());
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
 fn open_file(path: &std::path::Path) {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     NSWorkspace::sharedWorkspace().openURL(&url);
 }
 
-fn menu_item(title: &str, action: objc2::runtime::Sel, target: &MenuTarget) -> Retained<NSMenuItem> {
-    let item = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm()), &NSString::from_str(title), Some(action), ns_string!(""))
-    };
-    unsafe { item.setTarget(Some(target)) };
-    item
+/// Opens Privacy & Security at Accessibility, after asking macOS to list Gestos there.
+pub fn open_accessibility_settings() {
+    windows::is_trusted(true);
+    if let Some(url) = NSURL::URLWithString(&NSString::from_str(ACCESSIBILITY_SETTINGS)) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
 }
 
-/// Starts the app: the menu bar icon, the shortcut, and watching windows.
-pub fn run() {
-    let mtm = mtm();
-    let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+pub fn open_gestures_file() {
+    crate::gestures::make_starter_file();
+    open_file(&crate::gestures::path());
+}
 
+pub fn open_log() {
+    open_file(&crate::log_path());
+}
+
+/// Tells the app's windows that something they show changed, such as tiling being switched on
+/// with the shortcut.
+fn notify(state: &State) {
+    if let Some(changed) = state.changed {
+        changed();
+    }
+}
+
+/// Starts Gestos: the shortcut, the right button, and watching windows. The app's windows are
+/// told through `changed` when what they show changes.
+pub fn start(changed: Option<extern "C" fn()>) {
+    let mtm = mtm();
     let tiler = match Tiler::new() {
         Ok(tiler) => tiler,
         Err(e) => {
             eprintln!("gestos: Can't tile: {e}");
-            std::process::exit(1);
+            return;
         }
     };
-
-    let target = MenuTarget::new(mtm);
-    app.setDelegate(Some(ProtocolObject::from_ref(&*target)));
-    let menu = NSMenu::new(mtm);
-    let permission_item = menu_item("Allow Gestos to Control Windows…", sel!(openAccessibility:), &target);
-    let tile_item = menu_item("Tile Windows", sel!(toggleTiling:), &target);
-    menu.addItem(&permission_item);
-    menu.addItem(&tile_item);
-    menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&menu_item("Open Gestures File", sel!(openGestures:), &target));
-    menu.addItem(&menu_item("Open Settings File", sel!(openSettings:), &target));
-    menu.addItem(&menu_item("Open Log", sel!(openLog:), &target));
-    menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&menu_item("Quit Gestos", sel!(quit:), &target));
-
-    let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    if let Some(button) = status_item.button(mtm) {
-        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            ns_string!("rectangle.split.3x1"),
-            Some(ns_string!("Gestos")),
-        );
-        match image {
-            Some(image) => {
-                image.setTemplate(true);
-                button.setImage(Some(&image));
-            }
-            None => button.setTitle(ns_string!("Gestos")),
-        }
-    }
-    status_item.setMenu(Some(&menu));
 
     let trusted = windows::is_trusted(true);
     println!("gestos: Started. {}", if trusted { "Gestos may control windows." } else { "Waiting for the Accessibility permission." });
@@ -229,16 +143,14 @@ pub fn run() {
             observers: HashMap::new(),
             watched: HashSet::new(),
             hotkey: None,
+            shortcut_paused: false,
             trusted,
             check_pending: false,
             gestures: Gestures::new(),
             trail: Trail::new(mtm),
             tapping: false,
             drag_pending: false,
-            tile_item,
-            permission_item,
-            _status_item: status_item,
-            _target: target,
+            changed,
             _keep: keep,
         })
     });
@@ -248,7 +160,6 @@ pub fn run() {
     with_state(|state| {
         start_tapping(state);
         register_shortcut(state, &settings::load().tile_shortcut);
-        update_menu(state);
         sync_observers(state);
     });
     // Apps that weren't ready to be watched yet are tried again, and the permission is checked
@@ -259,14 +170,94 @@ pub fn run() {
             if trusted != state.trusted {
                 state.trusted = trusted;
                 println!("gestos: {}", if trusted { "Gestos may control windows now." } else { "Gestos may no longer control windows." });
-                update_menu(state);
+                notify(state);
             }
             start_tapping(state);
             sync_observers(state);
         })
     });
+}
 
-    app.run();
+/// Ends tiling as Gestos quits, so windows get their sizes back.
+pub fn stop() {
+    with_state(|state| {
+        if state.tiler.on {
+            state.tiler.stop(&screen_areas());
+        }
+    });
+    println!("gestos: Quit.");
+}
+
+pub fn is_trusted() -> bool {
+    let mut trusted = false;
+    with_state(|state| trusted = state.trusted);
+    trusted
+}
+
+pub fn is_tiling() -> bool {
+    let mut on = false;
+    with_state(|state| on = state.tiler.on);
+    on
+}
+
+/// The settings as the settings window shows them: the Mac's own, and whether the path is drawn,
+/// which is in the gestures' file, as on Linux.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SettingsView {
+    pub window_gap: u32,
+    pub tile_shortcut: String,
+    #[serde(default)]
+    pub shortcut_label: String,
+    pub show_path: bool,
+}
+
+pub fn settings_view() -> SettingsView {
+    let settings = settings::load();
+    let mut show_path = true;
+    with_state(|state| show_path = state.gestures.show_path());
+    SettingsView {
+        shortcut_label: crate::keycodes::label(&settings.tile_shortcut).unwrap_or_default(),
+        window_gap: settings.window_gap,
+        tile_shortcut: settings.tile_shortcut,
+        show_path,
+    }
+}
+
+/// Saves what the settings window changed, and uses it at once: the shortcut is registered again,
+/// and tiles get the new gap.
+pub fn save_settings(view: &SettingsView) -> Result<(), String> {
+    settings::parse_shortcut(&view.tile_shortcut)?;
+    let saved = settings::Settings { window_gap: view.window_gap.min(100), tile_shortcut: view.tile_shortcut.clone() };
+    settings::save(&saved).map_err(|e| format!("Couldn't save the settings: {e}"))?;
+    let mut result = Ok(());
+    with_state(|state| {
+        if let Err(e) = state.gestures.set_show_path(view.show_path) {
+            result = Err(e);
+        }
+        state.hotkey = None;
+        if !state.shortcut_paused {
+            register_shortcut(state, &saved.tile_shortcut);
+        }
+        if state.tiler.on && state.tiler.gap() != saved.window_gap as f64 {
+            state.tiler.set_gap(saved.window_gap as f64);
+            arrange(state);
+        }
+        notify(state);
+    });
+    result
+}
+
+/// Lets go of the shortcut while a new one is typed in the settings window, so typing the one in
+/// use doesn't switch tiling.
+pub fn pause_shortcut(paused: bool) {
+    with_state(|state| {
+        state.shortcut_paused = paused;
+        if paused {
+            state.hotkey = None;
+        } else {
+            register_shortcut(state, &settings::load().tile_shortcut);
+        }
+    });
 }
 
 /// Catches the right button, once Gestos may.
@@ -355,37 +346,6 @@ fn register_shortcut(state: &mut State, text: &str) {
     }
 }
 
-fn update_menu(state: &State) {
-    state.permission_item.setHidden(state.trusted);
-    state.tile_item.setEnabled(state.trusted);
-    state.tile_item.setState(if state.tiler.on { NSControlStateValueOn } else { NSControlStateValueOff });
-    if let Some(hotkey) = &state.hotkey {
-        // Shown beside the item, as menus show shortcuts.
-        if let Some(key) = key_label(hotkey.shortcut.key_code) {
-            state.tile_item.setKeyEquivalent(&NSString::from_str(&key));
-            let mods = hotkey.shortcut.modifiers;
-            let mut flags = NSEventModifierFlags::empty();
-            for (carbon, flag) in [
-                (0x100, NSEventModifierFlags::Command),
-                (0x200, NSEventModifierFlags::Shift),
-                (0x800, NSEventModifierFlags::Option),
-                (0x1000, NSEventModifierFlags::Control),
-            ] {
-                if mods & carbon != 0 {
-                    flags |= flag;
-                }
-            }
-            state.tile_item.setKeyEquivalentModifierMask(flags);
-        }
-    }
-}
-
-/// The letter or digit a key code is for, to show the shortcut in the menu.
-fn key_label(key_code: u32) -> Option<String> {
-    let letters = "asdfhgzxcv?bqweryt123465=97-80]ou[ip?lj'k;\\,/nm.";
-    letters.chars().nth(key_code as usize).filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_string())
-}
-
 /// Switches tiling on or off. The settings are read again each time it's switched on.
 pub fn toggle() {
     with_state(|state| {
@@ -393,7 +353,7 @@ pub fn toggle() {
             state.trusted = windows::is_trusted(true);
             if !state.trusted {
                 println!("gestos: Can't tile without the Accessibility permission.");
-                update_menu(state);
+                notify(state);
                 return;
             }
         }
@@ -408,7 +368,7 @@ pub fn toggle() {
             state.tiler.start(settings.window_gap as f64, &areas);
             after_arrange(state);
         }
-        update_menu(state);
+        notify(state);
     });
 }
 
@@ -568,17 +528,4 @@ fn watch_mouse() -> Option<Retained<AnyObject>> {
         });
     });
     NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp, &block)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn labels_the_keys_of_shortcuts() {
-        assert_eq!(key_label(0x11).as_deref(), Some("t"));
-        assert_eq!(key_label(0x00).as_deref(), Some("a"));
-        assert_eq!(key_label(0x12).as_deref(), Some("1"));
-        assert_eq!(key_label(0x7A), None);
-    }
 }

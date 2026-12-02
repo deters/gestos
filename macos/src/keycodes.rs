@@ -56,6 +56,80 @@ pub fn key_code(name: &str) -> Option<u16> {
     Some(code)
 }
 
+/// A key's name, as Gestos writes it, from its code: the opposite of `key_code`.
+pub fn key_name(code: u16) -> Option<String> {
+    let letters = (b'a'..=b'z').map(|c| (c as char).to_string());
+    let digits = (0..10).map(|d| d.to_string());
+    let function = (1..=20).map(|n| format!("F{n}"));
+    let named = [
+        "Return", "Tab", "space", "BackSpace", "Escape", "Delete", "Home", "End", "Page_Up", "Page_Down",
+        "Left", "Right", "Down", "Up", "minus", "equal", "bracketleft", "bracketright", "semicolon",
+        "apostrophe", "grave", "backslash", "comma", "period", "slash",
+    ]
+    .map(str::to_string);
+    letters
+        .map(|name| name.to_uppercase())
+        .chain(digits)
+        .chain(function)
+        .chain(named)
+        .find(|name| key_code(name) == Some(code))
+}
+
+/// How macOS menus show a shortcut written like `Control+Alt+T`: `⌃⌥T`.
+pub fn label(text: &str) -> Option<String> {
+    let combo = parse_combo(text).ok()?;
+    let mut label = String::new();
+    for (modifier, symbol) in [(Modifier::Control, '⌃'), (Modifier::Option, '⌥'), (Modifier::Shift, '⇧'), (Modifier::Command, '⌘')] {
+        if combo.modifiers.contains(&modifier) {
+            label.push(symbol);
+        }
+    }
+    if let Some(name) = combo.key.and_then(key_name) {
+        let shown = match name.as_str() {
+            "Return" => "↩".to_string(),
+            "Tab" => "⇥".to_string(),
+            "space" => "Space".to_string(),
+            "BackSpace" => "⌫".to_string(),
+            "Delete" => "⌦".to_string(),
+            "Escape" => "⎋".to_string(),
+            "Left" => "←".to_string(),
+            "Right" => "→".to_string(),
+            "Up" => "↑".to_string(),
+            "Down" => "↓".to_string(),
+            "Page_Up" => "⇞".to_string(),
+            "Page_Down" => "⇟".to_string(),
+            "Home" => "↖".to_string(),
+            "End" => "↘".to_string(),
+            "minus" => "-".to_string(),
+            "equal" => "=".to_string(),
+            "bracketleft" => "[".to_string(),
+            "bracketright" => "]".to_string(),
+            "semicolon" => ";".to_string(),
+            "apostrophe" => "'".to_string(),
+            "grave" => "`".to_string(),
+            "backslash" => "\\".to_string(),
+            "comma" => ",".to_string(),
+            "period" => ".".to_string(),
+            "slash" => "/".to_string(),
+            other => other.to_string(),
+        };
+        label.push_str(&shown);
+    }
+    Some(label)
+}
+
+/// A shortcut typed on the keyboard, as Gestos writes it, like `Control+Alt+T`, from the key's
+/// code and the modifier flags of its event.
+pub fn shortcut_text(code: u16, flags: u64) -> Option<String> {
+    let mut parts: Vec<String> = [(Modifier::Control, "Control"), (Modifier::Option, "Alt"), (Modifier::Shift, "Shift"), (Modifier::Command, "Super")]
+        .iter()
+        .filter(|(modifier, _)| flags & modifier.event_flag() != 0)
+        .map(|(_, name)| name.to_string())
+        .collect();
+    parts.push(key_name(code)?);
+    Some(parts.join("+"))
+}
+
 /// A modifier, by its Linux name. Super is Command, and Alt is Option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Modifier {
@@ -147,6 +221,24 @@ mod tests {
         assert_eq!(key_code("bracketleft"), Some(0x21));
         assert_eq!(key_code("Banana"), None);
         assert_eq!(key_code("F21"), None);
+    }
+
+    #[test]
+    fn names_keys_back_from_their_codes() {
+        assert_eq!(key_name(0x11).as_deref(), Some("T"));
+        assert_eq!(key_name(0x12).as_deref(), Some("1"));
+        assert_eq!(key_name(0x7B).as_deref(), Some("Left"));
+        assert_eq!(key_name(0x60).as_deref(), Some("F5"));
+        assert_eq!(key_name(0x37), None);
+    }
+
+    #[test]
+    fn writes_and_shows_shortcuts_as_typed() {
+        let typed = shortcut_text(0x11, (1 << 18) | (1 << 19)).unwrap();
+        assert_eq!(typed, "Control+Alt+T");
+        assert_eq!(label(&typed).as_deref(), Some("⌃⌥T"));
+        assert_eq!(label("Super+Shift+Left").as_deref(), Some("⇧⌘←"));
+        assert_eq!(label("Control+Alt+space").as_deref(), Some("⌃⌥Space"));
     }
 
     #[test]

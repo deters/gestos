@@ -74,6 +74,14 @@ impl Tiler {
         })
     }
 
+    pub fn gap(&self) -> f64 {
+        self.gap
+    }
+
+    pub fn set_gap(&mut self, gap: f64) {
+        self.gap = gap;
+    }
+
     /// The tiled windows, and the apps they're of, so that each one's closing is watched.
     pub fn tiled_windows(&self) -> impl Iterator<Item = (WindowId, &Element)> {
         self.windows.iter().map(|(id, window)| (*id, &window.element))

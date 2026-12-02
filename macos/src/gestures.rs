@@ -95,6 +95,19 @@ impl Gestures {
         self.config.as_ref().is_none_or(|config| config.show_path)
     }
 
+    /// Draws the path or not, saved in the gestures' file, where Linux keeps it too.
+    pub fn set_show_path(&mut self, show: bool) -> Result<(), String> {
+        self.load();
+        let config = self.config.as_mut().ok_or("The gestures' file can't be read, so the setting can't be saved in it")?;
+        if config.show_path == show {
+            return Ok(());
+        }
+        config.show_path = show;
+        config.save_to_file().map_err(|e| format!("Couldn't save the gestures' file: {e}"))?;
+        self.modified = std::fs::metadata(path()).and_then(|m| m.modified()).ok();
+        Ok(())
+    }
+
     /// The gesture drawn, with the modifiers held, in the app in front. One made for that app is
     /// an exception to those that work everywhere, as on Linux. Where a drawing is close to
     /// several, the closest is taken, as the Mac has no chooser yet.
@@ -124,8 +137,9 @@ impl Gestures {
 mod tests {
     use super::*;
 
-    fn starter() -> Configuration {
-        let dir = std::env::temp_dir().join(format!("gestos-starter-{}", std::process::id()));
+    /// The starter gestures, read from a folder of the test's own, as tests run at the same time.
+    fn starter(test: &str) -> Configuration {
+        let dir = std::env::temp_dir().join(format!("gestos-starter-{test}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("gestos.yaml");
         std::fs::write(&file, STARTER_GESTURES).unwrap();
@@ -136,7 +150,7 @@ mod tests {
 
     #[test]
     fn the_starter_gestures_all_do_something_on_macos() {
-        let config = starter();
+        let config = starter("actions");
         assert_eq!(config.gestures.len(), 9);
         for gesture in &config.gestures {
             assert_eq!(gesture.actions.len(), 1, "{}", gesture.name);
@@ -145,7 +159,7 @@ mod tests {
 
     #[test]
     fn tells_the_starter_gestures_apart() {
-        let config = starter();
+        let config = starter("apart");
         let templates: Vec<(String, Vec<Point2D>)> =
             config.gestures.iter().map(|g| (g.name.clone(), g.points.clone())).collect();
         for gesture in &config.gestures {
