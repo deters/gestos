@@ -220,3 +220,9 @@ pub extern "C" fn gestos_remove_all_gestures() -> *mut c_char {
 pub extern "C" fn gestos_save_report() -> *mut c_char {
     answer(app::save_report().map(|path| path.display().to_string()))
 }
+
+/// What macOS does itself with that many fingers on the trackpad, as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_trackpad_conflicts(fingers: u8) -> *mut c_char {
+    answer(Ok(crate::trackpad::conflicts(fingers)))
+}

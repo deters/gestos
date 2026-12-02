@@ -99,7 +99,9 @@ struct DrawSheet: View {
     private var drawHint: String {
         let button = GestosModel.shared.settings.drawButton
         let name = drawButtons.first { $0.1 == button }?.0 ?? "right"
-        return "Use the \(name.lowercased()) button of the mouse."
+        let fingers = GestosModel.shared.settings.trackpadFingers
+        let mouse = "Use the \(name.lowercased()) button of the mouse"
+        return fingers == 0 ? mouse + "." : mouse + ", or \(fingers == 3 ? "three" : "four") fingers on the trackpad."
     }
 
     private func start() {

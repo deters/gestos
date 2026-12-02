@@ -17,8 +17,11 @@ fn file_text(settings: &Settings) -> String {
          tile_shortcut: {}\n\
          \n\
          # Whether every Space is tiled as it's shown, without switching each on.\n\
-         tile_automatically: {}\n",
-        settings.window_gap, settings.tile_shortcut, settings.tile_automatically
+         tile_automatically: {}\n\
+         \n\
+         # How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.\n\
+         trackpad_fingers: {}\n",
+        settings.window_gap, settings.tile_shortcut, settings.tile_automatically, settings.trackpad_fingers
     )
 }
 
@@ -39,11 +42,13 @@ pub struct Settings {
     /// Whether every Space is tiled as it's shown, as GNOME's Tile Automatically tiles every
     /// workspace.
     pub tile_automatically: bool,
+    /// How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.
+    pub trackpad_fingers: u8,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { window_gap: 8, tile_shortcut: "Control+Alt+T".to_string(), tile_automatically: false }
+        Settings { window_gap: 8, tile_shortcut: "Control+Alt+T".to_string(), tile_automatically: false, trackpad_fingers: 0 }
     }
 }
 
@@ -105,7 +110,7 @@ mod tests {
     #[test]
     fn reads_the_default_file() {
         assert_eq!(parse(&file_text(&Settings::default())).unwrap(), Settings::default());
-        let changed = Settings { window_gap: 0, tile_shortcut: "Super+Shift+F5".to_string(), tile_automatically: true };
+        let changed = Settings { window_gap: 0, tile_shortcut: "Super+Shift+F5".to_string(), tile_automatically: true, trackpad_fingers: 4 };
         assert_eq!(parse(&file_text(&changed)).unwrap(), changed);
     }
 

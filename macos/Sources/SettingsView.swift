@@ -12,6 +12,8 @@ struct SettingsView: View {
     @EnvironmentObject private var model: GestosModel
     @StateObject private var loginItem = LoginItem()
     @State private var confirming: Confirmation?
+    /// What macOS does itself with the fingers that draw, which runs as well.
+    @State private var trackpadConflicts: [TrackpadConflict] = []
     @State private var failure: String?
 
     var body: some View {
@@ -57,6 +59,22 @@ struct SettingsView: View {
                 } label: {
                     Text("Draw With")
                     Text("The mouse button that draws gestures")
+                }
+                LabeledContent {
+                    Picker("Draw With Fingers", selection: setting(\.trackpadFingers)) {
+                        Text("Off").tag(0)
+                        Text("Three").tag(3)
+                        Text("Four").tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                } label: {
+                    Text("Draw With Fingers")
+                    Text("Draw gestures on the trackpad, as with the mouse button")
+                }
+                if model.settings.trackpadFingers != 0 && !trackpadConflicts.isEmpty {
+                    TrackpadNote(fingers: model.settings.trackpadFingers, conflicts: trackpadConflicts)
                 }
                 // It's the right button that's held, so it only works while the right one draws.
                 Toggle(isOn: setting(\.overviewClick)) {
@@ -142,10 +160,14 @@ struct SettingsView: View {
         .onAppear {
             model.refresh()
             loginItem.refresh()
+            readTrackpad()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // Back from System Settings, where the trackpad's gestures may have been changed.
             loginItem.refresh()
+            readTrackpad()
         }
+        .onChange(of: model.settings.trackpadFingers) { _, _ in readTrackpad() }
         .alert(confirming?.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { confirmation in
             Button("Cancel", role: .cancel) { confirming = nil }
             switch confirmation {
@@ -162,6 +184,11 @@ struct SettingsView: View {
         } message: {
             Text(failure ?? "")
         }
+    }
+
+    private func readTrackpad() {
+        let fingers = UInt8(clamping: model.settings.trackpadFingers)
+        trackpadConflicts = (try? answer(gestos_trackpad_conflicts(fingers), as: [TrackpadConflict].self).get()) ?? []
     }
 
     private func setting<T>(_ field: WritableKeyPath<GestosSettings, T>) -> Binding<T> {
@@ -354,5 +381,49 @@ struct ShortcutRecorder: View {
             recording = false
             gestos_pause_shortcut(false)
         }
+    }
+}
+
+struct TrackpadConflict: Decodable, Hashable {
+    var what: String
+    var settings: String
+}
+
+/// Says what macOS does itself with the fingers that draw, which runs as well as a gesture drawn
+/// with them, and where to move it to the other number of fingers, or turn it off.
+struct TrackpadNote: View {
+    let fingers: Int
+    let conflicts: [TrackpadConflict]
+
+    private var other: String { fingers == 3 ? "four" : "three" }
+    private var count: String { fingers == 3 ? "three" : "four" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text("macOS also uses \(count) fingers for \(conflicts.map(\.what).formatted(.list(type: .and))). "
+                     + "They'd run as well as a gesture drawn with \(count) fingers. "
+                     + "Set them to \(other) fingers, or turn them off.")
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+            }
+            HStack {
+                if conflicts.contains(where: { $0.settings == "trackpad" }) {
+                    Button("Open Trackpad Settings…") {
+                        open("x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
+                    }
+                }
+                if conflicts.contains(where: { $0.settings == "accessibility" }) {
+                    Button("Open Accessibility Settings…") {
+                        open("x-apple.systempreferences:com.apple.preference.universalaccess?Mouse")
+                    }
+                }
+            }
+        }
+        .font(.callout)
+    }
+
+    private func open(_ address: String) {
+        if let url = URL(string: address) { NSWorkspace.shared.open(url) }
     }
 }

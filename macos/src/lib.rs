@@ -46,6 +46,7 @@ mod layout;
 mod settings;
 mod sizes;
 mod tiling;
+mod trackpad;
 mod windows;
 
 use std::path::PathBuf;

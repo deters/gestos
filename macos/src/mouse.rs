@@ -140,7 +140,7 @@ fn events_of(button: i64) -> (u32, u32, u32) {
 }
 static PORT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
-fn modifiers_of(flags: u64) -> Modifiers {
+pub fn modifiers_of(flags: u64) -> Modifiers {
     Modifiers {
         ctrl: flags & FLAG_CONTROL != 0,
         alt: flags & FLAG_OPTION != 0,

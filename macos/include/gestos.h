@@ -32,3 +32,4 @@ char *gestos_export_gestures(const char *path);
 char *gestos_export_name(void);
 char *gestos_remove_all_gestures(void);
 char *gestos_save_report(void);
+char *gestos_trackpad_conflicts(uint8_t fingers);
