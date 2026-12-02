@@ -41,6 +41,8 @@ final class AppWindow {
     func show() {
         if window == nil {
             let hosting = NSHostingController(rootView: content())
+            // The window takes SwiftUI's toolbar and title: the back button and the search field.
+            hosting.sceneBridgingOptions = [.toolbars, .title]
             if !resizable {
                 hosting.sizingOptions = [.preferredContentSize]
             }

@@ -279,10 +279,38 @@ struct GesturesView: View {
         .onAppear {
             InstalledApps.share()
             model.changed()
+            BackKeys.install()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // The file may have been changed in an editor meanwhile.
             DispatchQueue.main.async { model.changed() }
+        }
+    }
+}
+
+/// Back a page, as Linux goes back with Escape, Alt+Left or the mouse's back button. On the Mac,
+/// ⌘[ is the Back shortcut, and Escape on the main page is left to its search.
+enum BackKeys {
+    private static var monitor: Any?
+
+    static func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .otherMouseDown]) { event in
+            let model = GesturesWindowModel.shared
+            guard event.window?.title == "Gestures", model.flow == nil, !model.path.isEmpty else { return event }
+            let back: Bool
+            switch event.type {
+            case .keyDown:
+                let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                back = (event.keyCode == 53 && mods.isEmpty) || (event.keyCode == 33 && mods == .command)
+            case .otherMouseDown:
+                back = event.buttonNumber == 3
+            default:
+                back = false
+            }
+            guard back else { return event }
+            model.path.removeLast()
+            return nil
         }
     }
 }
