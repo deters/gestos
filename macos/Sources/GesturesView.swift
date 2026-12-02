@@ -253,11 +253,26 @@ struct GesturesView: View {
     var body: some View {
         NavigationStack(path: $model.path) {
             PageView(route: nil)
+                // The main page's search, as on Linux, where typing on another page goes to it.
+                .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
                 .navigationDestination(for: Route.self) { route in
                     PageView(route: route)
+                        // The window's own back button is the one, as on Linux.
+                        .navigationBarBackButtonHidden(true)
                 }
         }
-        .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    model.path.removeLast()
+                } label: {
+                    Label("Back", systemImage: "chevron.left")
+                }
+                .help("Back")
+                .disabled(model.path.isEmpty)
+                .opacity(model.path.isEmpty ? 0 : 1)
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             if let deleted = model.deleted {
                 UndoBar(name: deleted.name) { model.undo() }
@@ -297,7 +312,7 @@ enum BackKeys {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .otherMouseDown]) { event in
             let model = GesturesWindowModel.shared
-            guard event.window?.title == "Gestures", model.flow == nil, !model.path.isEmpty else { return event }
+            guard event.window?.identifier?.rawValue == "gestos.Gestures", model.flow == nil, !model.path.isEmpty else { return event }
             let back: Bool
             switch event.type {
             case .keyDown:

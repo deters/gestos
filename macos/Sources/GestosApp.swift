@@ -48,6 +48,8 @@ final class AppWindow {
             }
             let window = NSWindow(contentViewController: hosting)
             window.title = title
+            // Its title follows the page shown, so it's known by this instead.
+            window.identifier = NSUserInterfaceItemIdentifier("gestos.\(title)")
             window.styleMask = [.titled, .closable, .miniaturizable]
             if resizable {
                 window.styleMask.insert(.resizable)
