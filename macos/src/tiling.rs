@@ -1,8 +1,9 @@
-//! Tiling on macOS: which windows are tiled, the size each had before, and putting them where
-//! `tile.js` says. It follows the GNOME extension's tiling, with what macOS can't do left out.
+//! Tiling on macOS: which Spaces and windows are tiled, the size each window had before, and
+//! putting them where `tile.js` says. It follows the GNOME extension's tiling, Space by Space as
+//! GNOME tiles workspace by workspace, with what macOS can't do left out.
 
 use crate::layout::{Layout, Rect, Size};
-use crate::windows::{self, Element, WindowId};
+use crate::windows::{self, Element, SpaceId, WindowId};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,8 @@ const PLACE_TOLERANCE: f64 = 2.0;
 
 struct Tiled {
     element: Element,
+    /// The Space it was tiled on.
+    space: SpaceId,
     /// Its size and place before it was tiled, or where the user last left it.
     original: Rect,
     tile: Option<Rect>,
@@ -30,6 +33,7 @@ struct Tiled {
 /// in full screen. It keeps its original size and place, for when it's back.
 struct Apart {
     element: Element,
+    space: SpaceId,
     original: Rect,
     /// Whether Gestos minimized it, to make room, rather than the user.
     for_room: bool,
@@ -37,7 +41,13 @@ struct Apart {
 
 pub struct Tiler {
     layout: Layout,
-    pub on: bool,
+    /// The Spaces tiled.
+    tiled: HashSet<SpaceId>,
+    /// While tiling is automatic, the Spaces Toggle Tile Windows stopped, which stay so until
+    /// Gestos starts again, as GNOME keeps a workspace untiled until the next session.
+    kept_untiled: HashSet<SpaceId>,
+    /// Whether every Space is tiled, as it's shown, unless it's kept untiled.
+    automatic: bool,
     gap: f64,
     /// The tiled windows, the one touched last first.
     order: Vec<WindowId>,
@@ -63,7 +73,9 @@ impl Tiler {
     pub fn new() -> Result<Self, String> {
         Ok(Tiler {
             layout: Layout::new()?,
-            on: false,
+            tiled: HashSet::new(),
+            kept_untiled: HashSet::new(),
+            automatic: false,
             gap: 0.0,
             order: Vec::new(),
             windows: HashMap::new(),
@@ -91,18 +103,83 @@ impl Tiler {
         self.windows.contains_key(&id) || self.apart.iter().any(|(apart, _)| *apart == id)
     }
 
-    /// Starts tiling the windows on screen, the frontmost one keeping its size.
-    pub fn start(&mut self, gap: f64, areas: &[Rect]) {
-        self.on = true;
+    /// Whether any Space is tiled, which windows changing then matters to.
+    pub fn any(&self) -> bool {
+        !self.tiled.is_empty()
+    }
+
+    /// Whether the Space in front is tiled.
+    pub fn is_tiled_here(&self) -> bool {
+        self.tiled.contains(&windows::active_space())
+    }
+
+    /// Toggle Tile Windows: tiles the Space in front, or puts its windows back. While tiling is
+    /// automatic, one stopped this way stays so until Gestos starts again.
+    pub fn toggle_here(&mut self, gap: f64, areas: &[Rect]) {
+        let space = windows::active_space();
+        if self.tiled.contains(&space) {
+            self.untile(space, areas);
+            if self.automatic {
+                self.kept_untiled.insert(space);
+            }
+        } else {
+            self.kept_untiled.remove(&space);
+            self.tile(space, gap, areas);
+        }
+    }
+
+    /// Tiles a Space's windows, the frontmost one keeping its size. A Space with no windows is
+    /// tiled too, for those that open there next.
+    fn tile(&mut self, space: SpaceId, gap: f64, areas: &[Rect]) {
+        self.tiled.insert(space);
         self.gap = gap;
         let joined = self.adopt_on_screen();
-        println!("gestos: Tiling {joined} windows.");
+        println!("gestos: Tiling Space {space}, {joined} windows.");
         self.arrange(areas);
     }
 
-    /// Tiles the windows on screen that aren't yet, such as those on a Space just switched to.
-    /// They join front to back, so the frontmost is the one touched last.
-    pub fn adopt_on_screen(&mut self) -> usize {
+    /// Tiles every Space, as each is shown, or puts them all back. Turned on, it tiles the Space in
+    /// front at once: the others can only be seen once they're in front.
+    pub fn set_automatic(&mut self, automatic: bool, gap: f64, areas: &[Rect]) {
+        // Only a change counts, as GNOME's does: saving another setting keeps the Spaces stopped.
+        if self.automatic == automatic {
+            return;
+        }
+        self.kept_untiled.clear();
+        self.automatic = automatic;
+        println!("gestos: Tiling {}.", if automatic { "every Space" } else { "only the Spaces chosen" });
+        if automatic {
+            let space = windows::active_space();
+            if !self.tiled.contains(&space) {
+                self.tile(space, gap, areas);
+            }
+        } else {
+            self.stop(areas);
+        }
+    }
+
+    /// Another Space is in front: one tiled gets the windows that came meanwhile, and one not yet
+    /// tiled is, while tiling is automatic. Returns whether anything is tiled there.
+    pub fn space_shown(&mut self, gap: f64, areas: &[Rect]) -> bool {
+        let space = windows::active_space();
+        if self.tiled.contains(&space) {
+            self.adopt_on_screen();
+            self.arrange(areas);
+            true
+        } else if self.automatic && !self.kept_untiled.contains(&space) {
+            self.tile(space, gap, areas);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Tiles the windows on screen that aren't yet, when the Space in front is tiled. They join
+    /// front to back, so the frontmost is the one touched last.
+    fn adopt_on_screen(&mut self) -> usize {
+        if !self.is_tiled_here() {
+            return 0;
+        }
         let on_screen = windows::on_screen();
         let mut apps: HashMap<i32, Vec<Element>> = HashMap::new();
         let mut joined = 0;
@@ -129,7 +206,8 @@ impl Tiler {
         println!("gestos: Window {id} ({}) joins at {original:?}.", element.title());
         self.order.retain(|other| *other != id);
         self.order.insert(0, id);
-        self.windows.insert(id, Tiled { element, original, tile: None, minimum: None, asked_at: None, retries: 0 });
+        let space = windows::active_space();
+        self.windows.insert(id, Tiled { element, space, original, tile: None, minimum: None, asked_at: None, retries: 0 });
     }
 
     fn leave(&mut self, id: WindowId) -> Option<Tiled> {
@@ -137,44 +215,61 @@ impl Tiler {
         self.windows.remove(&id)
     }
 
-    /// Stops tiling, and gives every window its original size and place back.
-    pub fn stop(&mut self, areas: &[Rect]) {
-        self.on = false;
-        for (_, window) in self.windows.drain() {
-            // Kept on its screen, and no bigger than it, as screens may have changed meanwhile.
-            let original = area_of(window.original, areas)
-                .map(|area| {
-                    let size = self.layout.fit_size(window.original.size(), area.size());
-                    let fitted = Rect::new(window.original.x, window.original.y, size.width, size.height);
-                    self.layout.keep_inside(fitted, area)
-                })
-                .unwrap_or(window.original);
-            window.element.set_frame(original);
+    /// A window's original size and place, kept on its screen and no bigger than it, as screens
+    /// may have changed meanwhile.
+    fn restored(&self, original: Rect, areas: &[Rect]) -> Rect {
+        area_of(original, areas)
+            .map(|area| {
+                let size = self.layout.fit_size(original.size(), area.size());
+                self.layout.keep_inside(Rect::new(original.x, original.y, size.width, size.height), area)
+            })
+            .unwrap_or(original)
+    }
+
+    /// Stops tiling a Space, and gives its windows their original sizes and places back.
+    fn untile(&mut self, space: SpaceId, areas: &[Rect]) {
+        self.tiled.remove(&space);
+        let ids: Vec<WindowId> = self.windows.iter().filter(|(_, w)| w.space == space).map(|(id, _)| *id).collect();
+        for id in ids {
+            if let Some(window) = self.leave(id) {
+                window.element.set_frame(self.restored(window.original, areas));
+            }
         }
-        for (_, apart) in self.apart.drain(..) {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.apart).into_iter().partition(|(_, a)| a.space == space);
+        self.apart = kept;
+        for (_, apart) in gone {
             if apart.for_room {
                 apart.element.set_minimized(false);
                 apart.element.set_frame(apart.original);
             }
         }
-        self.order.clear();
-        self.dragged = None;
-        println!("gestos: Tiling stopped; windows have their sizes back.");
+        if self.dragged.is_some_and(|id| !self.windows.contains_key(&id)) {
+            self.dragged = None;
+        }
+        println!("gestos: Space {space} isn't tiled anymore; its windows have their sizes back.");
+    }
+
+    /// Stops tiling every Space, as when Gestos quits.
+    pub fn stop(&mut self, areas: &[Rect]) {
+        for space in self.tiled.clone() {
+            self.untile(space, areas);
+        }
     }
 
     /// Puts each tiled window where `tile.js` says, screen by screen. While one is dragged, it's
     /// left where it is and the others make room for it.
     pub fn arrange(&mut self, areas: &[Rect]) {
-        if !self.on {
+        if !self.is_tiled_here() {
             return;
         }
+        let space = windows::active_space();
         let visible: HashSet<WindowId> = windows::on_screen().iter().map(|w| w.id).collect();
         let dragged = self.dragged;
         // Windows on another Space keep their tiles until they're seen again.
         let mut entries: Vec<(WindowId, Rect, bool)> = self
             .order
             .iter()
-            .filter(|id| visible.contains(id))
+            .filter(|id| visible.contains(id) && self.windows[id].space == space)
             .filter_map(|id| {
                 let window = &self.windows[id];
                 let rect = if Some(*id) == dragged { window.element.frame()? } else { window.original };
@@ -183,7 +278,9 @@ impl Tiler {
             .collect();
         // Windows minimized for room come back when there's room, unless a drag is under way.
         if dragged.is_none() {
-            entries.extend(self.apart.iter().filter(|(_, a)| a.for_room).map(|(id, a)| (*id, a.original, true)));
+            entries.extend(
+                self.apart.iter().filter(|(_, a)| a.for_room && a.space == space).map(|(id, a)| (*id, a.original, true)),
+            );
         }
 
         for area in areas {
@@ -218,7 +315,15 @@ impl Tiler {
                 self.order.push(id);
                 self.windows.insert(
                     id,
-                    Tiled { element: apart.element, original: apart.original, tile: None, minimum: None, asked_at: None, retries: 0 },
+                    Tiled {
+                        element: apart.element,
+                        space: apart.space,
+                        original: apart.original,
+                        tile: None,
+                        minimum: None,
+                        asked_at: None,
+                        retries: 0,
+                    },
                 );
                 self.put(id, rect);
             }
@@ -235,7 +340,7 @@ impl Tiler {
                 println!("gestos: Window {id} is minimized, as there's no room for it.");
                 window.element.set_frame(window.original);
                 window.element.set_minimized(true);
-                self.apart.insert(0, (id, Apart { element: window.element, original: window.original, for_room: true }));
+                self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, for_room: true }));
             }
             None => {}
         }
@@ -269,7 +374,7 @@ impl Tiler {
     /// An app opened windows: those on screen and tileable join, as the one touched last.
     /// Returns whether any did.
     pub fn app_opened_windows(&mut self) -> bool {
-        self.on && self.adopt_on_screen() > 0
+        self.adopt_on_screen() > 0
     }
 
     /// A window closed. Returns whether the tiles change.
@@ -289,7 +394,7 @@ impl Tiler {
         let Some(id) = self.id_of(element) else { return false };
         let Some(window) = self.leave(id) else { return false };
         println!("gestos: Window {id} was minimized, and leaves the tiles until it's back.");
-        self.apart.insert(0, (id, Apart { element: window.element, original: window.original, for_room: false }));
+        self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, for_room: false }));
         true
     }
 
@@ -314,7 +419,7 @@ impl Tiler {
         if self.windows.contains_key(&id) && element.is_full_screen() {
             let window = self.leave(id).expect("tracked");
             println!("gestos: Window {id} is in full screen, and leaves the tiles until it's back.");
-            self.apart.insert(0, (id, Apart { element: window.element, original: window.original, for_room: false }));
+            self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, for_room: false }));
             return Change::Arrange;
         }
         if !self.windows.contains_key(&id) {
@@ -383,7 +488,7 @@ impl Tiler {
     /// make room for. One moved or resized by something else keeps that, as its own. Returns
     /// whether the tiles need arranging again.
     pub fn check(&mut self) -> bool {
-        if !self.on || self.dragged.is_some() {
+        if !self.is_tiled_here() || self.dragged.is_some() {
             return false;
         }
         let mut again = false;

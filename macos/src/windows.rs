@@ -108,8 +108,15 @@ extern "C" {
     fn _AXUIElementGetWindow(element: AXUIElementRef, window: *mut WindowId) -> AXError;
 }
 
+/// A Space, as the window server numbers it.
+pub type SpaceId = u64;
+
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
+    // Private, but read-only, as Amethyst and yabai use them: macOS says which Space is in front
+    // no other way.
+    fn CGSMainConnectionID() -> i32;
+    fn CGSGetActiveSpace(connection: i32) -> SpaceId;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: WindowId) -> CFArrayRef;
     fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect) -> u8;
 }
@@ -355,6 +362,11 @@ pub fn focused_window() -> Option<Element> {
     system.child("AXFocusedApplication")?.child("AXFocusedWindow")
 }
 
+/// The Space in front, on the screen with the menu bar.
+pub fn active_space() -> SpaceId {
+    unsafe { CGSGetActiveSpace(CGSMainConnectionID()) }
+}
+
 /// A window on screen, as the window server lists it.
 #[derive(Debug, Clone)]
 pub struct OnScreen {
@@ -485,6 +497,11 @@ mod tests {
         assert_eq!(flip(Rect::new(0.0, 70.0, 1600.0, 905.0), 1000.0), Rect::new(0.0, 25.0, 1600.0, 905.0));
         // A second screen above the main one.
         assert_eq!(flip(Rect::new(0.0, 1000.0, 1920.0, 1080.0), 1000.0), Rect::new(0.0, -1080.0, 1920.0, 1080.0));
+    }
+
+    #[test]
+    fn knows_the_space_in_front() {
+        assert_ne!(active_space(), 0);
     }
 
     #[test]

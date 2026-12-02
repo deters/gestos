@@ -75,6 +75,10 @@ struct SettingsView: View {
             }
 
             Section("Window Tiling") {
+                Toggle(isOn: setting(\.tileAutomatically)) {
+                    Text("Tile Automatically")
+                    Text("Tile every Space, also new ones")
+                }
                 LabeledContent {
                     Stepper("\(model.settings.windowGap)", value: gap, in: 0...100)
                 } label: {

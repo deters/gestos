@@ -166,8 +166,10 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
         // So the mouse draws with the button chosen from the start.
         state.gestures.load();
         start_tapping(state);
-        register_shortcut(state, &settings::load().tile_shortcut);
+        let settings = settings::load();
+        register_shortcut(state, &settings.tile_shortcut);
         sync_observers(state);
+        set_automatic(state, &settings);
     });
     // Apps that weren't ready to be watched yet are tried again, and the permission is checked
     // until it's given.
@@ -177,6 +179,9 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
             if trusted != state.trusted {
                 state.trusted = trusted;
                 println!("gestos: {}", if trusted { "Gestos may control windows now." } else { "Gestos may no longer control windows." });
+                if trusted {
+                    set_automatic(state, &settings::load());
+                }
                 notify(state);
             }
             start_tapping(state);
@@ -187,11 +192,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
 
 /// Ends tiling as Gestos quits, so windows get their sizes back.
 pub fn stop() {
-    with_state(|state| {
-        if state.tiler.on {
-            state.tiler.stop(&screen_areas());
-        }
-    });
+    with_state(|state| state.tiler.stop(&screen_areas()));
     println!("gestos: Quit.");
 }
 
@@ -203,7 +204,7 @@ pub fn is_trusted() -> bool {
 
 pub fn is_tiling() -> bool {
     let mut on = false;
-    with_state(|state| on = state.tiler.on);
+    with_state(|state| on = state.tiler.is_tiled_here());
     on
 }
 
@@ -213,6 +214,8 @@ pub fn is_tiling() -> bool {
 pub struct SettingsView {
     pub window_gap: u32,
     pub tile_shortcut: String,
+    #[serde(default)]
+    pub tile_automatically: bool,
     #[serde(default)]
     pub shortcut_label: String,
     #[serde(flatten)]
@@ -226,6 +229,7 @@ pub fn settings_view() -> SettingsView {
     SettingsView {
         shortcut_label: crate::keycodes::label(&settings.tile_shortcut).unwrap_or_default(),
         window_gap: settings.window_gap,
+        tile_automatically: settings.tile_automatically,
         tile_shortcut: settings.tile_shortcut,
         gestures: gestures.unwrap_or_else(|| crate::gestures::Gestures::new().options()),
     }
@@ -235,7 +239,11 @@ pub fn settings_view() -> SettingsView {
 /// and tiles get the new gap.
 pub fn save_settings(view: &SettingsView) -> Result<(), String> {
     settings::parse_shortcut(&view.tile_shortcut)?;
-    let saved = settings::Settings { window_gap: view.window_gap.min(100), tile_shortcut: view.tile_shortcut.clone() };
+    let saved = settings::Settings {
+        window_gap: view.window_gap.min(100),
+        tile_shortcut: view.tile_shortcut.clone(),
+        tile_automatically: view.tile_automatically,
+    };
     settings::save(&saved).map_err(|e| format!("Couldn't save the settings: {e}"))?;
     let mut result = Ok(());
     with_state(|state| {
@@ -246,10 +254,11 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
         if !state.shortcut_paused {
             register_shortcut(state, &saved.tile_shortcut);
         }
-        if state.tiler.on && state.tiler.gap() != saved.window_gap as f64 {
+        if state.tiler.any() && state.tiler.gap() != saved.window_gap as f64 {
             state.tiler.set_gap(saved.window_gap as f64);
             arrange(state);
         }
+        set_automatic(state, &saved);
         notify(state);
     });
     result
@@ -263,9 +272,20 @@ pub fn save_report() -> Result<std::path::PathBuf, String> {
             .frontmostApplication()
             .and_then(|app| app.bundleIdentifier())
             .map(|id| id.to_string());
-        report = Some(crate::housekeeping::ReportState { tapping: state.tapping, tiling: state.tiler.on, trusted: state.trusted, app });
+        report = Some(crate::housekeeping::ReportState { tapping: state.tapping, tiling: state.tiler.is_tiled_here(), trusted: state.trusted, app });
     });
     crate::housekeeping::save_report(&report.ok_or("Gestos hasn't started")?)
+}
+
+/// Tiles every Space, or only those chosen, as the setting says. Needs the permission, as
+/// tiling moves other apps' windows.
+fn set_automatic(state: &mut State, settings: &settings::Settings) {
+    if !state.trusted {
+        return;
+    }
+    sync_observers(state);
+    state.tiler.set_automatic(settings.tile_automatically, settings.window_gap as f64, &screen_areas());
+    after_arrange(state);
 }
 
 /// Hands the next drawing to the draw window, while it's open.
@@ -403,17 +423,11 @@ pub fn toggle() {
                 return;
             }
         }
-        let areas = screen_areas();
-        if state.tiler.on {
-            state.tiler.stop(&areas);
-            state.watched.clear();
-        } else {
-            let settings = settings::load();
-            register_shortcut(state, &settings.tile_shortcut);
-            sync_observers(state);
-            state.tiler.start(settings.window_gap as f64, &areas);
-            after_arrange(state);
-        }
+        let settings = settings::load();
+        register_shortcut(state, &settings.tile_shortcut);
+        sync_observers(state);
+        state.tiler.toggle_here(settings.window_gap as f64, &screen_areas());
+        after_arrange(state);
         notify(state);
     });
 }
@@ -491,7 +505,7 @@ extern "C" fn on_window_event(observer: *const c_void, element: *const c_void, n
     let name = cf_string_text(notification);
     let element = Element::retained(element);
     with_state(|state| {
-        if !state.tiler.on || !state.observers.values().any(|o| o.is(observer)) {
+        if !state.tiler.any() || !state.observers.values().any(|o| o.is(observer)) {
             return;
         }
         match name.as_str() {
@@ -546,13 +560,15 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
         });
         observe(NSWorkspaceDidTerminateApplicationNotification, || with_state(sync_observers));
         observe(NSWorkspaceActiveSpaceDidChangeNotification, || {
-            // While tiling is on, the windows on a Space are tiled once it's shown.
+            // A tiled Space gets the windows that came meanwhile, and one shown for the first time
+            // is tiled, while tiling is automatic. The menu's tick follows the Space in front.
             after(0.3, || {
                 with_state(|state| {
-                    if state.tiler.on {
-                        state.tiler.adopt_on_screen();
-                        arrange(state);
+                    let gap = settings::load().window_gap as f64;
+                    if state.tiler.space_shown(gap, &screen_areas()) {
+                        after_arrange(state);
                     }
+                    notify(state);
                 })
             });
         });

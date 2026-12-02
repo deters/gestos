@@ -14,8 +14,11 @@ fn file_text(settings: &Settings) -> String {
          # The shortcut that switches tiling on and off: modifiers and a key, joined by +.\n\
          # Modifiers: Control, Alt (Option), Shift, Super (Command).\n\
          # Keys: A to Z, 0 to 9, F1 to F20, Left, Right, Up, Down, space, Return, Tab.\n\
-         tile_shortcut: {}\n",
-        settings.window_gap, settings.tile_shortcut
+         tile_shortcut: {}\n\
+         \n\
+         # Whether every Space is tiled as it's shown, without switching each on.\n\
+         tile_automatically: {}\n",
+        settings.window_gap, settings.tile_shortcut, settings.tile_automatically
     )
 }
 
@@ -33,11 +36,14 @@ pub fn save(settings: &Settings) -> std::io::Result<()> {
 pub struct Settings {
     pub window_gap: u32,
     pub tile_shortcut: String,
+    /// Whether every Space is tiled as it's shown, as GNOME's Tile Automatically tiles every
+    /// workspace.
+    pub tile_automatically: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { window_gap: 8, tile_shortcut: "Control+Alt+T".to_string() }
+        Settings { window_gap: 8, tile_shortcut: "Control+Alt+T".to_string(), tile_automatically: false }
     }
 }
 
@@ -99,7 +105,7 @@ mod tests {
     #[test]
     fn reads_the_default_file() {
         assert_eq!(parse(&file_text(&Settings::default())).unwrap(), Settings::default());
-        let changed = Settings { window_gap: 0, tile_shortcut: "Super+Shift+F5".to_string() };
+        let changed = Settings { window_gap: 0, tile_shortcut: "Super+Shift+F5".to_string(), tile_automatically: true };
         assert_eq!(parse(&file_text(&changed)).unwrap(), changed);
     }
 
