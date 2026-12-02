@@ -35,6 +35,9 @@ const RIGHT_MOUSE_DRAGGED: u32 = 7;
 const OTHER_MOUSE_DOWN: u32 = 25;
 const OTHER_MOUSE_UP: u32 = 26;
 const OTHER_MOUSE_DRAGGED: u32 = 27;
+const SCROLL_WHEEL: u32 = 22;
+/// A scroll's slide after the fingers lifted, which macOS adds on its own.
+const SCROLL_MOMENTUM_PHASE: u32 = 123;
 /// The field with an event's button: 0 left, 1 right, 2 middle, 3 back, 4 forward.
 const BUTTON_NUMBER: u32 = 3;
 const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
@@ -179,6 +182,11 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
     if unsafe { CGEventGetIntegerValueField(event, SOURCE_USER_DATA) } == OWN_EVENT {
         return event;
     }
+    // The scrolling fingers make while they draw on the trackpad goes nowhere.
+    if kind == SCROLL_WHEEL {
+        let sliding = unsafe { CGEventGetIntegerValueField(event, SCROLL_MOMENTUM_PHASE) } != 0;
+        return if crate::trackpad::holds_scroll(sliding) { ptr::null_mut() } else { event };
+    }
     let Ok(mut tap) = TAP.lock() else { return event };
     let at = unsafe { CGEventGetLocation(event) };
     let button = mac_button(DRAW_BUTTON.load(Ordering::Relaxed));
@@ -251,9 +259,10 @@ pub fn start() -> Result<(), String> {
     std::thread::Builder::new()
         .name("mouse tap".to_string())
         .spawn(move || {
-            // Every button that can draw, and the left one, for the overview. Mouse events only.
+            // Every button that can draw, the left one, for the overview, and scrolling, for the
+            // fingers drawing on the trackpad. Mouse events only.
             let events = [LEFT_MOUSE_DOWN, LEFT_MOUSE_UP, RIGHT_MOUSE_DOWN, RIGHT_MOUSE_UP, RIGHT_MOUSE_DRAGGED,
-                OTHER_MOUSE_DOWN, OTHER_MOUSE_UP, OTHER_MOUSE_DRAGGED]
+                OTHER_MOUSE_DOWN, OTHER_MOUSE_UP, OTHER_MOUSE_DRAGGED, SCROLL_WHEEL]
                 .iter()
                 .fold(0u64, |mask, kind| mask | (1u64 << kind));
             let port = unsafe { CGEventTapCreate(SESSION_TAP, HEAD_INSERT, TAP_DEFAULT, events, on_event, ptr::null_mut()) };

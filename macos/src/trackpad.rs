@@ -11,11 +11,35 @@ use crate::gesture::GestureRecognizer;
 use crate::mouse::Drawing;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 
 /// How many fingers draw: 3 or 4, or 0 when the trackpad doesn't.
 static FINGERS: AtomicU8 = AtomicU8::new(0);
+
+/// Whether fingers are drawing, from when they land until they've all lifted. macOS scrolls with
+/// three or four fingers too, once it has no gesture of its own for them, so the scrolling they
+/// make is held back meanwhile, and its slide after they lift.
+static DRAWING: AtomicBool = AtomicBool::new(false);
+/// When the fingers last lifted, in milliseconds since Gestos started.
+static LIFTED_AT: AtomicU64 = AtomicU64::new(0);
+/// How long the scrolling's slide after the fingers lift is held back.
+const SLIDE_HELD: u64 = 1500;
+
+fn now_millis() -> u64 {
+    static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    STARTED.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// Whether a scroll is the fingers' that draw: while they're on the trackpad, or its slide after
+/// they lifted. Other scrolling, as with two fingers, isn't.
+pub fn holds_scroll(sliding: bool) -> bool {
+    if DRAWING.load(Ordering::Relaxed) {
+        return true;
+    }
+    let lifted = LIFTED_AT.load(Ordering::Relaxed);
+    sliding && lifted != 0 && now_millis().saturating_sub(lifted) < SLIDE_HELD
+}
 
 pub fn set_fingers(fingers: u8) {
     FINGERS.store(if matches!(fingers, 3 | 4) { fingers } else { 0 }, Ordering::Relaxed);
@@ -190,6 +214,7 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
             recognizer.set_y(screen.1);
             recognizer.press();
             *state = Fingers::Drawing { recognizer, start: middle, screen, device };
+            DRAWING.store(true, Ordering::Relaxed);
             crate::app::hand_over(Drawing::Started(screen.0, screen.1));
         }
         Fingers::Drawing { recognizer, start, screen, device: drawn_on } if *drawn_on == device => {
@@ -218,7 +243,11 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
                 }
             }
         }
-        Fingers::Lifting if touching.is_empty() => *state = Fingers::Idle,
+        Fingers::Lifting if touching.is_empty() => {
+            *state = Fingers::Idle;
+            DRAWING.store(false, Ordering::Relaxed);
+            LIFTED_AT.store(now_millis().max(1), Ordering::Relaxed);
+        }
         _ => {}
     }
     0
