@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs or updates Gestos with the package for this system, from its release on GitHub.
+# Installs or updates Gestos with the package for this system, from its release on GitHub. On a
+# Mac, it installs the app in Applications.
 #
 # Usage:
 #   curl -fsSL https://github.com/deters/gestos/releases/latest/download/install.sh | sh
@@ -8,7 +9,8 @@
 # With --beta, it installs the beta when there's one of a version newer than the release.
 # On a system it wasn't tested on, it asks in the terminal before installing.
 # Each package is checked against the release's SHA256SUMS before it's installed.
-# GESTOS_RELEASES can name another place with the same layout, to test the script.
+# GESTOS_RELEASES can name another place with the same layout, to test the script, and on a Mac,
+# GESTOS_APPLICATIONS another folder to install in.
 set -eu
 
 releases=${GESTOS_RELEASES:-https://github.com/deters/gestos/releases}
@@ -114,10 +116,11 @@ expected_checksum() {
 	return 0
 }
 
-# The version a package is of, like 9.1.0 for gestos_9.1.0.beta1-1_amd64.deb.
+# The version a package is of, like 9.1.0 for gestos_9.1.0.beta1-1_amd64.deb or
+# Gestos-9.1.0-beta1-macos.zip.
 version_of() {
 	package=$1
-	echo "$package" | sed 's/^gestos[_-]\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/'
+	echo "$package" | sed 's/^[Gg]estos[_-]\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/'
 }
 
 # Whether version $1 comes after version $2, both written like 9.1.0.
@@ -153,6 +156,11 @@ main() {
 		*) fail "Unknown option: $option. The only option is --beta." ;;
 		esac
 	done
+
+	if [ "$(uname -s)" = Darwin ]; then
+		install_mac "$want_beta"
+		return
+	fi
 
 	command -v curl >/dev/null || fail "Install curl first."
 	command -v sha256sum >/dev/null || fail "Install sha256sum first (coreutils)."
@@ -307,6 +315,91 @@ remove_user_copy() {
 	case $removed in
 	*/.local/bin/*) say "Open a new terminal, or run hash -r in this one, before running gestos here." ;;
 	esac
+}
+
+# On a Mac, Gestos is an app in a zip, which goes in Applications. Downloaded with curl, it isn't
+# marked as coming from the internet, so macOS opens it without asking first.
+install_mac() {
+	want_beta=$1
+	macos=$(sw_vers -productVersion)
+	[ "${macos%%.*}" -ge 14 ] || fail "Gestos needs macOS 14 or later, and this Mac has macOS $macos."
+	pattern='Gestos-[0-9]*-macos.zip'
+
+	folder=$(mktemp -d)
+	trap 'rm -rf "$folder"' EXIT
+	mkdir "$folder/release" "$folder/beta"
+
+	release_url="$releases/latest/download"
+	release_package=$(find_package "$release_url" "$pattern" "$folder/release")
+	release_version=$(version_of "${release_package:-gestos_0.0.0}")
+	beta_url="$releases/download/beta"
+	beta_package=
+	# Until a release has the Mac app, only betas do.
+	if $want_beta || [ -z "$release_package" ]; then
+		beta_package=$(find_package "$beta_url" "$pattern" "$folder/beta")
+	fi
+	beta_version=$(version_of "${beta_package:-gestos_0.0.0}")
+	if [ -n "$beta_package" ] && { [ -z "$release_package" ] || is_newer "$beta_version" "$release_version"; }; then
+		$want_beta || say "No release of Gestos has the Mac app yet, so this installs the beta."
+		chosen_url=$beta_url
+		chosen_package=$beta_package
+		chosen_folder="$folder/beta"
+	elif [ -n "$release_package" ]; then
+		$want_beta && say "There's no beta newer than $release_version, so this installs $release_version."
+		chosen_url=$release_url
+		chosen_package=$release_package
+		chosen_folder="$folder/release"
+	else
+		fail "There's no Gestos for macOS to download yet."
+	fi
+
+	say "Downloading $chosen_package"
+	curl -fSL --progress-bar -o "$chosen_folder/$chosen_package" "$chosen_url/$chosen_package"
+	expected=$(expected_checksum "$chosen_package" "$chosen_folder/SHA256SUMS")
+	checksum_line=$(shasum -a 256 "$chosen_folder/$chosen_package")
+	actual=${checksum_line%% *}
+	[ "$expected" = "$actual" ] || fail "$chosen_package doesn't match its checksum, so it wasn't installed."
+	ditto -x -k "$chosen_folder/$chosen_package" "$folder/app"
+	[ -d "$folder/app/Gestos.app" ] || fail "$chosen_package has no Gestos.app in it, so nothing was installed."
+
+	# Where it was installed before, or else the Applications folder, if this user can write in
+	# it, as administrators can.
+	if [ -n "${GESTOS_APPLICATIONS:-}" ]; then
+		applications=$GESTOS_APPLICATIONS
+	elif [ -d "$HOME/Applications/Gestos.app" ] && [ ! -d /Applications/Gestos.app ]; then
+		applications="$HOME/Applications"
+	elif [ -w /Applications ]; then
+		applications=/Applications
+	else
+		applications="$HOME/Applications"
+		mkdir -p "$applications"
+	fi
+	app="$applications/Gestos.app"
+	updating=false
+	[ -d "$app" ] && updating=true
+
+	# The one running is quit, so the new one takes its place.
+	if pkill -x gestos 2>/dev/null; then
+		waited=0
+		while pgrep -x gestos >/dev/null && [ "$waited" -lt 10 ]; do
+			sleep 1
+			waited=$((waited + 1))
+		done
+	fi
+	rm -rf "$app"
+	ditto "$folder/app/Gestos.app" "$app"
+
+	if [ "$chosen_url" = "$release_url" ]; then
+		say "Gestos $(version_of "$chosen_package") is installed in $applications."
+	else
+		say "The beta of Gestos $(version_of "$chosen_package") is installed in $applications."
+	fi
+	open "$app"
+	if $updating; then
+		say "macOS gives Accessibility access to one build of Gestos at a time. If gestures and tiling don't work, open System Settings, go to Privacy & Security, then Accessibility, and turn Gestos off and on again."
+	else
+		say "Gestos asks for Accessibility access, which it needs to draw gestures and tile windows."
+	fi
 }
 
 # Everything runs from here, once the whole script is read, so nothing it runs can read the

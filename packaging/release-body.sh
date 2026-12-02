@@ -46,7 +46,22 @@ row "Alpine on ARM" "$(find_package 'gestos-*-aarch64.apk')" "doas apk add --all
 echo
 mac=$(find_package 'Gestos-*-macos.zip')
 if [ -n "$mac" ]; then
-	echo "On a Mac with macOS 14 or later, download \`$mac\`, open it, and move Gestos to Applications. Gestos isn't signed by Apple, so macOS refuses to open it the first time: then open System Settings, go to Privacy & Security, and click Open Anyway. Gestos then asks for Accessibility access, which it needs to draw gestures and tile windows. After updating Gestos, turn its Accessibility access off and on again."
+	# Until a release has the Mac app, the latest release's script doesn't install it, so a
+	# beta's page gives its own.
+	if [ -n "${3:-}" ]; then
+		mac_script="https://github.com/deters/gestos/releases/download/beta/install.sh | sh$install_options"
+	else
+		mac_script="https://github.com/deters/gestos/releases/latest/download/install.sh | sh"
+	fi
+	echo "On a Mac with macOS 14 or later, install Gestos in Applications with:"
+	echo
+	echo '```bash'
+	echo "curl -fsSL $mac_script"
+	echo '```'
+	echo
+	echo "Or download \`$mac\`, open it, and move Gestos to Applications. Gestos isn't signed by Apple, so macOS refuses to open it the first time: then open System Settings, go to Privacy & Security, and click Open Anyway."
+	echo
+	echo "Gestos asks for Accessibility access, which it needs to draw gestures and tile windows. After updating Gestos, turn its Accessibility access off and on again."
 	echo
 fi
 echo "On GNOME, log out and back in after installing, then turn on the Gestos extension in Preferences."
