@@ -92,3 +92,64 @@ pub extern "C" fn gestos_shortcut_text(key_code: u16, flags: u64) -> *mut c_char
 pub extern "C" fn gestos_pause_shortcut(paused: bool) {
     app::pause_shortcut(paused);
 }
+
+/// How a shortcut written like `Control+Alt+T` is shown: `⌃⌥T`.
+#[no_mangle]
+pub extern "C" fn gestos_shortcut_label(text: *const c_char) -> *mut c_char {
+    given(text).and_then(|text| crate::keycodes::label(&text)).map(handed_back).unwrap_or(ptr::null_mut())
+}
+
+fn answer<T: serde::Serialize>(result: Result<T, String>) -> *mut c_char {
+    let json = match result {
+        Ok(value) => serde_json::json!({ "ok": value }),
+        Err(problem) => serde_json::json!({ "error": problem }),
+    };
+    handed_back(json.to_string())
+}
+
+/// The gestures, as JSON: `{"ok": [...]}`, or `{"error": "..."}` when the file can't be read.
+#[no_mangle]
+pub extern "C" fn gestos_gestures() -> *mut c_char {
+    answer(crate::editing::list())
+}
+
+/// The actions offered for gestures, and their categories in order, as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_actions() -> *mut c_char {
+    answer(Ok(serde_json::json!({
+        "presets": crate::catalog::presets(),
+        "categories": crate::catalog::CATEGORIES,
+    })))
+}
+
+/// Saves a gesture given as JSON. Answers with its ID, or what's wrong.
+#[no_mangle]
+pub extern "C" fn gestos_save_gesture(json: *const c_char) -> *mut c_char {
+    let edited = given(json)
+        .ok_or_else(|| "No gesture was given".to_string())
+        .and_then(|json| serde_json::from_str::<crate::editing::Edited>(&json).map_err(|e| e.to_string()));
+    answer(edited.and_then(|edited| crate::editing::save(&edited)))
+}
+
+#[no_mangle]
+pub extern "C" fn gestos_delete_gesture(id: *const c_char) -> *mut c_char {
+    answer(given(id).ok_or_else(|| "No gesture was given".to_string()).and_then(|id| crate::editing::delete(&id)).map(|()| true))
+}
+
+#[derive(serde::Deserialize)]
+struct Drawn {
+    points: Vec<[f64; 2]>,
+    except: Option<String>,
+    #[serde(default)]
+    held: crate::editing::Held,
+}
+
+/// The name of another gesture a drawing would be taken for, if there's one.
+#[no_mangle]
+pub extern "C" fn gestos_similar_gesture(json: *const c_char) -> *mut c_char {
+    given(json)
+        .and_then(|json| serde_json::from_str::<Drawn>(&json).ok())
+        .and_then(|drawn| crate::editing::similar(&drawn.points, drawn.except.as_deref(), drawn.held))
+        .map(handed_back)
+        .unwrap_or(ptr::null_mut())
+}

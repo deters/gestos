@@ -16,25 +16,50 @@ struct GestosApp: App {
     }
 }
 
-/// The Settings window, kept by the app rather than by SwiftUI, so that opening Gestos from
-/// Finder, Spotlight or Launchpad can show it: a menu bar icon alone is easy to miss, or hidden
-/// when the menu bar is full.
-final class SettingsWindow {
-    static let shared = SettingsWindow()
+/// A window kept by the app rather than by SwiftUI, so that opening Gestos from Finder,
+/// Spotlight or Launchpad can show it: a menu bar icon alone is easy to miss, or hidden when the
+/// menu bar is full.
+final class AppWindow {
+    static let gestures = AppWindow(title: "Gestures", resizable: true) {
+        AnyView(GesturesView())
+    }
+    static let settings = AppWindow(title: "Gestos Settings", resizable: false) {
+        AnyView(SettingsView().environmentObject(GestosModel.shared))
+    }
+
+    private let title: String
+    private let resizable: Bool
+    private let content: () -> AnyView
     private var window: NSWindow?
+
+    init(title: String, resizable: Bool, content: @escaping () -> AnyView) {
+        self.title = title
+        self.resizable = resizable
+        self.content = content
+    }
 
     func show() {
         if window == nil {
-            let content = NSHostingController(rootView: SettingsView().environmentObject(GestosModel.shared))
-            content.sizingOptions = [.preferredContentSize]
-            let window = NSWindow(contentViewController: content)
-            window.title = "Gestos Settings"
+            let hosting = NSHostingController(rootView: content())
+            if !resizable {
+                hosting.sizingOptions = [.preferredContentSize]
+            }
+            let window = NSWindow(contentViewController: hosting)
+            window.title = title
             window.styleMask = [.titled, .closable, .miniaturizable]
+            if resizable {
+                window.styleMask.insert(.resizable)
+            }
             window.isReleasedWhenClosed = false
             // Shown on the Space in use, even over an app in full screen, not on the Space it was
             // last on.
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            if resizable {
+                window.setContentSize(NSSize(width: 560, height: 600))
+                window.toolbarStyle = .unified
+            }
             window.center()
+            window.setFrameAutosaveName("Gestos \(title)")
             self.window = window
         }
         // Gestos has no Dock icon, so its window would otherwise open behind the app in front.
@@ -52,13 +77,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GestosModel.shared.refresh()
         // Opened by the user, it shows its window; opened at login, it stays in the menu bar.
         if !launchedAtLogin {
-            SettingsWindow.shared.show()
+            AppWindow.gestures.show()
         }
     }
 
-    /// Opening Gestos while it runs, as from Finder, shows its window.
+    /// Opening Gestos while it runs, as from Finder, shows its gestures.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        SettingsWindow.shared.show()
+        AppWindow.gestures.show()
         return false
     }
 
@@ -159,7 +184,7 @@ struct MenuContent: View {
         tileToggle
             .disabled(!model.trusted)
         Divider()
-        Button("Edit Gestures File…") { gestos_open_gestures_file() }
+        Button("Gestures…") { AppWindow.gestures.show() }
         settingsButton
         Divider()
         Button("Open Log") { gestos_open_log() }
@@ -177,7 +202,7 @@ struct MenuContent: View {
     }
 
     private var settingsButton: some View {
-        Button("Settings…") { SettingsWindow.shared.show() }
+        Button("Settings…") { AppWindow.settings.show() }
             .keyboardShortcut(",")
     }
 }

@@ -5,6 +5,8 @@
 
 mod actions;
 mod app;
+mod catalog;
+mod editing;
 mod ffi;
 mod gestures;
 mod hotkey;
