@@ -62,11 +62,12 @@ final class AppWindow {
             // last on.
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             if resizable {
-                window.setContentSize(NSSize(width: 560, height: 600))
+                // As the Linux app opens its window.
+                window.setContentSize(NSSize(width: 700, height: 700))
                 window.toolbarStyle = .unified
             }
             window.center()
-            window.setFrameAutosaveName("Gestos \(title)")
+            window.setFrameAutosaveName("Gestos \(title) window")
             self.window = window
         }
         // Gestos has no Dock icon, so its window would otherwise open behind the app in front.

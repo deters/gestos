@@ -474,40 +474,39 @@ struct PageView: View {
 
     var body: some View {
         ScrollViewReader { scroller in
-            Form {
-                if let content {
-                    if route != nil {
-                        Section {
-                            PageHeading(content: content)
-                        }
-                    }
-                    ForEach(Array(content.gestures.enumerated()), id: \.offset) { _, group in
-                        Section {
-                            ForEach(group.gestures) { gesture in
-                                GestureRow(gesture: gesture, selected: model.selected == gesture.name)
-                                    .id(gesture.name)
+            ScrollView {
+                // Laid out as the Linux app's pages: one column in the middle, with a heading over
+                // each list.
+                Clamped {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let content {
+                            if route != nil {
+                                PageHeading(content: content)
                             }
-                        } header: {
-                            if let heading = group.heading { Text(heading) }
-                        }
-                    }
-                    if let noMatch = content.noMatch {
-                        Section {
-                            Text(noMatch).foregroundStyle(.secondary)
-                        }
-                    }
-                    ForEach(Array(content.options.enumerated()), id: \.offset) { _, group in
-                        Section {
-                            ForEach(group.options, id: \.self) { option in
-                                OptionRow(option: option, apart: group.apart) { open(option) }
+                            ForEach(Array(content.gestures.enumerated()), id: \.offset) { _, group in
+                                BoxedList(heading: group.heading, items: group.gestures) { gesture in
+                                    GestureRow(gesture: gesture, selected: model.selected == gesture.name)
+                                        .id(gesture.name)
+                                }
+                                .padding(.bottom, 24)
                             }
-                        } header: {
-                            if let heading = group.heading { Text(heading) }
+                            if let noMatch = content.noMatch {
+                                Text(noMatch)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, 24)
+                                    .padding(.bottom, 8)
+                            }
+                            ForEach(Array(content.options.enumerated()), id: \.offset) { _, group in
+                                BoxedList(heading: group.heading, items: group.options) { option in
+                                    OptionRow(option: option, apart: group.apart) { open(option) }
+                                }
+                                .padding(.bottom, group.apart ? 16 : 24)
+                            }
                         }
                     }
+                    .padding(.top, 12)
                 }
             }
-            .formStyle(.grouped)
             .overlay {
                 if let empty = content?.empty, let title = empty.first ?? nil {
                     ContentUnavailableView(title, systemImage: "hand.draw", description: (empty.last ?? nil).map { Text($0) })
@@ -555,33 +554,78 @@ struct PageView: View {
     }
 }
 
+/// The column the Linux app keeps its pages in, as its `adw::Clamp`: at most 500 wide, in the
+/// middle, with room on each side.
+struct Clamped<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .frame(maxWidth: 500)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+/// A list in a rounded box with lines between its rows, under its heading, as the Linux app's
+/// boxed lists, drawn as macOS draws its grouped lists.
+struct BoxedList<Item, Row: View>: View {
+    let heading: String?
+    let items: [Item]
+    @ViewBuilder let row: (Item) -> Row
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let heading {
+                Text(heading)
+                    .font(.headline)
+                    .padding(.top, 8)
+                    .padding(.bottom, 8)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    if index > 0 {
+                        Divider().padding(.horizontal, 16)
+                    }
+                    row(item)
+                }
+            }
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        }
+    }
+}
+
 /// At the top of a category's or an app's page, so it's plain which it is: its icon, large, with
 /// its name.
 struct PageHeading: View {
     let content: PageContent
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             if let app = content.app {
                 AppIcon(bundleID: app, size: 64)
             } else if let symbol = content.symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: 48))
+                    .font(.system(size: 52))
                     .foregroundStyle(.secondary)
+                    .frame(height: 64)
             }
             if let title = content.title {
                 Text(title)
-                    .font(.largeTitle.bold())
+                    .font(.title.bold())
                     .multilineTextAlignment(.center)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .padding(.bottom, 18)
     }
 }
 
 // MARK: - Rows
 
+/// A gesture, laid out as the Linux app's rows: its action's icon, its name, a sign when it
+/// doesn't work here, and its drawing, framed, with the keys to hold and its apps in the corner.
 struct GestureRow: View {
     let gesture: Shown
     let selected: Bool
@@ -592,44 +636,44 @@ struct GestureRow: View {
             model.selected = nil
             model.edit(gesture)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 16) {
                 Group {
                     if let app = gesture.app {
-                        AppIcon(bundleID: app, size: 24)
+                        AppIcon(bundleID: app, size: 32)
                     } else {
                         Image(systemName: gesture.symbol)
-                            .font(.system(size: 13))
+                            .font(.system(size: 16))
                             .foregroundStyle(.white)
-                            .frame(width: 24, height: 24)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor))
+                            .frame(width: 32, height: 32)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor))
                     }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(gesture.name)
-                    if let keys = gesture.keys {
-                        Text(keys).font(.callout.monospaced()).foregroundStyle(.secondary)
-                    } else if gesture.description != gesture.name {
-                        Text(gesture.description).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer()
+                Text(gesture.name)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if !gesture.worksHere {
                     Image(systemName: "exclamationmark.triangle")
                         .foregroundStyle(.yellow)
                         .help("This action doesn't work on macOS.")
                 }
                 DrawingThumbnail(points: gesture.points, held: gesture.held, apps: gesture.apps)
-                    .frame(width: 64, height: 40)
+                    .padding(4)
+                    .frame(width: 120, height: 60)
+                    .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.vertical, 2)
-        .background(selected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(selected ? Color.accentColor.opacity(0.12) : .clear)
         .accessibilityHint("Edit the gesture")
     }
 }
 
+/// An action to make a gesture from, a category or an app: its icon, its name, how many gestures
+/// it has, if any, and a chevron, as the Linux app's rows.
 struct OptionRow: View {
     let option: OptionShown
     let apart: Bool
@@ -639,16 +683,16 @@ struct OptionRow: View {
         Button(action: open) {
             HStack(spacing: 12) {
                 if let app = option.app {
-                    AppIcon(bundleID: app)
+                    AppIcon(bundleID: app, size: 16)
                 } else {
                     Image(systemName: option.symbol)
-                        .frame(width: 20)
+                        .frame(width: 16)
                         .foregroundStyle(apart ? Color.accentColor : .secondary)
                 }
                 Text(option.name)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if option.count > 0 {
                     Text("\(option.count)").foregroundStyle(.secondary)
                 }
@@ -656,6 +700,8 @@ struct OptionRow: View {
                     .font(.footnote)
                     .foregroundStyle(.tertiary)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -701,8 +747,11 @@ struct DrawingThumbnail: View {
     var lineWidth: CGFloat = 2
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        // As on Linux: in the top-left corner, with the path drawn below them, so they don't hide
+        // it.
+        ZStack(alignment: .topLeading) {
             GestureShape(points: points, lineWidth: lineWidth)
+                .padding(.top, apps.isEmpty ? (held.label.isEmpty ? 0 : 16) : 20)
             HStack(spacing: 2) {
                 if !held.label.isEmpty {
                     Text(held.label)
