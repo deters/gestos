@@ -239,6 +239,19 @@ fn press_window_button(button: &str, what: &str) -> Result<(), String> {
     with_focused_window(what, |window| window.child(button).is_some_and(|button| button.press()))
 }
 
+/// How long a window gets to take its own size back before it's closed, made full screen or
+/// zoomed anyway, as the extension's `RESIZE_TIMEOUT_MS`.
+const RESIZE_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// A tiled window gets its own size back first, and its app a moment to take it, so the app
+/// saves that size and not the tile's, as GNOME does before closing or maximizing a window.
+fn give_back_size(why: crate::tiling::Before) {
+    let Some(id) = windows::focused_window().and_then(|window| window.window_id()) else { return };
+    if crate::app::give_back_size(id, why) {
+        std::thread::sleep(RESIZE_TIMEOUT);
+    }
+}
+
 /// Runs a gesture's actions, in order, on a thread of their own.
 pub fn run(actions: Vec<ActionType>, context: Context) {
     std::thread::spawn(move || {
@@ -264,11 +277,18 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
             Ok(())
         }
         ActionType::Iconify => with_focused_window("be minimized", |w| w.set_minimized(true)),
-        ActionType::Kill => press_window_button("AXCloseButton", "be closed"),
+        ActionType::Kill => {
+            give_back_size(crate::tiling::Before::Close);
+            let closed = press_window_button("AXCloseButton", "be closed");
+            crate::app::rejoin_later();
+            closed
+        }
         ActionType::Maximize | ActionType::Restore | ActionType::ToggleMaximized => {
+            give_back_size(crate::tiling::Before::Zoom);
             press_window_button("AXZoomButton", "be zoomed")
         }
         ActionType::ToggleFullscreen => {
+            give_back_size(crate::tiling::Before::FullScreen);
             with_focused_window("go full screen", |w| w.set_full_screen(!w.is_full_screen()))
         }
         ActionType::Raise => with_focused_window("be raised", |w| w.raise()),

@@ -44,6 +44,7 @@ mod protractor;
 
 mod layout;
 mod settings;
+mod sizes;
 mod tiling;
 mod windows;
 

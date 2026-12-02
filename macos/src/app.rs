@@ -169,6 +169,9 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
         let settings = settings::load();
         register_shortcut(state, &settings.tile_shortcut);
         sync_observers(state);
+        if state.trusted {
+            state.tiler.fix_reopened(&screen_areas());
+        }
         set_automatic(state, &settings);
     });
     // Apps that weren't ready to be watched yet are tried again, and the permission is checked
@@ -286,6 +289,38 @@ fn set_automatic(state: &mut State, settings: &settings::Settings) {
     sync_observers(state);
     state.tiler.set_automatic(settings.tile_automatically, settings.window_gap as f64, &screen_areas());
     after_arrange(state);
+}
+
+/// Before Gestos closes a window, makes it full screen or zooms it, a tiled one gets its own size
+/// back, and its app a moment to take it, so the app saves that size and not the tile's. Called
+/// from the thread running a gesture's actions, which waits for it.
+pub fn give_back_size(window: windows::WindowId, why: crate::tiling::Before) -> bool {
+    let (done, wait) = std::sync::mpsc::channel();
+    on_main(Box::new(move || {
+        let mut given = false;
+        with_state(|state| {
+            given = state.tiler.give_back_size(window, why, &screen_areas());
+            if given {
+                arrange(state);
+            }
+        });
+        let _ = done.send(given);
+    }));
+    wait.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(false)
+}
+
+/// A window closed through Gestos that's still open a while later, as one asking whether to save
+/// is, joins its tiles again, as GNOME's does.
+pub fn rejoin_later() {
+    on_main(Box::new(|| {
+        after(5.2, || {
+            with_state(|state| {
+                if state.tiler.app_opened_windows(&screen_areas()) {
+                    after_arrange(state);
+                }
+            })
+        })
+    }));
 }
 
 /// Hands the next drawing to the draw window, while it's open.
@@ -457,7 +492,7 @@ fn schedule_check(state: &mut State) {
     after(0.3, || {
         with_state(|state| {
             state.check_pending = false;
-            if state.tiler.check() {
+            if state.tiler.check(&screen_areas()) {
                 arrange(state);
             }
         })
@@ -505,14 +540,19 @@ extern "C" fn on_window_event(observer: *const c_void, element: *const c_void, n
     let name = cf_string_text(notification);
     let element = Element::retained(element);
     with_state(|state| {
-        if !state.tiler.any() || !state.observers.values().any(|o| o.is(observer)) {
+        if !state.observers.values().any(|o| o.is(observer)) {
+            return;
+        }
+        // A window opening matters everywhere, as its app may have saved a size tiling gave it.
+        // The rest only where something is tiled.
+        if name != "AXWindowCreated" && !state.tiler.any() {
             return;
         }
         match name.as_str() {
             // Apps place new windows after making them, which would undo their tile.
             "AXWindowCreated" => after(0.3, || {
                 with_state(|state| {
-                    if state.tiler.app_opened_windows() {
+                    if state.tiler.app_opened_windows(&screen_areas()) {
                         arrange(state);
                     }
                 })
@@ -532,7 +572,7 @@ extern "C" fn on_window_event(observer: *const c_void, element: *const c_void, n
                     arrange(state);
                 }
             }
-            "AXWindowMoved" | "AXWindowResized" => match state.tiler.window_changed(&element) {
+            "AXWindowMoved" | "AXWindowResized" => match state.tiler.window_changed(&element, &screen_areas()) {
                 Change::Nothing => {}
                 Change::Check => schedule_check(state),
                 Change::Drag => schedule_drag_layout(state),

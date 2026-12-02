@@ -362,6 +362,14 @@ pub fn focused_window() -> Option<Element> {
     system.child("AXFocusedApplication")?.child("AXFocusedWindow")
 }
 
+/// An app's bundle ID, from one of its processes, which the sizes given to its windows are kept
+/// under.
+pub fn bundle_id(pid: i32) -> Option<String> {
+    objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?
+        .bundleIdentifier()
+        .map(|id| id.to_string())
+}
+
 /// The Space in front, on the screen with the menu bar.
 pub fn active_space() -> SpaceId {
     unsafe { CGSGetActiveSpace(CGSMainConnectionID()) }
