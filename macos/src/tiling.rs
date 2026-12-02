@@ -4,7 +4,7 @@
 
 use crate::layout::{Layout, Rect, Size};
 use crate::sizes::{self, Sizes};
-use crate::windows::{self, Element, SpaceId, WindowId};
+use crate::windows::{self, Element, SpaceId, Win, WindowId};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ const CLOSE_REJOIN: Duration = Duration::from_secs(5);
 const PLACE_TOLERANCE: f64 = 2.0;
 
 struct Tiled {
-    element: Element,
+    element: Win,
     /// The Space it was tiled on.
     space: SpaceId,
     /// Its size and place before it was tiled, or where the user last left it.
@@ -45,7 +45,7 @@ struct Tiled {
 /// A window set apart from tiling for now. It keeps its original size and place, for when it's
 /// back.
 struct Apart {
-    element: Element,
+    element: Win,
     space: SpaceId,
     original: Rect,
     why: Aside,
@@ -125,7 +125,7 @@ impl Tiler {
     }
 
     /// The tiled windows, and the apps they're of, so that each one's closing is watched.
-    pub fn tiled_windows(&self) -> impl Iterator<Item = (WindowId, &Element)> {
+    pub fn tiled_windows(&self) -> impl Iterator<Item = (WindowId, &Win)> {
         self.windows.iter().map(|(id, window)| (*id, &window.element))
     }
 
@@ -216,16 +216,20 @@ impl Tiler {
         let mut joined = 0;
         let own = std::process::id() as i32;
         for window in on_screen.iter().rev() {
-            // Gestos's own windows aren't tiled: asking itself about them, from the thread that
-            // would answer, would only wait.
-            if self.is_tracked(window.id) || window.pid == own || self.closing.contains_key(&window.id) {
+            if self.is_tracked(window.id) || self.closing.contains_key(&window.id) {
                 continue;
             }
-            let elements = apps.entry(window.pid).or_insert_with(|| Element::app(window.pid).windows());
-            let Some(element) = elements.iter().find(|e| e.window_id() == Some(window.id)) else { continue };
+            // Gestos's own windows through AppKit, and other apps' through Accessibility.
+            let element = if window.pid == own {
+                let Some(own_window) = windows::own_window(window.id) else { continue };
+                own_window
+            } else {
+                let elements = apps.entry(window.pid).or_insert_with(|| Element::app(window.pid).windows());
+                let Some(element) = elements.iter().find(|e| e.window_id() == Some(window.id)) else { continue };
+                Win::Ax(element.clone())
+            };
             if element.is_tileable() {
                 if let Some(frame) = element.frame() {
-                    let element = element.clone();
                     // One its app opened again at a size tiling gave it joins at its own size.
                     if let Some(original) = self.take_closed_size(&element, frame) {
                         self.join(window.id, element, original);
@@ -245,7 +249,7 @@ impl Tiler {
         joined
     }
 
-    fn join(&mut self, id: WindowId, element: Element, original: Rect) {
+    fn join(&mut self, id: WindowId, element: Win, original: Rect) {
         println!("gestos: Window {id} ({}) joins at {original:?}.", element.title());
         self.order.retain(|other| *other != id);
         self.order.insert(0, id);
@@ -256,7 +260,7 @@ impl Tiler {
 
     /// How a window was before tiling, if its app opened it again at a size tiling gave one of its
     /// windows, which it saved as it closed. Not one of a window of the app still open.
-    fn take_closed_size(&mut self, element: &Element, frame: Rect) -> Option<Rect> {
+    fn take_closed_size(&mut self, element: &Win, frame: Rect) -> Option<Rect> {
         let app = windows::bundle_id(element.pid())?;
         let in_use: HashSet<u64> = self.windows.values().filter_map(|w| w.entry).collect();
         let entry = self.sizes.take(&app, frame.size(), &in_use)?;
@@ -276,6 +280,7 @@ impl Tiler {
             }
             let elements = apps.entry(window.pid).or_insert_with(|| Element::app(window.pid).windows());
             let Some(element) = elements.iter().find(|e| e.window_id() == Some(window.id)).cloned() else { continue };
+            let element = Win::Ax(element);
             let Some(frame) = element.frame() else { continue };
             if let Some(original) = self.take_closed_size(&element, frame) {
                 element.set_frame(self.restored(original, areas));
@@ -447,7 +452,7 @@ impl Tiler {
         }
     }
 
-    fn id_of(&self, element: &Element) -> Option<WindowId> {
+    fn id_of(&self, element: &Win) -> Option<WindowId> {
         element.window_id().or_else(|| {
             self.windows
                 .iter()
@@ -472,7 +477,7 @@ impl Tiler {
     }
 
     /// A window closed. Returns whether the tiles change.
-    pub fn window_closed(&mut self, element: &Element) -> bool {
+    pub fn window_closed(&mut self, element: &Win) -> bool {
         let Some(id) = self.id_of(element) else { return false };
         let apart = self.apart.len();
         self.apart.retain(|(other, _)| *other != id);
@@ -484,7 +489,7 @@ impl Tiler {
     }
 
     /// A window was minimized. One the user minimized leaves the tiles until it's shown again.
-    pub fn window_minimized(&mut self, element: &Element) -> bool {
+    pub fn window_minimized(&mut self, element: &Win) -> bool {
         let Some(id) = self.id_of(element) else { return false };
         let Some(window) = self.leave(id) else { return false };
         println!("gestos: Window {id} was minimized, and leaves the tiles until it's back.");
@@ -494,7 +499,7 @@ impl Tiler {
 
     /// A window was shown again. Whether the user or Gestos minimized it, it comes back as the
     /// one touched last, and the others make room for it.
-    pub fn window_shown(&mut self, element: &Element) -> bool {
+    pub fn window_shown(&mut self, element: &Win) -> bool {
         let Some(id) = self.id_of(element) else { return false };
         if self.windows.contains_key(&id) {
             return false;
@@ -507,7 +512,7 @@ impl Tiler {
     }
 
     /// A window was moved or resized. Returns what to do about it.
-    pub fn window_changed(&mut self, element: &Element, areas: &[Rect]) -> Change {
+    pub fn window_changed(&mut self, element: &Win, areas: &[Rect]) -> Change {
         let Some(id) = self.id_of(element) else { return Change::Nothing };
         // One that went to full screen, or was zoomed to fill its screen, is set apart, and comes
         // back when it's back to normal, as GNOME sets maximized windows aside.

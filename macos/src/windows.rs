@@ -518,3 +518,146 @@ mod tests {
         let _ = on_screen();
     }
 }
+
+/// A window tiling moves: another app's, through Accessibility, or one of Gestos's own, through
+/// AppKit. Gestos can't ask Accessibility about its own windows: the question would wait for the
+/// main thread, which is the one asking.
+#[derive(Clone)]
+pub enum Win {
+    Ax(Element),
+    Own(objc2::rc::Retained<objc2_app_kit::NSWindow>),
+}
+
+impl PartialEq for Win {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Win::Ax(a), Win::Ax(b)) => a == b,
+            (Win::Own(a), Win::Own(b)) => a.windowNumber() == b.windowNumber(),
+            _ => false,
+        }
+    }
+}
+
+/// The main screen's height, which turns AppKit's frames, from the bottom left, into the top-left
+/// ones windows are placed by.
+fn main_height(mtm: objc2_foundation::MainThreadMarker) -> f64 {
+    objc2_app_kit::NSScreen::screens(mtm).iter().next().map_or(0.0, |screen| screen.frame().size.height)
+}
+
+/// One of Gestos's own windows, by its window number.
+pub fn own_window(id: WindowId) -> Option<Win> {
+    let mtm = objc2_foundation::MainThreadMarker::new()?;
+    objc2_app_kit::NSApplication::sharedApplication(mtm)
+        .windows()
+        .iter()
+        .find(|window| window.windowNumber() as WindowId == id)
+        .map(Win::Own)
+}
+
+impl Win {
+    /// Another app's, the one Accessibility tells about.
+    pub fn ax(&self) -> Option<&Element> {
+        match self {
+            Win::Ax(element) => Some(element),
+            Win::Own(_) => None,
+        }
+    }
+
+    pub fn pid(&self) -> i32 {
+        match self {
+            Win::Ax(element) => element.pid(),
+            Win::Own(_) => std::process::id() as i32,
+        }
+    }
+
+    pub fn window_id(&self) -> Option<WindowId> {
+        match self {
+            Win::Ax(element) => element.window_id(),
+            Win::Own(window) => Some(window.windowNumber() as WindowId),
+        }
+    }
+
+    pub fn title(&self) -> String {
+        match self {
+            Win::Ax(element) => element.title(),
+            Win::Own(window) => window.title().to_string(),
+        }
+    }
+
+    /// Where the window is, and its size, from the top left of the main screen.
+    pub fn frame(&self) -> Option<Rect> {
+        match self {
+            Win::Ax(element) => element.frame(),
+            Win::Own(window) => {
+                let frame = window.frame();
+                let mtm = objc2_foundation::MainThreadMarker::new()?;
+                Some(flip(Rect::new(frame.origin.x, frame.origin.y, frame.size.width, frame.size.height), main_height(mtm)))
+            }
+        }
+    }
+
+    pub fn set_frame(&self, rect: Rect) -> bool {
+        match self {
+            Win::Ax(element) => element.set_frame(rect),
+            Win::Own(window) => {
+                let Some(mtm) = objc2_foundation::MainThreadMarker::new() else { return false };
+                // Flipping is its own opposite.
+                let frame = flip(rect, main_height(mtm));
+                let frame = objc2_foundation::NSRect::new(
+                    objc2_foundation::NSPoint::new(frame.x, frame.y),
+                    objc2_foundation::NSSize::new(frame.width, frame.height),
+                );
+                window.setFrame_display(frame, true);
+                true
+            }
+        }
+    }
+
+    pub fn is_minimized(&self) -> bool {
+        match self {
+            Win::Ax(element) => element.is_minimized(),
+            Win::Own(window) => window.isMiniaturized(),
+        }
+    }
+
+    pub fn set_minimized(&self, minimized: bool) -> bool {
+        match self {
+            Win::Ax(element) => element.set_minimized(minimized),
+            Win::Own(window) => {
+                if minimized {
+                    window.miniaturize(None);
+                } else {
+                    window.deminiaturize(None);
+                }
+                true
+            }
+        }
+    }
+
+    pub fn is_full_screen(&self) -> bool {
+        match self {
+            Win::Ax(element) => element.is_full_screen(),
+            Win::Own(window) => window.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen),
+        }
+    }
+
+    /// Whether it's an ordinary window that can be moved and resized. Of Gestos's own, that's a
+    /// resizable window with a title bar, as the Gestures window is, and not a sheet, a panel, the
+    /// trail, or a window of a fixed size, as Settings is.
+    pub fn is_tileable(&self) -> bool {
+        match self {
+            Win::Ax(element) => element.is_tileable(),
+            Win::Own(window) => {
+                use objc2_app_kit::NSWindowStyleMask as Style;
+                let style = window.styleMask();
+                window.isVisible()
+                    && !window.isMiniaturized()
+                    && !window.isSheet()
+                    && window.level() == objc2_app_kit::NSNormalWindowLevel
+                    && style.contains(Style::Titled)
+                    && style.contains(Style::Resizable)
+                    && !style.contains(Style::FullScreen)
+            }
+        }
+    }
+}

@@ -8,7 +8,7 @@ use crate::trail::Trail;
 use crate::layout::Rect;
 use crate::settings;
 use crate::tiling::{Change, Tiler};
-use crate::windows::{self, cf_string_text, Element, Observer, WindowId};
+use crate::windows::{self, cf_string_text, Element, Observer, Win, WindowId};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -139,7 +139,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
     let trusted = windows::is_trusted(true);
     println!("gestos: Started. {}", if trusted { "Gestos may control windows." } else { "Waiting for the Accessibility permission." });
 
-    let keep = watch_workspace().into_iter().chain(watch_mouse()).collect();
+    let keep = watch_workspace().into_iter().chain(watch_mouse()).chain(watch_own_windows()).collect();
     STATE.with(|state| {
         *state.borrow_mut() = Some(State {
             tiler,
@@ -475,6 +475,7 @@ fn arrange(state: &mut State) {
 
 fn after_arrange(state: &mut State) {
     for (id, element) in state.tiler.tiled_windows() {
+        let Some(element) = element.ax() else { continue };
         if state.watched.insert(id) {
             if let Some(observer) = state.observers.get(&element.pid()) {
                 observer.watch_window(element);
@@ -538,17 +539,30 @@ fn sync_observers(state: &mut State) {
 
 extern "C" fn on_window_event(observer: *const c_void, element: *const c_void, notification: *const c_void, _: *mut c_void) {
     let name = cf_string_text(notification);
-    let element = Element::retained(element);
+    let element = Win::Ax(Element::retained(element));
     with_state(|state| {
         if !state.observers.values().any(|o| o.is(observer)) {
             return;
         }
+        on_window_change(state, &name, &element);
+    });
+}
+
+/// A window opened, closed, was minimized or shown again, or moved or resized: another app's, as
+/// Accessibility tells, or Gestos's own, as AppKit does.
+fn on_window_change(state: &mut State, name: &str, element: &Win) {
+    // The left button may have been let go of where Gestos didn't see it, as after dragging one
+    // of its own windows by its title bar.
+    if state.tiler.mouse_down && NSEvent::pressedMouseButtons() & 1 == 0 && state.tiler.mouse_released() {
+        arrange(state);
+    }
+    {
         // A window opening matters everywhere, as its app may have saved a size tiling gave it.
         // The rest only where something is tiled.
         if name != "AXWindowCreated" && !state.tiler.any() {
             return;
         }
-        match name.as_str() {
+        match name {
             // Apps place new windows after making them, which would undo their tile.
             "AXWindowCreated" => after(0.3, || {
                 with_state(|state| {
@@ -558,21 +572,21 @@ extern "C" fn on_window_event(observer: *const c_void, element: *const c_void, n
                 })
             }),
             "AXUIElementDestroyed" => {
-                if state.tiler.window_closed(&element) {
+                if state.tiler.window_closed(element) {
                     arrange(state);
                 }
             }
             "AXWindowMiniaturized" => {
-                if state.tiler.window_minimized(&element) {
+                if state.tiler.window_minimized(element) {
                     arrange(state);
                 }
             }
             "AXWindowDeminiaturized" => {
-                if state.tiler.window_shown(&element) {
+                if state.tiler.window_shown(element) {
                     arrange(state);
                 }
             }
-            "AXWindowMoved" | "AXWindowResized" => match state.tiler.window_changed(&element, &screen_areas()) {
+            "AXWindowMoved" | "AXWindowResized" => match state.tiler.window_changed(element, &screen_areas()) {
                 Change::Nothing => {}
                 Change::Check => schedule_check(state),
                 Change::Drag => schedule_drag_layout(state),
@@ -580,7 +594,7 @@ extern "C" fn on_window_event(observer: *const c_void, element: *const c_void, n
             },
             _ => {}
         }
-    });
+    }
 }
 
 /// Apps starting and quitting, and Spaces changing.
@@ -617,10 +631,8 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
 }
 
 /// The left mouse button, to tell when the user drags or resizes a window.
-fn watch_mouse() -> Option<Retained<AnyObject>> {
-    let block = RcBlock::new(|event: NonNull<NSEvent>| {
-        let event = unsafe { event.as_ref() };
-        let pressed = event.r#type() == objc2_app_kit::NSEventType::LeftMouseDown;
+fn watch_mouse() -> Vec<Retained<AnyObject>> {
+    fn on_button(pressed: bool) {
         with_state(|state| {
             if pressed {
                 state.tiler.mouse_pressed(NSEvent::mouseLocation().x);
@@ -628,6 +640,59 @@ fn watch_mouse() -> Option<Retained<AnyObject>> {
                 arrange(state);
             }
         });
+    }
+    let mask = NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp;
+    // Other apps' windows, and Gestos's own, which a global monitor doesn't see.
+    let global = RcBlock::new(|event: NonNull<NSEvent>| {
+        on_button(unsafe { event.as_ref() }.r#type() == objc2_app_kit::NSEventType::LeftMouseDown);
     });
-    NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp, &block)
+    let local = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        on_button(unsafe { event.as_ref() }.r#type() == objc2_app_kit::NSEventType::LeftMouseDown);
+        event.as_ptr()
+    });
+    let mut keep: Vec<Retained<AnyObject>> = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global).into_iter().collect();
+    keep.extend(unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local) });
+    keep
+}
+
+/// Gestos's own windows, which Accessibility can't tell about: AppKit's notifications, handed on
+/// as the ones Accessibility gives for other apps' windows. They're handled once the change is
+/// done, as Gestos moving its own window tells about it at once, while tiling is still at work.
+fn watch_own_windows() -> Vec<Retained<AnyObject>> {
+    use objc2_app_kit::{
+        NSWindow, NSWindowDidBecomeKeyNotification, NSWindowDidDeminiaturizeNotification,
+        NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
+        NSWindowDidMiniaturizeNotification, NSWindowDidMoveNotification, NSWindowDidResizeNotification,
+        NSWindowWillCloseNotification,
+    };
+    let center = objc2_foundation::NSNotificationCenter::defaultCenter();
+    let mut keep = Vec::new();
+    let mut observe = |name: &objc2_foundation::NSNotificationName, change: &'static str| {
+        let block = RcBlock::new(move |note: NonNull<NSNotification>| {
+            let note = unsafe { note.as_ref() };
+            let Some(window) = note.object().and_then(|object| object.downcast::<NSWindow>().ok()) else { return };
+            let id = window.windowNumber() as WindowId;
+            on_main(Box::new(move || {
+                with_state(|state| {
+                    if let Some(element) = windows::own_window(id) {
+                        on_window_change(state, change, &element);
+                    }
+                })
+            }));
+        });
+        let token = unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block) };
+        let token: Retained<AnyObject> = token.into();
+        keep.push(token);
+    };
+    unsafe {
+        observe(NSWindowDidBecomeKeyNotification, "AXWindowCreated");
+        observe(NSWindowDidMoveNotification, "AXWindowMoved");
+        observe(NSWindowDidResizeNotification, "AXWindowResized");
+        observe(NSWindowDidEnterFullScreenNotification, "AXWindowResized");
+        observe(NSWindowDidExitFullScreenNotification, "AXWindowResized");
+        observe(NSWindowDidMiniaturizeNotification, "AXWindowMiniaturized");
+        observe(NSWindowDidDeminiaturizeNotification, "AXWindowDeminiaturized");
+        observe(NSWindowWillCloseNotification, "AXUIElementDestroyed");
+    }
+    keep
 }
