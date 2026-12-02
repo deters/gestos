@@ -1,155 +1,175 @@
-// Adding or changing a gesture: its name, its drawing, what it does, and when it works.
+// The editor, as the Linux app's editor.rs lays it out: titled with the action, then "Action
+// Details" when there's something to fill in, then "Trigger", the drawing, which is drawn again by
+// clicking it. Save is only possible once the gesture is complete, and says what's missing.
+// Delete Gesture comes last, and deletes at once, with Undo.
 
 import SwiftUI
-import UniformTypeIdentifiers
 
-private struct Edited: Encodable {
+/// A gesture as it's being made or changed, as Rust's `editing::Edited` takes it.
+struct Draft: Encodable, Equatable {
     var id: String?
+    /// The name typed. Empty, it's named after its action.
+    var name = ""
+    var option: String
+    var detail = ""
+    var variables = false
+    var points: [[Double]] = []
+    var held = HeldKeys()
+    var apps: [String] = []
+    /// Made from the main page, so it's shown where it's kept once saved.
+    var madeOnMainPage = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, option, detail, variables, points, held, apps
+    }
+
+    static func new(option: OptionShown, query: String) -> Draft {
+        var draft = Draft(option: option.key, apps: option.apps, madeOnMainPage: GesturesWindowModel.shared.path.isEmpty)
+        // An advanced action or a custom shortcut made from a search is named after it.
+        let info = draft.info
+        if info?.ownName == true, let name = nameFromSearch(query, actionName: info?.name ?? "") {
+            draft.name = name
+        }
+        return draft
+    }
+
+    static func existing(_ gesture: Shown) -> Draft {
+        Draft(id: gesture.id, name: gesture.name, option: gesture.option, detail: gesture.detail,
+              variables: gesture.variables, points: gesture.points, held: gesture.held, apps: gesture.apps)
+    }
+
+    var info: OptionInfo? {
+        try? call(gestos_option_info, self, as: OptionInfo.self).get()
+    }
+
+    /// What the windows it's made in are titled: the name it has, or else the one its action
+    /// gives it.
+    var title: String {
+        name.isEmpty ? (info?.defaultName ?? "") : name
+    }
+}
+
+struct OptionInfo: Decodable, Equatable {
     var name: String
+    var ownName: Bool
+    var defaultName: String
+    var detail: String?
+    var customizable: Bool
+    var worksHere: Bool
+    var missing: String?
+}
+
+/// A name from a search, with its first letter capitalized, unless the search was for the action
+/// itself, as the Linux app's `name_from_search`.
+func nameFromSearch(_ query: String, actionName: String) -> String? {
+    let query = query.trimmingCharacters(in: .whitespaces)
+    guard let first = query.first else { return nil }
+    var remaining = actionName.lowercased()[...]
+    var matches = true
+    for word in query.lowercased().split(separator: " ") {
+        guard let found = remaining.range(of: word) else { matches = false; break }
+        remaining = remaining[found.upperBound...]
+    }
+    return matches ? nil : first.uppercased() + query.dropFirst()
+}
+
+private struct Similar: Encodable {
     var points: [[Double]]
-    var action: String
+    var except: String?
     var held: HeldKeys
     var apps: [String]
 }
 
-private struct Drawn: Encodable {
-    var points: [[Double]]
-    var except: String?
-    var held: HeldKeys
-}
-
-/// What the action picker can choose: one of the actions offered, a shortcut, a command, or the
-/// action a gesture already has when it's none of those.
-private enum Choice: Hashable {
-    case preset(String)
-    case keys
-    case command
-    case kept(String)
-}
-
 struct GestureEditor: View {
-    let target: EditorTarget
-    let done: () -> Void
-
-    @ObservedObject private var model = GesturesModel.shared
-    @State private var name = ""
-    @State private var nameTyped = false
-    @State private var points: [[Double]] = []
-    @State private var choice: Choice?
-    @State private var keys = ""
-    @State private var command = ""
-    @State private var held = HeldKeys()
-    @State private var someApps = false
-    @State private var apps: [String] = []
+    @State var draft: Draft
+    @ObservedObject private var model = GesturesWindowModel.shared
+    @State private var info: OptionInfo?
     @State private var similar: String?
+    @State private var redrawing = false
+    @State private var editingCommand = false
     @State private var problem: String?
-    @State private var loaded = false
 
-    private var existing: GestureItem? {
-        if case .existing(let gesture) = target { return gesture }
-        return nil
+    private var title: String {
+        guard let info else { return "" }
+        // A shortcut is named with its keys, which it can't be told from otherwise.
+        return draft.option == "keypress" ? info.defaultName : info.name
     }
 
     var body: some View {
         VStack(spacing: 0) {
+            Text(title)
+                .font(.headline)
+                .lineLimit(1)
+                .padding(.top, 16)
+                .padding(.horizontal)
             Form {
-                Section {
-                    TextField("Name", text: Binding(get: { name }, set: { name = $0; nameTyped = true }), prompt: Text("Like “Next Space”"))
+                if let info, info.ownName || info.detail == "command" || info.detail == "steps" {
+                    Section("Action Details") {
+                        if info.ownName {
+                            TextField("Name", text: $draft.name, prompt: Text(info.defaultName))
+                        }
+                        if info.detail == "command" {
+                            LabeledContent("Command to Execute") {
+                                HStack {
+                                    Text(draft.detail.isEmpty ? "None" : draft.detail)
+                                        .font(.body.monospaced())
+                                        .foregroundStyle(draft.detail.isEmpty ? .tertiary : .primary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Button("Edit Command…") { editingCommand = true }
+                                }
+                            }
+                        }
+                        if info.detail == "steps" {
+                            StepsEditor(text: $draft.detail)
+                        }
+                    }
+                }
+                if info?.customizable == true {
+                    Section {
+                        Button("Customize Action…", action: customize)
+                            .buttonStyle(.borderless)
+                            .frame(maxWidth: .infinity)
+                            .help("Make it an advanced action, to do more once the app is open")
+                    }
                 }
 
-                Section {
-                    DrawingPad(points: $points) { checkSimilar() }
+                Section("Trigger") {
+                    Button {
+                        redrawing = true
+                    } label: {
+                        DrawingThumbnail(points: draft.points, held: draft.held, apps: draft.apps, lineWidth: 3)
+                            .frame(height: 150)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Record a New Gesture")
+                    .accessibilityLabel("Record a New Gesture")
                     if let similar {
-                        Label("This is close to “\(similar)”, so drawing it could run either one. Try a different shape, or other keys to hold.", systemImage: "exclamationmark.triangle")
+                        Label("Very similar to “\(similar)”", systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.orange)
-                            .font(.callout)
-                    }
-                } header: {
-                    Text("Drawing")
-                } footer: {
-                    Text("Draw it here with the mouse, as you'll draw it with the right button. Its direction counts: a line to the left isn't a line to the right.")
-                        .foregroundStyle(.secondary)
-                }
-
-                Section("Action") {
-                    Picker("Does", selection: $choice) {
-                        Text("Choose an Action").tag(Choice?.none)
-                        ForEach(model.categories, id: \.self) { category in
-                            let inside = model.presets.filter { $0.category == category }
-                            if !inside.isEmpty {
-                                Section(category) {
-                                    ForEach(inside, id: \.action) { preset in
-                                        Label(preset.name, systemImage: preset.symbol).tag(Choice?.some(.preset(preset.action)))
-                                    }
-                                }
-                            }
-                        }
-                        Section("Other") {
-                            Label("Press a Keyboard Shortcut", systemImage: "keyboard").tag(Choice?.some(.keys))
-                            Label("Run a Command", systemImage: "terminal").tag(Choice?.some(.command))
-                            if let existing, case .kept = keptChoice(for: existing) {
-                                Label(existing.actionName, systemImage: existing.symbol).tag(Choice?.some(keptChoice(for: existing)))
-                            }
-                        }
-                    }
-                    .onChange(of: choice) { _, new in nameFromAction(new) }
-
-                    if choice == .keys {
-                        LabeledContent("Shortcut") {
-                            KeyRecorder(text: $keys)
-                        }
-                    }
-                    if choice == .command {
-                        TextField("Command", text: $command, prompt: Text("Like open -a Notes"), axis: .vertical)
-                            .font(.body.monospaced())
-                            .lineLimit(1...4)
-                    }
-                    if let existing, !existing.worksHere, choice == keptChoice(for: existing) {
-                        Label("This action doesn't work on macOS. Choose another one for it to work here.", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                            .font(.callout)
                     }
                 }
 
-                Section("When") {
-                    LabeledContent("Keys to Hold") {
-                        HStack(spacing: 10) {
-                            Toggle("⌃ Control", isOn: $held.control)
-                            Toggle("⌥ Option", isOn: $held.option)
-                            Toggle("⇧ Shift", isOn: $held.shift)
-                            Toggle("⌘ Command", isOn: $held.command)
-                        }
-                        .toggleStyle(.checkbox)
-                    }
-                    .onChange(of: held) { _, _ in checkSimilar() }
-                    Picker("Works In", selection: $someApps) {
-                        Text("All Apps").tag(false)
-                        Text("Only Some Apps").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    if someApps {
-                        ForEach(apps, id: \.self) { app in
-                            HStack {
-                                AppIcon(bundleID: app)
-                                Text(appName(app))
-                                Spacer()
-                                Button {
-                                    apps.removeAll { $0 == app }
-                                } label: {
-                                    Image(systemName: "minus.circle")
-                                }
-                                .buttonStyle(.borderless)
-                                .help("Remove \(appName(app))")
-                            }
-                        }
-                        Button("Add App…") { addApp() }
+                if info?.worksHere == false {
+                    Section {
+                        Label("This action doesn't work on macOS.", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
                     }
                 }
-
                 if let problem {
                     Section {
-                        Label(problem, systemImage: "exclamationmark.circle")
-                            .foregroundStyle(.red)
+                        Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                    }
+                }
+                if let id = draft.id {
+                    Section {
+                        Button("Delete Gesture", role: .destructive) {
+                            model.flow = nil
+                            model.delete(id)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                 }
             }
@@ -158,223 +178,60 @@ struct GestureEditor: View {
             Divider()
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { done() }
+                Button("Cancel", role: .cancel) { model.flow = nil }
                     .keyboardShortcut(.cancelAction)
-                Button(existing == nil ? "Add" : "Save") { save() }
+                Button("Save", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!canSave)
+                    .disabled(info?.missing != nil)
+                    .help(info?.missing ?? "")
             }
             .padding()
         }
-        .frame(width: 560, height: 680)
-        .onAppear(perform: load)
-    }
-
-    private var canSave: Bool {
-        guard !name.trimmingCharacters(in: .whitespaces).isEmpty, points.count >= 2, let choice else { return false }
-        switch choice {
-        case .keys: return !keys.isEmpty
-        case .command: return !command.trimmingCharacters(in: .whitespaces).isEmpty
-        default: return true
+        .frame(width: 540)
+        .frame(minHeight: 420, idealHeight: 560)
+        .onAppear(perform: refresh)
+        .onChange(of: draft) { _, _ in refresh() }
+        .sheet(isPresented: $redrawing) {
+            DrawSheet(name: draft.title, apps: draft.apps) { drawing in
+                draft.points = drawing.points
+                draft.held = drawing.held
+                redrawing = false
+            } cancel: {
+                redrawing = false
+            }
+        }
+        .sheet(isPresented: $editingCommand) {
+            CommandSheet(command: draft.detail, variables: draft.variables) { command, variables in
+                draft.detail = command
+                draft.variables = variables
+                editingCommand = false
+            } cancel: {
+                editingCommand = false
+            }
         }
     }
 
-    private func keptChoice(for gesture: GestureItem) -> Choice {
-        if model.presets.contains(where: { $0.action == gesture.action }) { return .preset(gesture.action) }
-        if gesture.action.hasPrefix("keypress ") { return .keys }
-        if gesture.action.hasPrefix("exec ") { return .command }
-        return .kept(gesture.action)
+    private func refresh() {
+        info = draft.info
+        let drawn = Similar(points: draft.points, except: draft.id, held: draft.held, apps: draft.apps)
+        similar = encoded(drawn).withCString { taken(gestos_similar_gesture($0)) }
+        problem = nil
     }
 
-    private func load() {
-        guard !loaded else { return }
-        loaded = true
-        guard let existing else { return }
-        name = existing.name
-        nameTyped = true
-        points = existing.points
-        held = existing.held
-        apps = existing.apps
-        someApps = !existing.apps.isEmpty
-        choice = keptChoice(for: existing)
-        if existing.action.hasPrefix("keypress ") { keys = String(existing.action.dropFirst("keypress ".count)) }
-        if existing.action.hasPrefix("exec ") { command = String(existing.action.dropFirst("exec ".count)) }
-    }
-
-    /// A new gesture is named after its action, until a name is typed.
-    private func nameFromAction(_ choice: Choice?) {
-        guard !nameTyped, case .preset(let action) = choice,
-              let preset = model.presets.first(where: { $0.action == action }) else { return }
-        name = preset.name
-    }
-
-    private func checkSimilar() {
-        guard points.count >= 2 else {
-            similar = nil
-            return
-        }
-        let drawn = encoded(Drawn(points: points, except: existing?.id, held: held))
-        similar = drawn.withCString { taken(gestos_similar_gesture($0)) }
+    /// Turns an app's own action into an advanced action with its one step, keeping the name.
+    private func customize() {
+        guard draft.option.hasPrefix("keyboard ") else { return }
+        if draft.name.isEmpty { draft.name = info?.defaultName ?? "" }
+        draft.detail = String(draft.option.dropFirst("keyboard ".count))
+        draft.option = "keyboard"
     }
 
     private func save() {
-        let action: String
-        switch choice {
-        case .preset(let preset): action = preset
-        case .keys: action = "keypress \(keys)"
-        case .command: action = "exec \(command.trimmingCharacters(in: .whitespacesAndNewlines))"
-        case .kept(let kept): action = kept
-        case nil: return
-        }
-        let edited = Edited(id: existing?.id, name: name, points: points, action: action, held: held, apps: someApps ? apps : [])
-        let result = encoded(edited).withCString { answer(gestos_save_gesture($0), as: String.self) }
-        switch result {
-        case .success:
-            model.refresh()
-            done()
+        switch call(gestos_save_gesture, draft, as: SavedAt.self) {
+        case .success(let at):
+            model.saved(at, madeOnMainPage: draft.madeOnMainPage && draft.id == nil)
         case .failure(let problem):
             self.problem = problem
-        }
-    }
-
-    private func addApp() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add"
-        panel.message = "Choose the apps the gesture works in."
-        guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
-            if let id = Bundle(url: url)?.bundleIdentifier, !apps.contains(id) {
-                apps.append(id)
-            }
-        }
-    }
-}
-
-/// Where a gesture is drawn with the mouse, to record it.
-struct DrawingPad: View {
-    @Binding var points: [[Double]]
-    let drawn: () -> Void
-    @State private var drawing = false
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color(nsColor: .textBackgroundColor))
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Color(nsColor: .separatorColor))
-            if points.isEmpty {
-                Label("Draw the Gesture Here", systemImage: "hand.draw")
-                    .foregroundStyle(.secondary)
-            } else if drawing {
-                Canvas { context, _ in
-                    guard let first = points.first else { return }
-                    var path = Path()
-                    path.move(to: CGPoint(x: first[0], y: first[1]))
-                    for point in points.dropFirst() { path.addLine(to: CGPoint(x: point[0], y: point[1])) }
-                    context.stroke(path, with: .color(.accentColor), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                }
-            } else {
-                GestureShape(points: points, lineWidth: 3)
-                    .padding(24)
-            }
-        }
-        .frame(height: 220)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    if !drawing {
-                        drawing = true
-                        points = []
-                    }
-                    let point = [Double(value.location.x), Double(value.location.y)]
-                    if let last = points.last, hypot(point[0] - last[0], point[1] - last[1]) < 2 { return }
-                    points.append(point)
-                }
-                .onEnded { _ in
-                    drawing = false
-                    // A click isn't a drawing.
-                    if points.count < 5 { points = [] }
-                    drawn()
-                }
-        )
-        .accessibilityLabel("Drawing area")
-        .accessibilityHint("Draw the gesture here with the mouse.")
-    }
-}
-
-/// A button that shows a shortcut, and takes the next one typed once clicked.
-struct KeyRecorder: View {
-    @Binding var text: String
-    @State private var recording = false
-    @State private var monitor: Any?
-    @State private var unknown = false
-
-    var body: some View {
-        HStack {
-            if unknown {
-                Text("Gestos doesn't know that key.")
-                    .foregroundStyle(.secondary)
-                    .font(.callout)
-            }
-            Button {
-                recording ? stop() : start()
-            } label: {
-                Text(recording ? "Type Shortcut…" : (label ?? "Record Shortcut"))
-                    .frame(minWidth: 110)
-            }
-            .help(recording ? "Press Escape to keep the shortcut you have." : "Click, then type the shortcut.")
-        }
-        .onDisappear { stop() }
-    }
-
-    private var label: String? {
-        text.isEmpty ? nil : text.withCString { taken(gestos_shortcut_label($0)) } ?? text
-    }
-
-    private func start() {
-        recording = true
-        unknown = false
-        // So typing the tiling shortcut here doesn't switch tiling.
-        gestos_pause_shortcut(true)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode != 53 {
-                let flags = UInt64(event.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue)
-                if let typed = taken(gestos_shortcut_text(event.keyCode, flags)) {
-                    text = typed
-                } else {
-                    unknown = true
-                }
-            }
-            stop()
-            return nil
-        }
-    }
-
-    private func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        if recording {
-            recording = false
-            gestos_pause_shortcut(false)
-        }
-    }
-}
-
-struct AppIcon: View {
-    let bundleID: String
-
-    var body: some View {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                .resizable()
-                .frame(width: 20, height: 20)
-        } else {
-            Image(systemName: "app.dashed")
-                .frame(width: 20, height: 20)
         }
     }
 }

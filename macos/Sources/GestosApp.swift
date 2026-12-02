@@ -71,9 +71,14 @@ final class AppWindow {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Rust says when what's shown changed, like tiling switched on with the shortcut.
-        gestos_start {
+        gestos_start({
             DispatchQueue.main.async { GestosModel.shared.refresh() }
-        }
+        }, { json in
+            // A drawing for the "Draw Gesture" window.
+            guard let json else { return }
+            let text = String(cString: json)
+            DispatchQueue.main.async { DrawingInbox.receive(text) }
+        })
         GestosModel.shared.refresh()
         // Opened by the user, it shows its window; opened at login, it stays in the menu bar.
         if !launchedAtLogin {

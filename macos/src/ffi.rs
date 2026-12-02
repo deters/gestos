@@ -21,10 +21,10 @@ pub extern "C" fn gestos_free(text: *mut c_char) {
 }
 
 #[no_mangle]
-pub extern "C" fn gestos_start(changed: Option<extern "C" fn()>) {
+pub extern "C" fn gestos_start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const c_char)>) {
     crate::log_to_file();
     println!("gestos: Gestos {} for macOS.", env!("CARGO_PKG_VERSION"));
-    app::start(changed);
+    app::start(changed, drawn);
 }
 
 #[no_mangle]
@@ -107,33 +107,53 @@ fn answer<T: serde::Serialize>(result: Result<T, String>) -> *mut c_char {
     handed_back(json.to_string())
 }
 
-/// The gestures, as JSON: `{"ok": [...]}`, or `{"error": "..."}` when the file can't be read.
-#[no_mangle]
-pub extern "C" fn gestos_gestures() -> *mut c_char {
-    answer(crate::editing::list())
+fn read<T: serde::de::DeserializeOwned>(json: *const c_char) -> Result<T, String> {
+    let json = given(json).ok_or_else(|| "Nothing was given".to_string())?;
+    serde_json::from_str(&json).map_err(|e| e.to_string())
 }
 
-/// The actions offered for gestures, and their categories in order, as JSON.
+/// The draw window is open: the next gesture drawn is handed to it, through the `drawn` given to
+/// `gestos_start`, instead of running.
 #[no_mangle]
-pub extern "C" fn gestos_actions() -> *mut c_char {
-    answer(Ok(serde_json::json!({
-        "presets": crate::catalog::presets(),
-        "categories": crate::catalog::CATEGORIES,
-    })))
+pub extern "C" fn gestos_record_drawing(recording: bool) {
+    app::record_drawing(recording);
 }
 
-/// Saves a gesture given as JSON. Answers with its ID, or what's wrong.
+/// The installed apps, as JSON pairs of bundle ID and name.
+#[no_mangle]
+pub extern "C" fn gestos_set_apps(json: *const c_char) {
+    if let Ok(apps) = read::<Vec<(String, String)>>(json) {
+        crate::catalog::set_apps(apps);
+    }
+}
+
+/// A page of the Gestures window, for a request like `{"category": "Windows"}`, as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_page(json: *const c_char) -> *mut c_char {
+    answer(read::<crate::editing::PageRequest>(json).and_then(|request| crate::editing::page(&request)))
+}
+
+/// What the editor shows for the gesture as it's being edited.
+#[no_mangle]
+pub extern "C" fn gestos_option_info(json: *const c_char) -> *mut c_char {
+    answer(read::<crate::editing::Edited>(json).and_then(|edited| crate::editing::option_info(&edited)))
+}
+
+/// Saves a gesture given as JSON. Answers with its name, or what's wrong.
 #[no_mangle]
 pub extern "C" fn gestos_save_gesture(json: *const c_char) -> *mut c_char {
-    let edited = given(json)
-        .ok_or_else(|| "No gesture was given".to_string())
-        .and_then(|json| serde_json::from_str::<crate::editing::Edited>(&json).map_err(|e| e.to_string()));
-    answer(edited.and_then(|edited| crate::editing::save(&edited)))
+    answer(read::<crate::editing::Edited>(json).and_then(|edited| crate::editing::save(&edited)))
+}
+
+/// Deletes a gesture at once, answering with its name, for Undo.
+#[no_mangle]
+pub extern "C" fn gestos_delete_gesture(id: *const c_char) -> *mut c_char {
+    answer(given(id).ok_or_else(|| "No gesture was given".to_string()).and_then(|id| crate::editing::delete(&id)))
 }
 
 #[no_mangle]
-pub extern "C" fn gestos_delete_gesture(id: *const c_char) -> *mut c_char {
-    answer(given(id).ok_or_else(|| "No gesture was given".to_string()).and_then(|id| crate::editing::delete(&id)).map(|()| true))
+pub extern "C" fn gestos_restore_gesture(id: *const c_char) -> *mut c_char {
+    answer(given(id).ok_or_else(|| "No gesture was given".to_string()).and_then(|id| crate::editing::restore(&id)))
 }
 
 #[derive(serde::Deserialize)]
@@ -142,14 +162,28 @@ struct Drawn {
     except: Option<String>,
     #[serde(default)]
     held: crate::editing::Held,
+    #[serde(default)]
+    apps: Vec<String>,
 }
 
 /// The name of another gesture a drawing would be taken for, if there's one.
 #[no_mangle]
 pub extern "C" fn gestos_similar_gesture(json: *const c_char) -> *mut c_char {
-    given(json)
-        .and_then(|json| serde_json::from_str::<Drawn>(&json).ok())
-        .and_then(|drawn| crate::editing::similar(&drawn.points, drawn.except.as_deref(), drawn.held))
+    read::<Drawn>(json)
+        .ok()
+        .and_then(|drawn| crate::editing::similar(&drawn.points, drawn.except.as_deref(), drawn.held, &drawn.apps))
         .map(handed_back)
         .unwrap_or(ptr::null_mut())
+}
+
+/// An advanced action's steps, from their text, as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_steps(text: *const c_char) -> *mut c_char {
+    answer(Ok(crate::editing::steps_of(&given(text).unwrap_or_default())))
+}
+
+/// An advanced action's steps given as JSON, as their text.
+#[no_mangle]
+pub extern "C" fn gestos_steps_text(json: *const c_char) -> *mut c_char {
+    answer(read::<Vec<crate::key_steps::KeyStep>>(json).map(|steps| crate::editing::steps_text(&steps)))
 }

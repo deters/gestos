@@ -1,0 +1,223 @@
+// The small windows a gesture is made with, as the Linux app has them: "Draw Gesture", drawn with
+// the real gesture button anywhere on the screen; "Set Shortcut", which takes the next keys typed;
+// and "Edit Command".
+
+import SwiftUI
+
+/// A drawing handed over by Rust while "Draw Gesture" is open: its points, from the top left of
+/// the screen, and the keys held as it was drawn.
+struct Drawing: Decodable {
+    var points: [[Double]]
+    var held: HeldKeys
+}
+
+/// Where Rust's drawings arrive, for the "Draw Gesture" window that's open.
+enum DrawingInbox {
+    static var handler: ((Drawing) -> Void)?
+
+    static func receive(_ json: String) {
+        let decoder = JSONDecoder()
+        guard let data = json.data(using: .utf8), let drawing = try? decoder.decode(Drawing.self, from: data) else { return }
+        handler?(drawing)
+    }
+}
+
+/// Modifier keys as keycaps, lit when they're held, in the order macOS writes them.
+struct ModifierKeycaps: View {
+    let held: HeldKeys
+
+    var body: some View {
+        HStack(spacing: 6) {
+            keycap("⌃ Control", held.control)
+            keycap("⌥ Option", held.option)
+            keycap("⇧ Shift", held.shift)
+            keycap("⌘ Command", held.command)
+        }
+    }
+
+    private func keycap(_ name: String, _ lit: Bool) -> some View {
+        Text(name)
+            .font(.callout)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(lit ? Color.accentColor : Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+            .foregroundStyle(lit ? Color.white : Color.secondary)
+            .accessibilityLabel(lit ? "\(name), held" : name)
+    }
+}
+
+/// "Draw Gesture": the next gesture drawn with the right button, anywhere, is the one kept, with
+/// the keys held while drawing it. Escape leaves the gesture as it was.
+struct DrawSheet: View {
+    let name: String
+    let apps: [String]
+    let drawn: (Drawing) -> Void
+    let cancel: () -> Void
+
+    @State private var held = HeldKeys()
+    @State private var monitor: Any?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("Draw Gesture").font(.headline)
+            if !name.isEmpty {
+                Text(name).foregroundStyle(.secondary)
+            }
+            Image(systemName: "computermouse")
+                .font(.system(size: 44))
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 6)
+            Text("Use the right button of the mouse.")
+            ModifierKeycaps(held: held)
+            Text("Hold the keys the gesture needs while you draw it.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            if !apps.isEmpty {
+                HStack(spacing: 4) {
+                    Text("Works in").foregroundStyle(.secondary)
+                    ForEach(apps, id: \.self) { app in
+                        AppIcon(bundleID: app, size: 16)
+                        Text(appName(app))
+                    }
+                }
+                .font(.callout)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.top, 6)
+        }
+        .padding(24)
+        .frame(width: 420)
+        .onAppear(perform: start)
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        DrawingInbox.handler = { drawing in
+            stop()
+            drawn(drawing)
+        }
+        gestos_record_drawing(true)
+        // The keys held light up, so the one each name means can be found by pressing it.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            let flags = event.modifierFlags
+            held = HeldKeys(control: flags.contains(.control), option: flags.contains(.option),
+                            shift: flags.contains(.shift), command: flags.contains(.command))
+            return event
+        }
+    }
+
+    private func stop() {
+        gestos_record_drawing(false)
+        DrawingInbox.handler = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+}
+
+/// How a shortcut written like `Super+T` is shown: `⌘T`.
+func shortcutLabel(_ keys: String) -> String {
+    keys.isEmpty ? "" : (keys.withCString { taken(gestos_shortcut_label($0)) } ?? keys)
+}
+
+/// "Set Shortcut": the next keys typed are the shortcut. Escape cancels.
+struct ShortcutSheet: View {
+    let title: String
+    let keys: String
+    let set: (String) -> Void
+    let cancel: () -> Void
+
+    @State private var monitor: Any?
+    @State private var unknown = false
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("Set Shortcut").font(.headline)
+            Text(title.isEmpty ? "Enter the new shortcut" : "Enter the new shortcut for “\(title)”")
+                .multilineTextAlignment(.center)
+            Image(systemName: "keyboard")
+                .font(.system(size: 40))
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 6)
+            if !keys.isEmpty {
+                Text(shortcutLabel(keys)).font(.title3.monospaced())
+            }
+            Text(unknown ? "Gestos doesn't know that key. Try another one." : "Press Escape to cancel.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel)
+            }
+        }
+        .padding(24)
+        .frame(width: 380)
+        .onAppear(perform: start)
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        // So typing the tiling shortcut here doesn't switch tiling.
+        gestos_pause_shortcut(true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 {
+                stop()
+                cancel()
+                return nil
+            }
+            let flags = UInt64(event.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue)
+            if let typed = taken(gestos_shortcut_text(event.keyCode, flags)) {
+                stop()
+                set(typed)
+            } else {
+                unknown = true
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            gestos_pause_shortcut(false)
+        }
+        monitor = nil
+    }
+}
+
+/// "Edit Command": the command, with room for it, and whether it's given the variables.
+struct CommandSheet: View {
+    @State var command: String
+    @State var variables: Bool
+    let set: (String, Bool) -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Edit Command").font(.headline).frame(maxWidth: .infinity)
+            TextEditor(text: $command)
+                .font(.body.monospaced())
+                .frame(minHeight: 120)
+                .overlay(alignment: .topLeading) {
+                    if command.isEmpty {
+                        Text("e.g. open -a Notes").foregroundStyle(.tertiary).font(.body.monospaced()).padding(5).allowsHitTesting(false)
+                    }
+                }
+                .accessibilityLabel("Command")
+            Toggle("Use Variables", isOn: $variables)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Set") { set(command, variables) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+    }
+}

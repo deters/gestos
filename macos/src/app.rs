@@ -40,6 +40,9 @@ struct State {
     /// Whether the shortcut is let go of while a new one is typed.
     shortcut_paused: bool,
     changed: Option<extern "C" fn()>,
+    /// Where a drawing goes while the draw window is open, instead of running.
+    drawn: Option<extern "C" fn(*const std::ffi::c_char)>,
+    recording: bool,
     // Kept so they stay registered while the app runs.
     _keep: Vec<Retained<AnyObject>>,
 }
@@ -123,7 +126,7 @@ fn notify(state: &State) {
 
 /// Starts Gestos: the shortcut, the right button, and watching windows. The app's windows are
 /// told through `changed` when what they show changes.
-pub fn start(changed: Option<extern "C" fn()>) {
+pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const std::ffi::c_char)>) {
     let mtm = mtm();
     let tiler = match Tiler::new() {
         Ok(tiler) => tiler,
@@ -151,6 +154,8 @@ pub fn start(changed: Option<extern "C" fn()>) {
             tapping: false,
             drag_pending: false,
             changed,
+            drawn,
+            recording: false,
             _keep: keep,
         })
     });
@@ -247,6 +252,11 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
     result
 }
 
+/// Hands the next drawing to the draw window, while it's open.
+pub fn record_drawing(recording: bool) {
+    with_state(|state| state.recording = recording);
+}
+
 /// Lets go of the shortcut while a new one is typed in the settings window, so typing the one in
 /// use doesn't switch tiling.
 pub fn pause_shortcut(paused: bool) {
@@ -309,6 +319,19 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
         Drawing::Cancelled => state.trail.hide(),
         Drawing::Finished(points, modifiers) => {
             state.trail.hide();
+            // The draw window takes it, as the Linux editor does, rather than running it.
+            if state.recording {
+                state.recording = false;
+                let drawing = serde_json::json!({
+                    "points": points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(),
+                    "held": crate::editing::Held::from(modifiers),
+                });
+                println!("gestos: A gesture was drawn for the draw window.");
+                if let (Some(drawn), Ok(json)) = (state.drawn, std::ffi::CString::new(drawing.to_string())) {
+                    drawn(json.as_ptr());
+                }
+                return;
+            }
             let app = NSWorkspace::sharedWorkspace()
                 .frontmostApplication()
                 .and_then(|app| app.bundleIdentifier())

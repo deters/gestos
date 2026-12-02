@@ -1,7 +1,10 @@
-// The Gestures window: every gesture, in categories, each with its shape, to add, change or
-// delete. The gestures are kept in gestos.yaml, which Rust reads and writes, as on Linux.
+// The Gestures window, page by page as the Linux app has it: the main page, a category's page and
+// an app's page, with the gestures on each and the actions to make new ones from. What each page
+// shows is worked out in Rust (editing.rs), as Linux works it out.
 
 import SwiftUI
+
+// MARK: - What Rust answers
 
 struct HeldKeys: Codable, Equatable, Hashable {
     var control = false
@@ -14,24 +17,58 @@ struct HeldKeys: Codable, Equatable, Hashable {
     }
 }
 
-struct GestureItem: Codable, Identifiable, Equatable {
+struct Shown: Decodable, Identifiable, Hashable {
     var id: String
     var name: String
     var points: [[Double]]
-    var action: String
-    var actionName: String
-    var category: String
-    var symbol: String
-    var worksHere: Bool
     var held: HeldKeys
+    var apps: [String]
+    var description: String
+    var keys: String?
+    var symbol: String
+    var app: String?
+    var worksHere: Bool
+    var option: String
+    var optionName: String
+    var detail: String
+    var variables: Bool
+}
+
+struct OptionShown: Decodable, Hashable {
+    var key: String
+    var name: String
+    var symbol: String
+    var app: String?
+    var count: Int
+    var category: String?
     var apps: [String]
 }
 
-struct ActionPreset: Codable, Hashable {
-    var action: String
+struct GestureGroup: Decodable {
+    var heading: String?
+    var gestures: [Shown]
+}
+
+struct OptionGroup: Decodable {
+    var heading: String?
+    var options: [OptionShown]
+    var apart: Bool
+}
+
+struct PageContent: Decodable {
+    var title: String?
+    var symbol: String?
+    var app: String?
+    var gestures: [GestureGroup]
+    var options: [OptionGroup]
+    var empty: [String?]?
+    var noMatch: String?
+}
+
+struct SavedAt: Decodable {
     var name: String
-    var category: String
-    var symbol: String
+    var category: String?
+    var app: String?
 }
 
 private struct Answer<T: Decodable>: Decodable {
@@ -39,10 +76,7 @@ private struct Answer<T: Decodable>: Decodable {
     var error: String?
 }
 
-private struct ActionList: Decodable {
-    var presets: [ActionPreset]
-    var categories: [String]
-}
+extension String: @retroactive Error {}
 
 /// Reads an answer from Rust, of the form {"ok": …} or {"error": "…"}.
 func answer<T: Decodable>(_ text: UnsafeMutablePointer<CChar>?, as type: T.Type) -> Result<T, String> {
@@ -57,178 +91,450 @@ func answer<T: Decodable>(_ text: UnsafeMutablePointer<CChar>?, as type: T.Type)
     return .success(ok)
 }
 
-extension String: @retroactive Error {}
-
 func encoded<T: Encodable>(_ value: T) -> String {
     let encoder = JSONEncoder()
     encoder.keyEncodingStrategy = .convertToSnakeCase
     return (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
 }
 
-/// The gestures and the actions they can do, read again after every change.
-final class GesturesModel: ObservableObject {
-    static let shared = GesturesModel()
+func call<T: Decodable, I: Encodable>(_ function: (UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?, _ input: I, as type: T.Type) -> Result<T, String> {
+    encoded(input).withCString { answer(function($0), as: type) }
+}
 
-    @Published private(set) var gestures: [GestureItem] = []
-    @Published private(set) var presets: [ActionPreset] = []
-    @Published private(set) var categories: [String] = []
-    @Published var problem: String?
+// MARK: - Apps
 
-    func refresh() {
-        switch answer(gestos_gestures(), as: [GestureItem].self) {
-        case .success(let read):
-            gestures = read
-        case .failure(let problem):
-            self.problem = problem
+/// The installed apps, by bundle ID and name, as the Applications folders have them.
+enum InstalledApps {
+    static func find() -> [(String, String)] {
+        let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+                       (NSHomeDirectory() as NSString).appendingPathComponent("Applications")]
+        var found: [String: String] = [:]
+        for folder in folders {
+            let urls = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? []
+            for url in urls where url.pathExtension == "app" {
+                guard let id = Bundle(url: url)?.bundleIdentifier, found[id] == nil,
+                      id != Bundle.main.bundleIdentifier else { continue }
+                found[id] = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            }
         }
-        if case .success(let list) = answer(gestos_actions(), as: ActionList.self) {
-            presets = list.presets
-            categories = list.categories
-        }
+        return found.map { ($0.key, $0.value) }.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
     }
 
-    func delete(_ gesture: GestureItem) {
-        let result = gesture.id.withCString { answer(gestos_delete_gesture($0), as: Bool.self) }
-        if case .failure(let problem) = result { self.problem = problem }
-        refresh()
+    /// Tells Rust which apps there are, for the Apps category.
+    static func share() {
+        let pairs = find().map { [$0.0, $0.1] }
+        encoded(pairs).withCString { gestos_set_apps($0) }
     }
+}
 
-    /// The categories that have gestures, in order, each with its gestures by name.
-    func grouped(matching search: String) -> [(String, [GestureItem])] {
-        let shown = gestures.filter { gesture in
-            search.isEmpty
-                || gesture.name.localizedCaseInsensitiveContains(search)
-                || gesture.actionName.localizedCaseInsensitiveContains(search)
-        }
-        return categories.compactMap { category in
-            let inside = shown.filter { $0.category == category }
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            return inside.isEmpty ? nil : (category, inside)
+func appName(_ bundleID: String) -> String {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
+    return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+}
+
+struct AppIcon: View {
+    let bundleID: String
+    var size: CGFloat = 20
+
+    var body: some View {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                .resizable()
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: "app.dashed")
+                .font(.system(size: size * 0.8))
+                .frame(width: size, height: size)
         }
     }
 }
 
+// MARK: - The window's state
+
+enum Route: Hashable {
+    case category(String)
+    case app(String)
+}
+
+/// The Gestures window: its pages, what's being made, and the gesture deleted last, for Undo.
+final class GesturesWindowModel: ObservableObject {
+    static let shared = GesturesWindowModel()
+
+    @Published var path: [Route] = []
+    @Published var search = ""
+    /// Raised whenever gestures change, so every page reads itself again.
+    @Published private(set) var revision = 0
+    @Published var flow: Flow?
+    @Published var deleted: (id: String, name: String)?
+    /// The gesture just saved, which its page selects.
+    @Published var selected: String?
+    @Published var problem: String?
+
+    func changed() {
+        revision += 1
+    }
+
+    /// Starts making a gesture from an action, as Linux does: a custom shortcut's keys first, then
+    /// the drawing, then the editor.
+    func create(from option: OptionShown) {
+        let draft = Draft.new(option: option, query: path.isEmpty ? search : "")
+        flow = option.key == "keypress" ? .shortcut(draft) : .draw(draft)
+    }
+
+    func edit(_ gesture: Shown) {
+        flow = .editor(Draft.existing(gesture))
+    }
+
+    /// Deletes a gesture at once, offering to bring it back.
+    func delete(_ id: String) {
+        switch id.withCString({ answer(gestos_delete_gesture($0), as: String.self) }) {
+        case .success(let name):
+            deleted = (id, name)
+            changed()
+            let shown = id
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                if self?.deleted?.id == shown { self?.deleted = nil }
+            }
+        case .failure(let problem):
+            self.problem = problem
+        }
+    }
+
+    func undo() {
+        guard let deleted else { return }
+        self.deleted = nil
+        switch deleted.id.withCString({ answer(gestos_restore_gesture($0), as: String.self) }) {
+        case .success(let name):
+            selected = name
+            changed()
+        case .failure(let problem):
+            self.problem = problem
+        }
+    }
+
+    /// Shows a gesture just saved where it's kept, as Linux does: one made from the main page goes
+    /// to its category's page, and an app's to its app's page. The search, which may hide it, is
+    /// cleared.
+    func saved(_ at: SavedAt, madeOnMainPage: Bool) {
+        flow = nil
+        selected = at.name
+        if madeOnMainPage {
+            search = ""
+            if let category = at.category {
+                var path: [Route] = [.category(category)]
+                if let app = at.app { path.append(.app(app)) }
+                self.path = path
+            }
+        }
+        changed()
+    }
+}
+
+/// What's open over the window while a gesture is made or changed.
+enum Flow: Identifiable {
+    case shortcut(Draft)
+    case draw(Draft)
+    case editor(Draft)
+
+    var id: String {
+        switch self {
+        case .shortcut: return "shortcut"
+        case .draw: return "draw"
+        case .editor: return "editor"
+        }
+    }
+}
+
+// MARK: - The window
+
 struct GesturesView: View {
-    @ObservedObject private var model = GesturesModel.shared
-    @State private var search = ""
-    @State private var editing: EditorTarget?
-    @State private var deleting: GestureItem?
+    @ObservedObject private var model = GesturesWindowModel.shared
 
     var body: some View {
-        let groups = model.grouped(matching: search)
-        List {
-            ForEach(groups, id: \.0) { category, gestures in
-                Section(category) {
-                    ForEach(gestures) { gesture in
-                        GestureRow(gesture: gesture)
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { editing = .existing(gesture) }
-                            .contextMenu {
-                                Button("Edit…") { editing = .existing(gesture) }
-                                Button("Delete", role: .destructive) { deleting = gesture }
-                            }
-                    }
+        NavigationStack(path: $model.path) {
+            PageView(route: nil)
+                .navigationDestination(for: Route.self) { route in
+                    PageView(route: route)
                 }
+        }
+        .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
+        .safeAreaInset(edge: .bottom) {
+            if let deleted = model.deleted {
+                UndoBar(name: deleted.name) { model.undo() }
             }
         }
-        .overlay {
-            if groups.isEmpty {
-                if search.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Gestures", systemImage: "hand.draw")
-                    } description: {
-                        Text("Add a gesture, then hold the right mouse button and draw it anywhere.")
-                    } actions: {
-                        Button("Add Gesture…") { editing = .new }
-                    }
-                } else {
-                    ContentUnavailableView.search(text: search)
-                }
-            }
-        }
-        .searchable(text: $search, placement: .toolbar, prompt: "Search Gestures")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { editing = .new } label: { Label("Add Gesture", systemImage: "plus") }
-                    .help("Add a gesture")
-            }
-        }
-        .sheet(item: $editing) { target in
-            GestureEditor(target: target) { editing = nil }
-        }
-        .confirmationDialog(
-            "Delete \"\(deleting?.name ?? "")\"?",
-            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-            presenting: deleting
-        ) { gesture in
-            Button("Delete", role: .destructive) { model.delete(gesture) }
-        } message: { _ in
-            Text("The gesture is removed from your gestures file.")
+        .sheet(item: $model.flow) { flow in
+            FlowSheet(flow: flow)
         }
         .alert("Something Went Wrong", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK") { model.problem = nil }
         } message: {
             Text(model.problem ?? "")
         }
-        .frame(minWidth: 460, minHeight: 420)
-        // Read after the list is laid out, as changing it while it is isn't allowed.
-        .onAppear { DispatchQueue.main.async { model.refresh() } }
+        .onChange(of: model.search) { _, search in
+            // Typing searches the main page, as on Linux.
+            if !search.isEmpty && !model.path.isEmpty { model.path = [] }
+        }
+        .frame(minWidth: 480, minHeight: 480)
+        .onAppear {
+            InstalledApps.share()
+            model.changed()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // The file may have been changed in an editor meanwhile.
-            DispatchQueue.main.async { model.refresh() }
+            DispatchQueue.main.async { model.changed() }
         }
     }
 }
 
-enum EditorTarget: Identifiable {
-    case new
-    case existing(GestureItem)
-
-    var id: String {
-        switch self {
-        case .new: return "new"
-        case .existing(let gesture): return gesture.id
-        }
-    }
-}
-
-struct GestureRow: View {
-    let gesture: GestureItem
+/// Says a gesture was deleted, and brings it back, as Linux's toast does.
+struct UndoBar: View {
+    let name: String
+    let undo: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            GestureShape(points: gesture.points)
-                .frame(width: 36, height: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(gesture.name)
-                HStack(spacing: 4) {
-                    Image(systemName: gesture.symbol)
-                    Text(gesture.actionName)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            }
+        HStack {
+            Text("“\(name)” deleted")
             Spacer()
-            if !gesture.held.label.isEmpty {
-                Text(gesture.held.label)
-                    .font(.callout.monospaced())
-                    .foregroundStyle(.secondary)
-                    .help("Drawn while holding \(gesture.held.label)")
+            Button("Undo", action: undo)
+                .keyboardShortcut("z", modifiers: .command)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) { Divider() }
+    }
+}
+
+struct FlowSheet: View {
+    let flow: Flow
+    @ObservedObject private var model = GesturesWindowModel.shared
+
+    var body: some View {
+        switch flow {
+        case .shortcut(let draft):
+            ShortcutSheet(title: draft.title, keys: "") { keys in
+                var draft = draft
+                draft.detail = keys
+                model.flow = .draw(draft)
+            } cancel: {
+                model.flow = nil
             }
-            if !gesture.apps.isEmpty {
-                Image(systemName: "app.badge")
-                    .foregroundStyle(.secondary)
-                    .help("Only in \(gesture.apps.map(appName).joined(separator: ", "))")
+        case .draw(let draft):
+            DrawSheet(name: draft.title, apps: draft.apps) { drawing in
+                var draft = draft
+                draft.points = drawing.points
+                draft.held = drawing.held
+                model.flow = .editor(draft)
+            } cancel: {
+                model.flow = nil
             }
-            if !gesture.worksHere {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(.yellow)
-                    .help("This action doesn't work on macOS.")
+        case .editor(let draft):
+            GestureEditor(draft: draft)
+        }
+    }
+}
+
+// MARK: - Pages
+
+private struct PageRequest: Encodable {
+    var category: String?
+    var app: String?
+    var query: String
+}
+
+struct PageView: View {
+    let route: Route?
+    @ObservedObject private var model = GesturesWindowModel.shared
+    @State private var content: PageContent?
+
+    var body: some View {
+        ScrollViewReader { scroller in
+            Form {
+                if let content {
+                    if route != nil {
+                        Section {
+                            PageHeading(content: content)
+                        }
+                    }
+                    ForEach(Array(content.gestures.enumerated()), id: \.offset) { _, group in
+                        Section {
+                            ForEach(group.gestures) { gesture in
+                                GestureRow(gesture: gesture, selected: model.selected == gesture.name)
+                                    .id(gesture.name)
+                            }
+                        } header: {
+                            if let heading = group.heading { Text(heading) }
+                        }
+                    }
+                    if let noMatch = content.noMatch {
+                        Section {
+                            Text(noMatch).foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(Array(content.options.enumerated()), id: \.offset) { _, group in
+                        Section {
+                            ForEach(group.options, id: \.self) { option in
+                                OptionRow(option: option, apart: group.apart) { open(option) }
+                            }
+                        } header: {
+                            if let heading = group.heading { Text(heading) }
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .overlay {
+                if let empty = content?.empty, let title = empty.first ?? nil {
+                    ContentUnavailableView(title, systemImage: "hand.draw", description: (empty.last ?? nil).map { Text($0) })
+                }
+            }
+            .onChange(of: model.revision) { _, _ in load(scroller) }
+            .onChange(of: model.search) { _, _ in if route == nil { load(scroller) } }
+            .onAppear { load(scroller) }
+        }
+        .navigationTitle(content?.title ?? "Gestures")
+    }
+
+    private func load(_ scroller: ScrollViewProxy) {
+        let request: PageRequest
+        switch route {
+        case .category(let category): request = PageRequest(category: category, query: "")
+        case .app(let app): request = PageRequest(app: app, query: "")
+        case nil: request = PageRequest(query: model.search)
+        }
+        // Read after the page is laid out, as changing a list while it is isn't allowed.
+        DispatchQueue.main.async {
+            switch call(gestos_page, request, as: PageContent.self) {
+            case .success(let page):
+                content = page
+                if let selected = model.selected {
+                    DispatchQueue.main.async { withAnimation { scroller.scrollTo(selected, anchor: .center) } }
+                }
+            case .failure(let problem):
+                model.problem = problem
             }
         }
+    }
+
+    /// A category opens its page, and an app its own, as on Linux. Any other action makes a
+    /// gesture.
+    private func open(_ option: OptionShown) {
+        model.selected = nil
+        if let category = option.category {
+            model.path.append(.category(category))
+        } else if let app = option.app, route != .app(app) {
+            model.path.append(.app(app))
+        } else {
+            model.create(from: option)
+        }
+    }
+}
+
+/// At the top of a category's or an app's page, so it's plain which it is: its icon, large, with
+/// its name.
+struct PageHeading: View {
+    let content: PageContent
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let app = content.app {
+                AppIcon(bundleID: app, size: 64)
+            } else if let symbol = content.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 48))
+                    .foregroundStyle(.secondary)
+            }
+            if let title = content.title {
+                Text(title)
+                    .font(.largeTitle.bold())
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+}
+
+// MARK: - Rows
+
+struct GestureRow: View {
+    let gesture: Shown
+    let selected: Bool
+    @ObservedObject private var model = GesturesWindowModel.shared
+
+    var body: some View {
+        Button {
+            model.selected = nil
+            model.edit(gesture)
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if let app = gesture.app {
+                        AppIcon(bundleID: app, size: 24)
+                    } else {
+                        Image(systemName: gesture.symbol)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white)
+                            .frame(width: 24, height: 24)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor))
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(gesture.name)
+                    if let keys = gesture.keys {
+                        Text(keys).font(.callout.monospaced()).foregroundStyle(.secondary)
+                    } else if gesture.description != gesture.name {
+                        Text(gesture.description).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer()
+                if !gesture.worksHere {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.yellow)
+                        .help("This action doesn't work on macOS.")
+                }
+                DrawingThumbnail(points: gesture.points, held: gesture.held, apps: gesture.apps)
+                    .frame(width: 64, height: 40)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         .padding(.vertical, 2)
+        .background(selected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityHint("Edit the gesture")
+    }
+}
+
+struct OptionRow: View {
+    let option: OptionShown
+    let apart: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                if let app = option.app {
+                    AppIcon(bundleID: app)
+                } else {
+                    Image(systemName: option.symbol)
+                        .frame(width: 20)
+                        .foregroundStyle(apart ? Color.accentColor : .secondary)
+                }
+                Text(option.name)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer()
+                if option.count > 0 {
+                    Text("\(option.count)").foregroundStyle(.secondary)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -262,8 +568,28 @@ struct GestureShape: View {
     }
 }
 
-/// An app's name, from its bundle ID, or the ID when it isn't installed.
-func appName(_ bundleID: String) -> String {
-    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
-    return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+/// A drawing with the keys to hold and the apps it's for in its corner, as they're one gesture
+/// with its shape.
+struct DrawingThumbnail: View {
+    let points: [[Double]]
+    let held: HeldKeys
+    let apps: [String]
+    var lineWidth: CGFloat = 2
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            GestureShape(points: points, lineWidth: lineWidth)
+            HStack(spacing: 2) {
+                if !held.label.isEmpty {
+                    Text(held.label)
+                        .font(.caption2.monospaced())
+                        .padding(.horizontal, 3)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 3))
+                }
+                ForEach(apps.prefix(3), id: \.self) { app in
+                    AppIcon(bundleID: app, size: 12)
+                }
+            }
+        }
+    }
 }

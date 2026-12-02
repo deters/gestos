@@ -1,105 +1,494 @@
-//! The actions a gesture can do on macOS, as the Gestures window offers them: named as macOS
-//! names things, in categories, with an SF Symbol each. They're saved as the same actions as on
-//! Linux, so a gestures file works on both.
+//! The actions gestures are made for on macOS, in the Linux app's categories, and finding the ones
+//! to offer, as `src/bin/gestos/suggestions.rs` and `actions.rs` do on Linux. Actions keep their
+//! Linux names where they do the same thing; only what's the Mac's own is named as macOS names
+//! it. They're saved as the same actions as on Linux, so a gestures file works on both.
 
-use crate::config::ActionType;
+use crate::config::{ActionType, Gesture};
+use crate::key_steps::KeyStep;
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::RwLock;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Entry {
-    /// As saved in `gestos.yaml`, like `workspace-right`.
-    pub action: String,
-    pub name: String,
-    pub category: &'static str,
-    pub symbol: &'static str,
+/// The groups actions are offered in, in the Linux app's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, serde::Deserialize)]
+pub enum Category {
+    Apps,
+    KeyboardShortcuts,
+    Windows,
+    Navigation,
+    Screenshots,
+    SoundAndMedia,
+    Launchers,
+    System,
+    Accessibility,
+    Typing,
+    Advanced,
+    Other,
 }
 
-pub const SPACES: &str = "Spaces & Windows";
-pub const APPS: &str = "Apps";
-pub const SYSTEM: &str = "System";
-pub const MEDIA: &str = "Sound & Media";
-pub const KEYS: &str = "Keyboard Shortcuts";
-pub const COMMANDS: &str = "Commands";
-pub const OTHER: &str = "Other";
-/// For gestures made on Linux with actions macOS doesn't have.
-pub const NOT_HERE: &str = "Not on macOS";
+impl Category {
+    pub fn name(self) -> &'static str {
+        match self {
+            Category::Apps => "Apps",
+            Category::KeyboardShortcuts => "Keyboard Shortcuts",
+            Category::Windows => "Windows",
+            Category::Navigation => "Navigation",
+            Category::Screenshots => "Screenshots",
+            Category::SoundAndMedia => "Sound and Media",
+            Category::Launchers => "Launchers",
+            Category::System => "System",
+            Category::Accessibility => "Accessibility",
+            Category::Typing => "Typing",
+            Category::Advanced => "Advanced",
+            Category::Other => "Other",
+        }
+    }
 
-/// The categories, in the order they're shown.
-pub const CATEGORIES: [&str; 8] = [SPACES, APPS, SYSTEM, MEDIA, KEYS, COMMANDS, OTHER, NOT_HERE];
+    /// Its SF Symbol, in place of the Linux app's icon.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Category::Apps => "square.grid.3x3",
+            Category::KeyboardShortcuts => "keyboard",
+            Category::Windows => "macwindow",
+            Category::Navigation => "rectangle.3.group",
+            Category::Screenshots => "camera",
+            Category::SoundAndMedia => "speaker.wave.2",
+            Category::Launchers => "arrow.up.forward.app",
+            Category::System => "gearshape",
+            Category::Accessibility => "accessibility",
+            Category::Typing => "globe",
+            Category::Advanced => "terminal",
+            Category::Other => "ellipsis.circle",
+        }
+    }
+}
 
-const PRESETS: &[(&str, &str, &str, &str)] = &[
-    ("workspace-left", "Previous Space", SPACES, "arrow.left.square"),
-    ("workspace-right", "Next Space", SPACES, "arrow.right.square"),
-    ("show-overview", "Mission Control", SPACES, "rectangle.3.group"),
-    ("workspace-down", "Show the App's Windows", SPACES, "macwindow.on.rectangle"),
-    ("show-desktop", "Show Desktop", SPACES, "menubar.dock.rectangle"),
-    ("iconify", "Minimize Window", SPACES, "minus.square"),
-    ("kill", "Close Window", SPACES, "xmark.square"),
-    ("toggle-maximized", "Zoom Window", SPACES, "plus.square"),
-    ("toggle-fullscreen", "Full Screen", SPACES, "arrow.up.left.and.arrow.down.right"),
-    ("toggle-tile-windows", "Tile Windows", SPACES, "rectangle.split.3x1"),
-    ("show-app-grid", "Launchpad", APPS, "square.grid.3x3"),
-    ("search", "Spotlight", APPS, "magnifyingglass"),
-    ("terminal", "Open Terminal", APPS, "terminal"),
-    ("www", "Open Web Browser", APPS, "safari"),
-    ("email", "Open Mail", APPS, "envelope"),
-    ("home", "Open Home Folder", APPS, "house"),
-    ("calculator", "Open Calculator", APPS, "plus.forwardslash.minus"),
-    ("control-center", "Open System Settings", APPS, "gearshape"),
-    ("lock-screen", "Lock Screen", SYSTEM, "lock"),
-    ("logout", "Log Out", SYSTEM, "rectangle.portrait.and.arrow.right"),
-    ("screenshot", "Take Screenshot", SYSTEM, "camera.viewfinder"),
-    ("screenshot-area", "Take Screenshot of an Area", SYSTEM, "rectangle.dashed"),
-    ("screenshot-window", "Screenshot Options", SYSTEM, "camera.aperture"),
-    ("volume-up", "Volume Up", MEDIA, "speaker.wave.3"),
-    ("volume-down", "Volume Down", MEDIA, "speaker.wave.1"),
-    ("volume-mute", "Mute", MEDIA, "speaker.slash"),
-    ("media-play", "Play or Pause", MEDIA, "playpause"),
-    ("media-next", "Next Track", MEDIA, "forward"),
-    ("media-prev", "Previous Track", MEDIA, "backward"),
-    ("click 2", "Middle Click", OTHER, "computermouse"),
-    ("abort", "Do Nothing", OTHER, "nosign"),
+/// An action to make a gesture for, as the Linux app's `EditorActionOption`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActionOption {
+    pub action: ActionType,
+    pub name: String,
+    pub category: Category,
+}
+
+impl ActionOption {
+    /// How the window names it: the action as saved, which is never the same for two options.
+    pub fn key(&self) -> String {
+        self.action.to_string().trim().to_string()
+    }
+}
+
+/// The shortcuts most apps share, as the Linux app lists GNOME's, with the Mac's keys. Each is
+/// named with its keys, as "Copy (⌘C)".
+const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
+    ("Close", "Super+W"),
+    ("Quit", "Super+Q"),
+    ("Help", "Shift+Super+slash"),
+    ("Settings", "Super+comma"),
+    ("New", "Super+N"),
+    ("Open", "Super+O"),
+    ("Save", "Super+S"),
+    ("Save As", "Shift+Super+S"),
+    ("Print", "Super+P"),
+    ("Undo", "Super+Z"),
+    ("Redo", "Shift+Super+Z"),
+    ("Cut", "Super+X"),
+    ("Copy", "Super+C"),
+    ("Paste", "Super+V"),
+    ("Paste and Match Style", "Alt+Shift+Super+V"),
+    ("Select All", "Super+A"),
+    ("Find", "Super+F"),
+    ("Find Next", "Super+G"),
+    ("Find Previous", "Shift+Super+G"),
+    ("Zoom In", "Super+equal"),
+    ("Zoom Out", "Super+minus"),
+    ("Actual Size", "Super+0"),
+    ("Reload", "Super+R"),
+    ("Bold", "Super+B"),
+    ("Italic", "Super+I"),
+    ("Underline", "Super+U"),
+    ("Add Bookmark", "Super+D"),
+    ("New Tab", "Super+T"),
+    ("Next Tab", "Control+Tab"),
+    ("Previous Tab", "Shift+Control+Tab"),
+    ("Back", "Super+bracketleft"),
+    ("Forward", "Super+bracketright"),
+    ("Enter Location", "Super+L"),
+    ("Previous Page", "Page_Up"),
+    ("Next Page", "Page_Down"),
+    ("First Page", "Super+Up"),
+    ("Last Page", "Super+Down"),
 ];
 
-/// The actions offered for a new gesture, besides a shortcut and a command, which are typed.
-pub fn presets() -> Vec<Entry> {
-    PRESETS
+/// A shortcut's name with its keys as macOS writes them: "Copy (⌘C)".
+pub fn labelled_shortcut_name(name: &str, keys: &str) -> String {
+    format!("{name} ({})", crate::keycodes::label(keys).unwrap_or_else(|| keys.to_string()))
+}
+
+/// Whether two shortcuts are the same keys, written in any order or case.
+pub fn same_keys(a: &str, b: &str) -> bool {
+    let parts = |keys: &str| -> BTreeSet<String> {
+        keys.split('+').map(|key| key.trim().to_lowercase()).filter(|key| !key.is_empty()).collect()
+    };
+    parts(a) == parts(b)
+}
+
+pub fn standard_shortcut_name(keys: &str) -> Option<String> {
+    STANDARD_SHORTCUTS
         .iter()
-        .map(|(action, name, category, symbol)| Entry { action: action.to_string(), name: name.to_string(), category, symbol })
+        .find(|(_, shortcut)| same_keys(shortcut, keys))
+        .map(|(name, shortcut)| labelled_shortcut_name(name, shortcut))
+}
+
+/// The installed apps, by bundle ID and name, as the window finds them.
+static APPS: RwLock<Vec<(String, String)>> = RwLock::new(Vec::new());
+
+pub fn set_apps(apps: Vec<(String, String)>) {
+    if let Ok(mut known) = APPS.write() {
+        *known = apps;
+    }
+}
+
+pub fn app_name(id: &str) -> String {
+    APPS.read()
+        .ok()
+        .and_then(|apps| apps.iter().find(|(app, _)| app == id).map(|(_, name)| name.clone()))
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// The app an action opens, when that's all it does: the action each app has, as on Linux.
+pub fn opened_app(action: &ActionType) -> Option<&str> {
+    match action {
+        ActionType::Keyboard(steps) => match steps.as_slice() {
+            [KeyStep::Open(app)] => Some(app.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The app a gesture opens first, as one opening an app and then pressing keys in it does.
+pub fn first_app(action: &ActionType) -> Option<&str> {
+    match action {
+        ActionType::Keyboard(steps) => match steps.first() {
+            Some(KeyStep::Open(app)) => Some(app.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn option(action: ActionType, name: &str, category: Category) -> ActionOption {
+    ActionOption { action, name: name.to_string(), category }
+}
+
+/// Every action offered, in the Linux app's order: the standard shortcuts, the ones made one's
+/// own, the Mac's actions, then one to open each app.
+pub fn options() -> Vec<ActionOption> {
+    use ActionType::*;
+    use Category::*;
+    let mut options: Vec<ActionOption> = STANDARD_SHORTCUTS
+        .iter()
+        .map(|(name, keys)| option(Keypress(keys.to_string()), &labelled_shortcut_name(name, keys), KeyboardShortcuts))
+        .collect();
+    options.extend([
+        option(Keypress(String::new()), "Custom Keyboard Shortcut", KeyboardShortcuts),
+        option(Keyboard(Vec::new()), "Advanced Action", Advanced),
+        option(Kill, "Close Window", Windows),
+        option(ToggleMaximized, "Toggle Maximized", Windows),
+        option(Iconify, "Minimize Window", Windows),
+        option(Raise, "Raise Window", Windows),
+        option(ToggleFullscreen, "Toggle Fullscreen", Windows),
+        option(ToggleTileWindows, "Toggle Tile Windows", Windows),
+        option(WorkspaceLeft, "Workspace Left", Navigation),
+        option(WorkspaceRight, "Workspace Right", Navigation),
+        option(ShowOverview, "Mission Control", Navigation),
+        option(WorkspaceDown, "App Exposé", Navigation),
+        option(ShowDesktop, "Show Desktop", Navigation),
+        option(ShowAppGrid, "Launchpad", Navigation),
+        option(Screenshot, "Take Screenshot", Screenshots),
+        option(ScreenshotWindow, "Screenshot Window", Screenshots),
+        option(ScreenshotArea, "Screenshot Area", Screenshots),
+        option(VolumeUp, "Volume Up", SoundAndMedia),
+        option(VolumeDown, "Volume Down", SoundAndMedia),
+        option(VolumeMute, "Volume Mute", SoundAndMedia),
+        option(MediaPlay, "Play/Pause Media", SoundAndMedia),
+        option(MediaNext, "Next Track", SoundAndMedia),
+        option(MediaPrev, "Previous Track", SoundAndMedia),
+        option(Terminal, "Open Terminal", Launchers),
+        option(Www, "Web Browser", Launchers),
+        option(Home, "Home Folder", Launchers),
+        option(Email, "Email Client", Launchers),
+        option(Search, "System Search", Launchers),
+        option(Calculator, "Calculator", Launchers),
+        option(ControlCenter, "System Settings", Launchers),
+        option(LockScreen, "Lock Screen", System),
+        option(Logout, "Log Out", System),
+        option(Keypress("Super+F5".to_string()), &labelled_shortcut_name("VoiceOver", "Super+F5"), Accessibility),
+        option(Keypress("Alt+Super+8".to_string()), &labelled_shortcut_name("Zoom", "Alt+Super+8"), Accessibility),
+        option(Keypress("Control+space".to_string()), &labelled_shortcut_name("Next Input Source", "Control+space"), Typing),
+        option(Execute(Default::default()), "Run Command in Shell", Advanced),
+        option(Abort, "Abort Gesture", Other),
+    ]);
+    if let Ok(apps) = APPS.read() {
+        for (id, name) in apps.iter() {
+            options.push(option(Keyboard(vec![KeyStep::Open(id.clone())]), name, Apps));
+        }
+    }
+    options
+}
+
+/// Whether a gesture's action is the one an option offers, as the Linux app's `action_matches`.
+/// A shortcut that isn't a standard one is the Custom Keyboard Shortcut's, a command is Run
+/// Command's, and steps that do more than open an app are an Advanced Action's.
+pub fn action_matches(action: &ActionType, option: &ActionOption) -> bool {
+    match (action, &option.action) {
+        (ActionType::Keypress(keys), ActionType::Keypress(offered)) => {
+            same_keys(keys, offered) || (offered.is_empty() && standard_shortcut_name(keys).is_none())
+        }
+        (ActionType::Keyboard(_), ActionType::Keyboard(steps)) if steps.is_empty() => opened_app(action).is_none(),
+        (ActionType::Keyboard(steps), ActionType::Keyboard(offered)) => steps == offered,
+        (ActionType::Execute(_), ActionType::Execute(offered)) => offered.text.is_empty(),
+        (ActionType::Maximize | ActionType::Restore, ActionType::ToggleMaximized) => true,
+        (ActionType::WorkspaceUp, ActionType::ShowOverview) => true,
+        (a, b) => a == b,
+    }
+}
+
+/// What an action does, so that different entries for one action count as the same. Actions
+/// completed by a value have none, as any number of gestures can use them.
+fn action_identity(action: &ActionType) -> Option<String> {
+    match action {
+        ActionType::Keypress(keys) if keys.is_empty() => None,
+        ActionType::Keypress(keys) => {
+            let mut parts: Vec<String> = keys.split('+').map(|k| k.trim().to_lowercase()).collect();
+            parts.sort();
+            Some(format!("keypress:{}", parts.join("+")))
+        }
+        ActionType::Keyboard(steps) if steps.is_empty() => None,
+        ActionType::Keyboard(steps) => Some(format!("keyboard:{}", crate::key_steps::format_steps(steps))),
+        ActionType::Click(_) => None,
+        ActionType::Execute(command) if command.text.is_empty() => None,
+        ActionType::Execute(command) => Some(format!("execute:{}", command.text)),
+        ActionType::Maximize | ActionType::Restore => Some(ActionType::ToggleMaximized.to_string()),
+        ActionType::WorkspaceUp => Some(ActionType::ShowOverview.to_string()),
+        other => Some(other.to_string()),
+    }
+}
+
+fn is_in_use(option: &ActionOption, gestures: &[Gesture]) -> bool {
+    // An app is offered as its own page, for more gestures in it, whether it's opened by one yet
+    // or not.
+    if opened_app(&option.action).is_some() {
+        return false;
+    }
+    let Some(identity) = action_identity(&option.action) else { return false };
+    gestures
+        .iter()
+        .filter(|g| !g.is_deleted)
+        .flat_map(|g| &g.actions)
+        .any(|action| action_identity(action).as_ref() == Some(&identity))
+}
+
+/// Whether a search matches some text, ignoring case. A space works like `.*`: the words must
+/// appear in that order, with anything between them.
+pub fn search_matches(text: &str, query: &str) -> bool {
+    let text = text.to_lowercase();
+    let query = query.to_lowercase();
+    let mut remaining = text.as_str();
+    for word in query.split_whitespace() {
+        match remaining.find(word) {
+            Some(position) => remaining = &remaining[position + word.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+fn text_rank(text: &str, query: &str) -> Option<u8> {
+    if !search_matches(text, query) {
+        return None;
+    }
+    let text = text.to_lowercase();
+    let first_word = query.split_whitespace().next().unwrap_or(query);
+    if text == query {
+        Some(0)
+    } else if text.starts_with(first_word) {
+        Some(1)
+    } else if text.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(first_word)) {
+        Some(2)
+    } else {
+        Some(3)
+    }
+}
+
+/// The ones made one's own: they can do what any other does, so they're always offered.
+pub fn is_open_ended(option: &ActionOption) -> bool {
+    match &option.action {
+        ActionType::Execute(command) => command.text.is_empty(),
+        ActionType::Keyboard(steps) => steps.is_empty(),
+        ActionType::Keypress(keys) => keys.is_empty(),
+        _ => false,
+    }
+}
+
+const NOT_FOUND: u8 = u8::MAX;
+
+fn is_listed(option: &ActionOption) -> bool {
+    !matches!(option.action, ActionType::Abort)
+}
+
+/// Actions matching the search that no gesture uses yet, best first. With nothing to search for,
+/// every action no gesture uses yet.
+pub fn find_suggestions(options: &[ActionOption], gestures: &[Gesture], query: &str) -> Vec<ActionOption> {
+    let query = query.trim().to_lowercase();
+    let mut matches: Vec<(u8, &ActionOption)> = options
+        .iter()
+        .filter(|option| is_listed(option) && !is_in_use(option, gestures))
+        .filter_map(|option| {
+            if query.is_empty() {
+                Some((0, option))
+            } else {
+                text_rank(&option.name, &query)
+                    .or_else(|| is_open_ended(option).then_some(NOT_FOUND))
+                    .map(|rank| (rank, option))
+            }
+        })
+        .collect();
+    let mut best_ranks: HashMap<String, u8> = HashMap::new();
+    for (rank, option) in &matches {
+        if let Some(identity) = action_identity(&option.action) {
+            let best = best_ranks.entry(identity).or_insert(*rank);
+            *best = (*best).min(*rank);
+        }
+    }
+    matches.sort_by_cached_key(|(rank, option)| {
+        let shared_rank = action_identity(&option.action)
+            .and_then(|identity| best_ranks.get(&identity).copied())
+            .unwrap_or(*rank);
+        // Keyboard shortcuts stay together after the other actions, with the generic one first.
+        let opens_app = opened_app(&option.action).is_some();
+        let (is_shortcut, is_named_shortcut) = match &option.action {
+            ActionType::Keypress(keys) => (true, !keys.is_empty()),
+            _ if opens_app => (false, false),
+            ActionType::Keyboard(steps) => (true, !steps.is_empty()),
+            _ => (false, false),
+        };
+        // Gestos's own actions first, then one to open each app, as there are many of those.
+        let group = if opens_app { 2 } else { 0 };
+        let is_advanced = matches!(&option.action, ActionType::Keyboard(steps) if steps.is_empty());
+        (*rank == NOT_FOUND, is_shortcut, shared_rank, group, is_named_shortcut, is_advanced, option.name.to_lowercase())
+    });
+    let mut seen = HashSet::new();
+    matches
+        .into_iter()
+        .filter(|(_, option)| match action_identity(&option.action) {
+            Some(identity) => seen.insert(identity),
+            None => true,
+        })
+        .map(|(_, option)| option.clone())
         .collect()
 }
 
-/// How a gesture's action is shown, whatever it is, and whether it works on macOS.
-pub fn describe(action: &ActionType) -> (Entry, bool) {
-    let saved = action.to_string();
-    if let Some(preset) = presets().into_iter().find(|entry| {
-        ActionType::from_string(&entry.action).is_some_and(|preset| preset == *action)
-    }) {
-        return (Entry { action: saved, ..preset }, true);
+/// Below this many actions to offer, they're listed as they are, as sorting so few into
+/// categories would only hide them.
+pub const FEWEST_TO_CATEGORIZE: usize = 20;
+
+/// An entry in the list of what to create a gesture for.
+#[derive(Debug, Clone)]
+pub enum Suggestion {
+    Action(ActionOption),
+    Category(Category, usize),
+}
+
+fn is_build_your_own(option: &ActionOption) -> bool {
+    match &option.action {
+        ActionType::Keyboard(steps) => steps.is_empty(),
+        ActionType::Execute(command) => command.text.is_empty(),
+        _ => false,
     }
-    let entry = |name: String, category, symbol| Entry { action: saved.clone(), name, category, symbol };
+}
+
+pub fn is_custom_shortcut(option: &ActionOption) -> bool {
+    matches!(&option.action, ActionType::Keypress(keys) if keys.is_empty())
+}
+
+pub fn is_advanced(option: &ActionOption) -> bool {
+    matches!(&option.action, ActionType::Keyboard(steps) if steps.is_empty())
+}
+
+/// How the actions found are offered: as they are, or in their categories when there are many and
+/// nothing is searched for or picked out. In a category, the ones made one's own come apart,
+/// first.
+pub fn arrange_suggestions(
+    found: Vec<ActionOption>,
+    searching: bool,
+    open_category: Option<Category>,
+    gestures_in: &BTreeMap<Category, usize>,
+) -> (Vec<ActionOption>, Vec<Suggestion>) {
+    if let Some(category) = open_category {
+        let (apart, in_it): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .filter(|option| option.category == category)
+            .partition(|option| is_custom_shortcut(option) || is_build_your_own(option));
+        return (apart, in_it.into_iter().map(Suggestion::Action).collect());
+    }
+    if searching || found.len() < FEWEST_TO_CATEGORIZE {
+        return (Vec::new(), found.into_iter().map(Suggestion::Action).collect());
+    }
+    let mut categories: BTreeSet<Category> = found.iter().map(|option| option.category).collect();
+    categories.extend(gestures_in.keys());
+    let categories = categories
+        .into_iter()
+        .map(|category| Suggestion::Category(category, gestures_in.get(&category).copied().unwrap_or(0)))
+        .collect();
+    (Vec::new(), categories)
+}
+
+/// The option a gesture's action is, if any is offered.
+pub fn option_of(action: &ActionType, options: &[ActionOption]) -> Option<ActionOption> {
+    options.iter().find(|option| action_matches(action, option)).cloned()
+}
+
+/// The category a gesture is in: the one its action is offered in. A gesture for some apps is
+/// the apps', whatever it does.
+pub fn gesture_category(gesture: &Gesture, options: &[ActionOption]) -> Option<Category> {
+    let action = gesture.actions.first()?;
+    if !gesture.apps.is_empty() {
+        return Some(Category::Apps);
+    }
+    Some(match option_of(action, options) {
+        Some(option) => option.category,
+        None => match action {
+            ActionType::Execute(_) | ActionType::Keyboard(_) | ActionType::Template(_) => Category::Advanced,
+            ActionType::Maximize | ActionType::Restore | ActionType::Lower => Category::Windows,
+            _ => Category::Other,
+        },
+    })
+}
+
+pub fn gestures_by_category(gestures: &[Gesture], options: &[ActionOption]) -> BTreeMap<Category, usize> {
+    let mut counts = BTreeMap::new();
+    for gesture in gestures.iter().filter(|g| !g.is_deleted) {
+        if let Some(category) = gesture_category(gesture, options) {
+            *counts.entry(category).or_default() += 1;
+        }
+    }
+    counts
+}
+
+/// Whether the Mac can do an action.
+pub fn works_here(action: &ActionType) -> bool {
     match action {
-        ActionType::Keypress(keys) => {
-            let shown = crate::keycodes::label(keys).unwrap_or_else(|| keys.clone());
-            let works = crate::keycodes::parse_combo(keys).is_ok();
-            (entry(format!("Press {shown}"), KEYS, "keyboard"), works)
-        }
-        ActionType::Execute(command) => (entry(format!("Run {}", command.text), COMMANDS, "terminal"), true),
-        ActionType::Keyboard(_) | ActionType::Template(_) => {
-            (entry(action.get_description(), KEYS, "text.cursor"), true)
-        }
-        ActionType::Maximize | ActionType::Restore => (entry("Zoom Window".to_string(), SPACES, "plus.square"), true),
-        ActionType::WorkspaceUp => (entry("Mission Control".to_string(), SPACES, "rectangle.3.group"), true),
-        ActionType::Raise => (entry("Bring Window to Front".to_string(), SPACES, "square.stack"), true),
-        ActionType::Click(button) => {
-            let name = match button {
-                Some(3) => "Right Click",
-                Some(2) => "Middle Click",
-                _ => "Click",
-            };
-            (entry(name.to_string(), OTHER, "computermouse"), true)
-        }
-        _ => (entry(action.get_description(), NOT_HERE, "exclamationmark.triangle"), false),
+        ActionType::Keypress(keys) => crate::keycodes::parse_combo(keys).is_ok(),
+        ActionType::Lower
+        | ActionType::Gnome(_)
+        | ActionType::Kde(_, _)
+        | ActionType::Lookup
+        | ActionType::ToggleMiddleButtonWindows
+        | ActionType::ToggleMiddleClickPaste => false,
+        ActionType::Keyboard(steps) => !steps.iter().any(|step| matches!(step, KeyStep::Copy(_) | KeyStep::Show(_))),
+        _ => true,
     }
 }
 
@@ -107,22 +496,81 @@ pub fn describe(action: &ActionType) -> (Entry, bool) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn every_preset_is_an_action_gestos_reads() {
-        for entry in presets() {
-            let action = ActionType::from_string(&entry.action);
-            assert!(action.is_some(), "{}", entry.action);
-            assert!(CATEGORIES.contains(&entry.category));
+    fn gesture(action: ActionType) -> Gesture {
+        Gesture {
+            id: "a".into(),
+            name: "A".into(),
+            raw_movement: String::new(),
+            points: Vec::new(),
+            actions: vec![action],
+            is_custom: true,
+            is_modified: false,
+            is_deleted: false,
+            modifiers: Default::default(),
+            apps: Vec::new(),
         }
     }
 
     #[test]
-    fn describes_actions_the_mac_way() {
-        let (next, works) = describe(&ActionType::WorkspaceRight);
-        assert_eq!((next.name.as_str(), next.category, works), ("Next Space", SPACES, true));
-        let (keys, works) = describe(&ActionType::Keypress("Super+T".to_string()));
-        assert_eq!((keys.name.as_str(), keys.action.as_str(), works), ("Press ⌘T", "keypress Super+T", true));
-        let (gnome, works) = describe(&ActionType::Gnome("toggle-tiled-left".to_string()));
-        assert_eq!((gnome.category, works), (NOT_HERE, false));
+    fn every_option_is_an_action_gestos_reads_back() {
+        for option in options() {
+            let read = ActionType::from_string(&option.key());
+            assert_eq!(read.as_ref(), Some(&option.action), "{}", option.key());
+        }
+    }
+
+    #[test]
+    fn searching_puts_the_open_ended_actions_last() {
+        let found = find_suggestions(&options(), &[], "new tab");
+        assert_eq!(found[0].name, "New Tab (⌘T)");
+        let last: Vec<&str> = found.iter().rev().take(3).map(|o| o.name.as_str()).collect();
+        assert!(last.contains(&"Run Command in Shell"));
+        assert!(last.contains(&"Advanced Action"));
+    }
+
+    #[test]
+    fn actions_in_use_are_not_offered_again() {
+        let used = [gesture(ActionType::WorkspaceRight)];
+        assert!(!find_suggestions(&options(), &used, "").iter().any(|o| o.action == ActionType::WorkspaceRight));
+        // Those completed by a value are, as any number of gestures can use them.
+        let shortcut = [gesture(ActionType::Keypress("Super+K".into()))];
+        assert!(find_suggestions(&options(), &shortcut, "").iter().any(is_custom_shortcut));
+    }
+
+    #[test]
+    fn many_actions_are_offered_by_category() {
+        let found = find_suggestions(&options(), &[], "");
+        assert!(found.len() >= FEWEST_TO_CATEGORIZE);
+        let (apart, shown) = arrange_suggestions(found.clone(), false, None, &BTreeMap::new());
+        assert!(apart.is_empty() && shown.iter().all(|s| matches!(s, Suggestion::Category(_, _))));
+        let (apart, _) = arrange_suggestions(found, false, Some(Category::KeyboardShortcuts), &BTreeMap::new());
+        assert_eq!(apart.len(), 1);
+        assert!(is_custom_shortcut(&apart[0]));
+    }
+
+    #[test]
+    fn gestures_are_in_their_actions_categories() {
+        let options = options();
+        assert_eq!(gesture_category(&gesture(ActionType::Kill), &options), Some(Category::Windows));
+        assert_eq!(gesture_category(&gesture(ActionType::Keypress("Super+C".into())), &options), Some(Category::KeyboardShortcuts));
+        assert_eq!(gesture_category(&gesture(ActionType::Execute(Default::default())), &options), Some(Category::Advanced));
+        let mut for_app = gesture(ActionType::Kill);
+        for_app.apps = vec!["com.apple.Safari".into()];
+        assert_eq!(gesture_category(&for_app, &options), Some(Category::Apps));
+    }
+
+    #[test]
+    fn a_shortcut_that_isnt_standard_is_the_custom_one() {
+        let options = options();
+        let custom = option_of(&ActionType::Keypress("Super+K".into()), &options).unwrap();
+        assert!(is_custom_shortcut(&custom));
+        let copy = option_of(&ActionType::Keypress("Super+C".into()), &options).unwrap();
+        assert_eq!(copy.name, "Copy (⌘C)");
+    }
+
+    #[test]
+    fn searches_match_words_in_order() {
+        assert!(search_matches("Workspace Left", "work left"));
+        assert!(!search_matches("Workspace Left", "left work"));
     }
 }
