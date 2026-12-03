@@ -338,15 +338,20 @@ struct GesturesView: View {
             .onExitCommand { model.settingsShown = false }
         }
         .toolbar {
+            // Always there, greyed out on the main page, as Mac apps keep theirs, so it never
+            // appears beside the window's close button by surprise; and set a little apart from
+            // that button, as System Settings sets its own.
             ToolbarItem(placement: .navigation) {
-                Button {
-                    model.path.removeLast()
-                } label: {
-                    Label("Back", systemImage: "chevron.left")
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: 8, height: 1)
+                    Button {
+                        model.path.removeLast()
+                    } label: {
+                        Label("Back", systemImage: "chevron.left")
+                    }
+                    .help("Back")
+                    .disabled(model.path.isEmpty)
                 }
-                .help("Back")
-                .disabled(model.path.isEmpty)
-                .opacity(model.path.isEmpty ? 0 : 1)
             }
             // At the end of the header, as Linux has its Preferences button, which macOS calls
             // Settings.
