@@ -234,6 +234,7 @@ pub fn options() -> Vec<ActionOption> {
         option(Search, "System Search", Launchers),
         option(Calculator, "Calculator", Launchers),
         option(ControlCenter, "System Settings", Launchers),
+        option(Lookup, "Look Up Selection", Launchers),
         option(LockScreen, "Lock Screen", System),
         option(Logout, "Log Out", System),
         option(Keypress("Super+F5".to_string()), &labelled_shortcut_name("VoiceOver", "Super+F5"), Accessibility),
@@ -519,7 +520,6 @@ pub fn works_here(action: &ActionType) -> bool {
         ActionType::Lower
         | ActionType::Gnome(_)
         | ActionType::Kde(_, _)
-        | ActionType::Lookup
         | ActionType::ToggleMiddleButtonWindows
         | ActionType::ToggleMiddleClickPaste => false,
         _ => true,

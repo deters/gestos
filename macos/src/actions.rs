@@ -518,6 +518,9 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
         ActionType::LockScreen => press("Control+Super+Q"),
         ActionType::Logout => press("Shift+Super+Q"),
         ActionType::Search => press("Super+Space"),
+        // macOS's own "Look up & data detectors" shortcut, which shows the dictionary and more for
+        // the word selected or under the pointer.
+        ActionType::Lookup => press("Control+Super+D"),
         ActionType::Screenshot => press("Shift+Super+3"),
         ActionType::ScreenshotArea => press("Shift+Super+4"),
         ActionType::ScreenshotWindow => press("Shift+Super+5"),
@@ -544,7 +547,6 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
         ActionType::Lower
         | ActionType::Gnome(_)
         | ActionType::Kde(_, _)
-        | ActionType::Lookup
         | ActionType::ToggleMiddleButtonWindows
         | ActionType::ToggleMiddleClickPaste => Err(format!("\"{}\" doesn't work on macOS yet", action.get_description())),
     }
