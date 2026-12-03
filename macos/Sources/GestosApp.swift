@@ -26,9 +26,6 @@ final class AppWindow {
     static let shortcuts = AppWindow(title: "Keyboard Shortcuts", resizable: false) {
         AnyView(ShortcutsView())
     }
-    static let settings = AppWindow(title: "Gestos Settings", resizable: false) {
-        AnyView(SettingsView().environmentObject(GestosModel.shared))
-    }
 
     private let title: String
     private let resizable: Bool
@@ -236,9 +233,7 @@ struct MenuContent: View {
             .disabled(!model.trusted)
         Divider()
         Button("Gestures…") { AppWindow.gestures.show() }
-        settingsButton
         Divider()
-        Button("Open Log") { gestos_open_log() }
         Button("Quit Gestos") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
@@ -250,10 +245,5 @@ struct MenuContent: View {
         } else {
             toggle
         }
-    }
-
-    private var settingsButton: some View {
-        Button("Settings…") { AppWindow.settings.show() }
-            .keyboardShortcut(",")
     }
 }

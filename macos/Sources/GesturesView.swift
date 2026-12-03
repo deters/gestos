@@ -210,6 +210,9 @@ final class GesturesWindowModel: ObservableObject {
     /// The gesture just saved, which its page selects.
     @Published var selected: String?
     @Published var problem: String?
+    /// Whether Settings is open, over the window, as the Linux Preferences open over the main
+    /// window.
+    @Published var settingsShown = false
 
     func changed() {
         revision += 1
@@ -321,6 +324,20 @@ struct GesturesView: View {
                         .navigationBarBackButtonHidden(true)
                 }
         }
+        .sheet(isPresented: $model.settingsShown) {
+            VStack(spacing: 0) {
+                SettingsView()
+                    .environmentObject(GestosModel.shared)
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("Done") { model.settingsShown = false }
+                        .keyboardShortcut(.defaultAction)
+                }
+                .padding()
+            }
+            .onExitCommand { model.settingsShown = false }
+        }
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -346,7 +363,7 @@ struct GesturesView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    AppWindow.settings.show()
+                    model.settingsShown = true
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
