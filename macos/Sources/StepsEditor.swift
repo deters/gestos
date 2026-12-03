@@ -108,50 +108,59 @@ struct StepsEditor: View {
     /// it has a command, as on Linux.
     @State private var editingCommand: Int?
 
+    /// The step whose app is being picked, -1 for a new one, which is only added once one is.
+    @State private var pickingApp: Int?
+
     var body: some View {
         let steps = Steps.read(text)
+        // "Steps", and a button for each kind of step, as on Linux: a "+" and a word, so it's
+        // clear they add a step, and which. Those that open a window say so with "…" in their
+        // help. An app comes first, so that the steps after it go to it.
+        HStack(spacing: 2) {
+            Text("Steps")
+            Spacer(minLength: 8)
+            addButton("App", help: "Open an App…") { pickingApp = -1 }
+            // A new shortcut is recorded first, and added once it's set.
+            addButton("Shortcut", help: "Press a Shortcut…") { recording = -1 }
+            addButton("Type", help: "Type a Text") { change(steps) { $0.append(.type(text: "", variables: false)) } }
+            addButton("Command", help: "Run a Command") { editingCommand = -1 }
+            addButton("Copy", help: "Copy the Selection") { change(steps) { $0.append(.copy("Files")) } }
+            addButton("Pause", help: "Add a Pause") { change(steps) { $0.append(.wait(200)) } }
+            addButton("Result", help: "Show the Result of the Command") { change(steps) { $0.append(.show(5)) } }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
         ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-            if index > 0 {
-                RowDivider()
-            }
+            RowDivider()
             HStack(spacing: 10) {
                 Image(systemName: step.symbol).frame(width: 18).foregroundStyle(.secondary)
-                Text(step.kind).frame(width: 70, alignment: .leading)
+                Text(step.kind).foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
                 value(of: step, at: index, in: steps)
                 Spacer(minLength: 4)
                 Button { move(steps, index, by: -1) } label: { Image(systemName: "chevron.up") }
                     .buttonStyle(.borderless).disabled(index == 0).help("Move up")
                 Button { move(steps, index, by: 1) } label: { Image(systemName: "chevron.down") }
                     .buttonStyle(.borderless).disabled(index + 1 == steps.count).help("Move down")
-                Button { change(steps) { $0.remove(at: index) } } label: { Image(systemName: "minus.circle") }
+                Button { change(steps) { $0.remove(at: index) } } label: { Image(systemName: "trash") }
                     .buttonStyle(.borderless).help("Remove")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(minHeight: 44)
         }
-        if !steps.isEmpty {
-            RowDivider()
-        }
-        HStack {
-            Text(steps.isEmpty ? "No steps yet." : "")
-                .foregroundStyle(.secondary)
-            Spacer()
-            Menu("Add a Step") {
-                Button("Open an App…") { if let app = chooseApp() { change(steps) { $0.append(.open(app)) } } }
-                // A new shortcut is recorded first, and added once it's set.
-                Button("Press a Shortcut…") { recording = -1 }
-                Button("Type a Text") { change(steps) { $0.append(.type(text: "", variables: false)) } }
-                Button("Run a Command") { editingCommand = -1 }
-                Button("Copy the Selection") { change(steps) { $0.append(.copy("Files")) } }
-                Button("Add a Pause") { change(steps) { $0.append(.wait(200)) } }
-                Button("Show the Result of the Command") { change(steps) { $0.append(.show(5)) } }
+        .sheet(isPresented: Binding(get: { pickingApp != nil }, set: { if !$0 { pickingApp = nil } })) {
+            AppPickerSheet { app in
+                if let index = pickingApp {
+                    change(Steps.read(text)) { steps in
+                        if steps.indices.contains(index) { steps[index] = .open(app) } else { steps.append(.open(app)) }
+                    }
+                }
+                pickingApp = nil
+            } cancel: {
+                pickingApp = nil
             }
-            .fixedSize()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(minHeight: 44)
         .sheet(isPresented: Binding(get: { editingCommand != nil }, set: { if !$0 { editingCommand = nil } })) {
             let steps = Steps.read(text)
             let index = editingCommand ?? -1
@@ -173,10 +182,16 @@ struct StepsEditor: View {
             }
         }
         .sheet(isPresented: Binding(get: { recording != nil }, set: { if !$0 { recording = nil } })) {
-            ShortcutSheet(title: "", keys: "") { keys in
+            // Clearing a step's keys removes it, as a step without keys does nothing, as on Linux.
+            ShortcutSheet(title: "this step", keys: recordedKeys) { keys in
                 if let index = recording {
                     change(Steps.read(text)) { steps in
-                        if steps.indices.contains(index) { steps[index] = .press(keys) } else { steps.append(.press(keys)) }
+                        switch (steps.indices.contains(index), keys.isEmpty) {
+                        case (true, true): steps.remove(at: index)
+                        case (true, false): steps[index] = .press(keys)
+                        case (false, false): steps.append(.press(keys))
+                        case (false, true): break
+                        }
                     }
                 }
                 recording = nil
@@ -190,7 +205,12 @@ struct StepsEditor: View {
     private func value(of step: Step, at index: Int, in steps: [Step]) -> some View {
         switch step {
         case .press(let keys):
-            Button(keys.isEmpty ? "Record Shortcut" : shortcutLabel(keys)) { recording = index }
+            HStack(spacing: 6) {
+                Keycaps(keys: keys)
+                Button { recording = index } label: { Image(systemName: "record.circle") }
+                    .buttonStyle(.borderless)
+                    .help("Record keys")
+            }
         // Several lines, for text like a signature, each line break typed as Return, with what
         // fills in variables under it, as on Linux.
         case .type(let typed, let variables):
@@ -203,8 +223,6 @@ struct StepsEditor: View {
             HStack(spacing: 6) {
                 AppIcon(bundleID: app, size: 16)
                 Text(appName(app)).lineLimit(1)
-                Button("Change…") { if let chosen = chooseApp() { change(steps) { $0[index] = .open(chosen) } } }
-                    .buttonStyle(.borderless)
             }
         // Written in the command window, as on Linux, and shown here on one line.
         case .run(let command, _):
@@ -230,6 +248,22 @@ struct StepsEditor: View {
         }
     }
 
+    /// The keys of the step being recorded again, for the recorder to start from.
+    private var recordedKeys: String {
+        let steps = Steps.read(text)
+        if let index = recording, steps.indices.contains(index), case .press(let keys) = steps[index] { return keys }
+        return ""
+    }
+
+    private func addButton(_ word: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(word, systemImage: "plus")
+        }
+        .buttonStyle(.borderless)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
     private func change(_ steps: [Step], _ edit: (inout [Step]) -> Void) {
         var steps = steps
         edit(&steps)
@@ -249,6 +283,74 @@ func chooseApp() -> String? {
     panel.prompt = "Choose"
     guard panel.runModal() == .OK, let url = panel.url else { return nil }
     return Bundle(url: url)?.bundleIdentifier
+}
+
+/// Keys as keycaps, like ⌘ L, or a dimmed "None" before any are recorded, as on Linux.
+struct Keycaps: View {
+    let keys: String
+
+    var body: some View {
+        let parts = keys.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        HStack(spacing: 4) {
+            if parts.isEmpty {
+                Text("None").foregroundStyle(.tertiary)
+            }
+            ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                Text(shortcutLabel(part))
+                    .font(.callout)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color(nsColor: .quaternaryLabelColor).opacity(0.4), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+            }
+        }
+    }
+}
+
+/// "Add App": the installed apps, with a search, as on Linux. Picking one closes it.
+struct AppPickerSheet: View {
+    let picked: (String) -> Void
+    let cancel: () -> Void
+    @State private var search = ""
+    @State private var apps: [(String, String)] = []
+
+    var body: some View {
+        let shown = search.isEmpty ? apps : apps.filter { $0.1.localizedCaseInsensitiveContains(search) }
+        VStack(spacing: 12) {
+            HStack {
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Spacer()
+                Text("Add App").font(.headline)
+                Spacer()
+                Button("Cancel") {}.hidden()
+            }
+            TextField("Search", text: $search)
+                .textFieldStyle(.roundedBorder)
+            ScrollView {
+                Boxed {
+                    ForEach(Array(shown.enumerated()), id: \.element.0) { index, app in
+                        if index > 0 {
+                            RowDivider()
+                        }
+                        Button { picked(app.0) } label: {
+                            HStack(spacing: 12) {
+                                AppIcon(bundleID: app.0, size: 32)
+                                Text(app.1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 360, height: 480)
+        .onAppear { apps = InstalledApps.find() }
+    }
 }
 
 /// A "Type a Text" step: a box for several lines, and the variables it can use.
