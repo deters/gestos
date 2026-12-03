@@ -74,7 +74,7 @@ func nameFromSearch(_ query: String, actionName: String) -> String? {
     return matches ? nil : first.uppercased() + query.dropFirst()
 }
 
-private struct Similar: Encodable {
+struct Similar: Encodable {
     var points: [[Double]]
     var except: String?
     var held: HeldKeys
