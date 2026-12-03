@@ -47,7 +47,7 @@ struct State {
     /// Where a drawing goes while the draw window is open, instead of running.
     drawn: Option<extern "C" fn(*const std::ffi::c_char)>,
     recording: bool,
-    /// Whether the user stopped gestures.
+    /// Whether the user turned mouse gestures off.
     stopped: bool,
     /// Shows a message at the bottom of the screen, given as JSON: what a gesture did, or that it
     /// wasn't recognized, as the GNOME extension's panel does.
@@ -188,7 +188,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
         let settings = settings::load();
         state.stopped = settings.gestures_stopped;
         if state.stopped {
-            println!("gestos: Gestures are stopped, as they were when Gestos quit.");
+            println!("gestos: Mouse gestures are off, as Settings has them.");
         }
         hold_back(state);
         register_shortcut(state, &settings.tile_shortcut);
@@ -519,12 +519,12 @@ fn front_app() -> Option<String> {
     NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|app| app.bundleIdentifier()).map(|id| id.to_string())
 }
 
-/// Holds drawing back while gestures are stopped, or disabled in the app in front, so the button
-/// and the trackpad work there as without Gestos.
+/// Holds the mouse back while mouse gestures are off, and the mouse and the trackpad while gestures
+/// are disabled in the app in front, so they work as without Gestos.
 fn hold_back(state: &mut State) {
     let app = front_app();
-    let held = state.stopped || state.gestures.is_paused(app.as_deref());
-    crate::mouse::hold_back(held);
+    let paused = state.gestures.is_paused(app.as_deref());
+    crate::mouse::hold_back(state.stopped || paused, paused);
 }
 
 /// Shows a message at the bottom of the screen the pointer is on, with an SF Symbol, as the GNOME
@@ -614,16 +614,16 @@ pub fn is_running() -> bool {
     running
 }
 
-/// Starts or stops gestures, and remembers it, so they stay as the user left them.
+/// Turns mouse gestures on or off, as "Mouse Gestures" in Settings does, and remembers it.
 pub fn set_running(running: bool) {
     with_state(|state| {
         state.stopped = !running;
         let mut settings = settings::load();
         settings.gestures_stopped = !running;
         if let Err(e) = settings::save(&settings) {
-            eprintln!("gestos: Couldn't remember that gestures were {}: {e}", if running { "started" } else { "stopped" });
+            eprintln!("gestos: Couldn't remember that mouse gestures are {}: {e}", if running { "on" } else { "off" });
         }
-        println!("gestos: Gestures {}.", if running { "started" } else { "stopped" });
+        println!("gestos: Mouse gestures {}.", if running { "on" } else { "off" });
         hold_back(state);
         notify(state);
     });

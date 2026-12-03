@@ -22,7 +22,7 @@ fn file_text(settings: &Settings) -> String {
          # How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.\n\
          trackpad_fingers: {}\n\
          \n\
-         # Whether gestures were stopped, so the mouse and the trackpad work as without Gestos.\n\
+         # Whether mouse gestures are off, so the mouse works as without Gestos.\n\
          gestures_stopped: {}\n",
         settings.window_gap, settings.tile_shortcut, settings.tile_automatically, settings.trackpad_fingers, settings.gestures_stopped
     )
@@ -47,7 +47,7 @@ pub struct Settings {
     pub tile_automatically: bool,
     /// How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.
     pub trackpad_fingers: u8,
-    /// Whether the user stopped gestures, which stay stopped until they start them again.
+    /// Whether the user turned mouse gestures off, with "Off" in "Mouse Gestures".
     pub gestures_stopped: bool,
 }
 

@@ -10,7 +10,6 @@ let drawButtons: [(String, Int)] = [("Right", 3), ("Middle", 2), ("Back", 8), ("
 /// Accessibility permission, and the shortcut that switches tiling.
 struct SettingsView: View {
     @EnvironmentObject private var model: GestosModel
-    @StateObject private var loginItem = LoginItem()
     @State private var confirming: Confirmation?
     /// What macOS does itself with the fingers that draw, which runs as well.
     @State private var trackpadConflicts: [TrackpadConflict] = []
@@ -61,12 +60,12 @@ struct SettingsView: View {
         .onAppear {
             readPausedApps()
             model.refresh()
-            loginItem.refresh()
+            model.followLogin()
             readTrackpad()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // Back from System Settings, where the trackpad's gestures may have been changed.
-            loginItem.refresh()
+            model.followLogin()
             readTrackpad()
         }
         .onChange(of: model.settings.trackpadFingers) { _, _ in readTrackpad() }
@@ -92,22 +91,23 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             Heading("Gestures")
             Boxed {
-                SettingsRow(title: "Start When I Log In",
-                            subtitle: loginItem.needsApproval ? "Allow Gestos in Login Items in System Settings" : nil) {
-                    if loginItem.needsApproval {
+                // Gestos starts at login while gestures are on; macOS may ask to allow it first.
+                if model.loginNeedsApproval {
+                    SettingsRow(title: "Start When I Log In", subtitle: "Allow Gestos in Login Items in System Settings") {
                         Button("Open Login Items Settings…") { SMAppService.openSystemSettingsLoginItems() }
                     }
-                    RowSwitch(label: "Start When I Log In", isOn: Binding(get: { loginItem.enabled }, set: { loginItem.set($0) }))
+                    RowDivider()
                 }
-                if let problem = loginItem.problem {
+                if let problem = model.loginProblem {
                     Label(problem, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
+                        .padding(12)
+                    RowDivider()
                 }
-                RowDivider()
+                // "Off" turns mouse gestures off, at login too, as on Linux.
                 SettingsRow(title: "Mouse Gestures") {
-                    Picker("Mouse Gestures", selection: setting(\.drawButton)) {
+                    Picker("Mouse Gestures", selection: mouseGestures) {
+                        Text("Off").tag(0)
                         ForEach(drawButtons, id: \.1) { name, number in
                             Text(name).tag(number)
                         }
@@ -137,7 +137,7 @@ struct SettingsView: View {
                 SettingsRow(title: "Mission Control With Both Buttons", subtitle: "Hold right, then click left") {
                     RowSwitch(label: "Mission Control With Both Buttons", isOn: setting(\.overviewClick))
                 }
-                .disabled(model.settings.drawButton != 3)
+                .disabled(!model.running || model.settings.drawButton != 3)
                 RowDivider()
                 SettingsRow(title: "Show Gesture Path") {
                     RowSwitch(label: "Show Gesture Path", isOn: setting(\.showPath))
@@ -276,6 +276,25 @@ struct SettingsView: View {
         )
     }
 
+    /// The button that draws, or 0, "Off", while mouse gestures are off.
+    private var mouseGestures: Binding<Int> {
+        Binding(
+            get: { model.running ? model.settings.drawButton : 0 },
+            set: { button in
+                if button == 0 {
+                    model.setRunning(false)
+                    return
+                }
+                if button != model.settings.drawButton {
+                    setting(\.drawButton).wrappedValue = button
+                }
+                if !model.running {
+                    model.setRunning(true)
+                }
+            }
+        )
+    }
+
     private var gap: Binding<Int> {
         Binding(
             get: { Int(model.settings.windowGap) },
@@ -401,34 +420,6 @@ enum Confirmation {
     }
 }
 
-/// Opening Gestos at login, through macOS's Login Items.
-final class LoginItem: ObservableObject {
-    @Published private(set) var enabled = false
-    @Published private(set) var needsApproval = false
-    @Published private(set) var problem: String?
-
-    init() { refresh() }
-
-    func refresh() {
-        let status = SMAppService.mainApp.status
-        enabled = status == .enabled || status == .requiresApproval
-        needsApproval = status == .requiresApproval
-    }
-
-    func set(_ on: Bool) {
-        do {
-            if on {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-            problem = nil
-        } catch {
-            problem = "Couldn't change it: \(error.localizedDescription)"
-        }
-        refresh()
-    }
-}
 
 /// A button that shows the shortcut, and takes the next one typed once clicked.
 struct ShortcutRecorder: View {

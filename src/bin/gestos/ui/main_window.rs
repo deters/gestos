@@ -1361,10 +1361,9 @@ pub fn build_ui(app: &gtk::Application) {
         }
     }
 
-    let gesture_status = GestureStatus::new("Gestures", dbus_conn.clone(), &toasts);
+    let gesture_status = GestureStatus::new("Gestures", dbus_conn.clone());
     let extension_status = crate::extension::status(dbus_conn.as_ref());
     header.set_title_widget(Some(gesture_status.title()));
-    header.pack_end(gesture_status.action_button());
     content_vbox.insert_child_after(&clamped(gesture_status.error_area()), Some(&search_clamp));
     let extension_banner = ExtensionBanner::new();
     extension_banner.show(&extension_status);

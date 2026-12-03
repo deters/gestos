@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use crate::state::AppState;
 use crate::daemon::reload_daemon;
 use crate::extension::{self, ExtensionStatus};
-use crate::system::{get_autostart_file_path, mark_autostart_decided, set_autostart_enabled};
+use crate::system::{follow_login, is_stopped_by_user};
 
 /// A row's subtitle, which also says when a setting couldn't be changed.
 #[derive(Clone)]
@@ -50,35 +50,22 @@ fn extension_settings_usable(status: &ExtensionStatus) -> bool {
     matches!(status, ExtensionStatus::Running | ExtensionStatus::Outdated(_))
 }
 
+/// Gestures start at login while they're on. A desktop that only starts them from its own config
+/// file gets the line to add there.
 fn append_autostart_row(list: &adw::PreferencesGroup) {
-    let manual_autostart =
-        gestos::config::manual_autostart_for(gestos::config::get_environment_suffix());
-    let description = "";
-    let (row, row_box, subtitle) = settings_row("Start When I Log In", description);
-    match manual_autostart {
-        Some((desktop, config_file, line)) => {
-            subtitle.set_text(&format!(
-                "{desktop} doesn't use this setting. Add this line to {config_file}:"
-            ));
-            let config_line = gtk::Label::new(Some(line));
-            config_line.add_css_class("monospace");
-            config_line.set_selectable(true);
-            row_box.append(&config_line);
-        }
-        None => {
-            let switch = settings_switch("Start When I Log In");
-            switch.set_active(get_autostart_file_path().is_some_and(|path| path.exists()));
-            switch.connect_state_set(move |_, enabled| {
-                let changed = mark_autostart_decided().and_then(|_| set_autostart_enabled(enabled));
-                match changed {
-                    Ok(()) => subtitle.set_text(description),
-                    Err(e) => subtitle.set_text(&format!("Could not change this setting: {e}")),
-                }
-                glib::Propagation::Proceed
-            });
-            row_box.append(&switch);
-        }
-    }
+    let Some((desktop, config_file, line)) =
+        gestos::config::manual_autostart_for(gestos::config::get_environment_suffix())
+    else {
+        return;
+    };
+    let (row, row_box, _) = settings_row(
+        "Start When I Log In",
+        &format!("{desktop} only starts gestures from its own settings. Add this line to {config_file}:"),
+    );
+    let config_line = gtk::Label::new(Some(line));
+    config_line.add_css_class("monospace");
+    config_line.set_selectable(true);
+    row_box.append(&config_line);
     list.add(&row);
 }
 
@@ -86,8 +73,9 @@ fn append_autostart_row(list: &adw::PreferencesGroup) {
 pub const DRAW_BUTTONS: [(&str, i32); 4] = [("Right", 3), ("Middle", 2), ("Back", 8), ("Forward", 9)];
 pub const DEFAULT_DRAW_BUTTON: i32 = 3;
 
-/// Which mouse button draws gestures. The daemon only picks it as it starts, so a change
-/// restarts gestures if they're on.
+/// Which mouse button draws gestures, or "Off", which stops them, at login too, until a button is
+/// picked again. The daemon only picks the button as it starts, so a change restarts gestures if
+/// they're on.
 fn append_button_row(
     state_rc: &Rc<RefCell<AppState>>,
     list: &adw::PreferencesGroup,
@@ -100,11 +88,32 @@ fn append_button_row(
     buttons.add_css_class("linked");
     buttons.set_valign(gtk::Align::Center);
     let current = state_rc.borrow().config.button.unwrap_or(DEFAULT_DRAW_BUTTON);
-    let mut first: Option<gtk::ToggleButton> = None;
+    let off = gtk::ToggleButton::with_label("Off");
+    off.set_active(is_stopped_by_user());
+    {
+        let state_rc = Rc::clone(state_rc);
+        let subtitle = subtitle.clone();
+        let right_only = right_only.clone();
+        off.connect_toggled(move |off| {
+            if !off.is_active() {
+                return;
+            }
+            for widget in &right_only {
+                widget.set_sensitive(false);
+            }
+            let conn = state_rc.borrow().dbus_conn.clone();
+            crate::daemon::turn_off(conn.as_ref());
+            if let Err(e) = follow_login(false) {
+                subtitle.set_text(&format!("Could not change whether gestures start at login: {e}"));
+            }
+        });
+    }
+    buttons.append(&off);
+    let mut first: Option<gtk::ToggleButton> = Some(off.clone());
     for (label, button) in DRAW_BUTTONS {
         let toggle = gtk::ToggleButton::with_label(label);
         toggle.set_group(first.as_ref());
-        toggle.set_active(button == current);
+        toggle.set_active(!is_stopped_by_user() && button == current);
         let state_rc = Rc::clone(state_rc);
         let dialog = dialog.clone();
         let subtitle = subtitle.clone();
@@ -118,7 +127,8 @@ fn append_button_row(
             }
             let mut state = state_rc.borrow_mut();
             let picked = (button != DEFAULT_DRAW_BUTTON).then_some(button);
-            if state.config.button == picked {
+            let turning_on = is_stopped_by_user();
+            if state.config.button == picked && !turning_on {
                 return;
             }
             state.config.button = picked;
@@ -128,7 +138,15 @@ fn append_button_row(
             }
             let conn = state.dbus_conn.clone();
             drop(state);
-            if crate::daemon::is_daemon_running(conn.as_ref()) {
+            // From "Off", gestures start, at login too.
+            if turning_on {
+                if let Err(e) = crate::daemon::turn_on(conn.as_ref()) {
+                    show_error_dialog(&dialog, &e);
+                }
+                if let Err(e) = follow_login(true) {
+                    subtitle.set_text(&format!("Could not change whether gestures start at login: {e}"));
+                }
+            } else if crate::daemon::is_daemon_running(conn.as_ref()) {
                 crate::daemon::stop_daemon(conn.as_ref());
                 if let Err(e) = crate::daemon::start_daemon(conn.as_ref()) {
                     show_error_dialog(&dialog, &e);

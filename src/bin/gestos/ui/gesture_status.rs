@@ -1,22 +1,20 @@
 use crate::daemon::{is_daemon_running, turn_off, turn_on};
-use crate::system::{
-    get_autostart_file_path, is_stopped_by_user, mark_autostart_decided, set_autostart_enabled,
-    should_enable_autostart_on_first_start,
-};
+use crate::system::{follow_login, is_stopped_by_user};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use gtk4 as gtk;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 const STATUS_POLL_INTERVAL_SECS: u32 = 1;
 
-fn status_text(running: bool, autostart: bool) -> &'static str {
-    match (running, autostart) {
-        (true, _) => "Running",
-        // Short enough to keep the title centered in the header.
-        (false, true) => "Stopped, starts at login",
-        (false, false) => "Stopped",
+/// Whether gestures run. They're turned off and on with "Mouse Gestures" in Preferences, and
+/// stay as they're left, at login too.
+fn status_text(running: bool) -> &'static str {
+    if running {
+        "Running"
+    } else {
+        "Stopped"
     }
 }
 
@@ -25,13 +23,6 @@ fn should_start_on_open(running: bool, stopped_by_user: bool) -> bool {
     !running && !stopped_by_user
 }
 
-fn button_tooltip(running: bool) -> &'static str {
-    if running {
-        "Stop gestures. Your mouse will work normally."
-    } else {
-        "Start gestures. Hold the gesture button (normally right) and draw."
-    }
-}
 
 /// One plain sentence for the error area. The daemon's full output, with its setup steps, stays
 /// available under Details.
@@ -43,20 +34,17 @@ fn summarize_error(message: &str) -> String {
     first_line.trim_start_matches("ERROR: ").trim().to_string()
 }
 
-/// The app's main control, which lives in the header bar: a title showing whether gestures are
-/// running, a Start or Stop button, an area for errors in the window's content, and toasts for
-/// notices. Daemon calls can block, so they all run off the UI thread.
+/// Whether gestures run, in the header bar's title, and an area for errors in the window's
+/// content. They're turned on and off with "Mouse Gestures" in Preferences. Opening the app starts
+/// them, unless they're off. Daemon calls can block, so they all run off the UI thread.
 #[derive(Clone)]
 pub struct GestureStatus {
     title: gtk::Box,
     status_label: gtk::Label,
-    action_button: gtk::Button,
     error_box: gtk::Box,
     error_summary: gtk::Label,
     error_details: gtk::Expander,
     error_label: gtk::Label,
-    toasts: adw::ToastOverlay,
-    login_toast: Rc<RefCell<Option<adw::Toast>>>,
     dbus_conn: Option<zbus::blocking::Connection>,
     busy: Rc<Cell<bool>>,
     polling: Rc<Cell<bool>>,
@@ -68,7 +56,6 @@ impl GestureStatus {
     pub fn new(
         title_text: &str,
         dbus_conn: Option<zbus::blocking::Connection>,
-        toasts: &adw::ToastOverlay,
     ) -> Self {
         let title = gtk::Box::new(gtk::Orientation::Vertical, 0);
         title.set_valign(gtk::Align::Center);
@@ -79,9 +66,6 @@ impl GestureStatus {
         status_label.add_css_class("subtitle");
         status_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         title.append(&status_label);
-
-        let action_button = gtk::Button::with_label("Start");
-        action_button.set_sensitive(false);
 
         let error_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
         error_box.add_css_class("warning-box");
@@ -113,25 +97,16 @@ impl GestureStatus {
         let status = GestureStatus {
             title,
             status_label,
-            action_button,
             error_box,
             error_summary,
             error_details,
             error_label,
-            toasts: toasts.clone(),
-            login_toast: Rc::new(RefCell::new(None)),
             dbus_conn,
             busy: Rc::new(Cell::new(false)),
             polling: Rc::new(Cell::new(false)),
             last_running: Rc::new(Cell::new(None)),
             just_opened: Rc::new(Cell::new(true)),
         };
-
-        let clicked = status.clone();
-        status.action_button.connect_clicked(move |_| {
-            let start = clicked.last_running.get() != Some(true);
-            clicked.set_gestures(start);
-        });
 
         status.start_polling();
         status
@@ -141,38 +116,8 @@ impl GestureStatus {
         &self.title
     }
 
-    pub fn action_button(&self) -> &gtk::Button {
-        &self.action_button
-    }
-
     pub fn error_area(&self) -> &gtk::Box {
         &self.error_box
-    }
-
-    /// A new user's first start also turns on login startup, with a way to undo it. Either
-    /// way, it's only decided for them once.
-    fn enable_autostart_for_new_user(&self) {
-        let result = mark_autostart_decided().and_then(|_| set_autostart_enabled(true));
-        match result {
-            Ok(()) => self.show_login_toast(),
-            Err(e) => self.show_error(Some(&format!("Could not change the login setting: {e}"))),
-        }
-    }
-
-    /// Stays until it's dismissed, as it's the only place that says so.
-    fn show_login_toast(&self) {
-        let toast = adw::Toast::new("Gestures will also start when you log in");
-        toast.set_button_label(Some("_Undo"));
-        toast.set_timeout(0);
-        let undone = self.clone();
-        toast.connect_button_clicked(move |_| {
-            if let Err(e) = set_autostart_enabled(false) {
-                undone.show_error(Some(&format!("Could not change the login setting: {e}")));
-            }
-            undone.render();
-        });
-        self.toasts.add_toast(toast.clone());
-        self.login_toast.replace(Some(toast));
     }
 
     fn start_polling(&self) {
@@ -228,11 +173,6 @@ impl GestureStatus {
         }
         self.busy.set(true);
         self.show_error(None);
-        if let Some(toast) = self.login_toast.take() {
-            toast.dismiss();
-        }
-        self.action_button.set_sensitive(false);
-        let new_user = start && should_enable_autostart_on_first_start();
         self.status_label.set_text(if start {
             "Starting…"
         } else {
@@ -256,8 +196,12 @@ impl GestureStatus {
                 .unwrap_or_else(|_| (Err("The operation stopped unexpectedly.".to_string()), false));
             status.busy.set(false);
             match result {
-                Ok(()) if new_user => status.enable_autostart_for_new_user(),
-                Ok(()) => {}
+                // They start at login too, while they're on.
+                Ok(()) => {
+                    if let Err(e) = follow_login(start) {
+                        status.show_error(Some(&format!("Could not change whether gestures start at login: {e}")));
+                    }
+                }
                 Err(message) => status.show_error(Some(&message)),
             }
             status.last_running.set(Some(running));
@@ -265,29 +209,12 @@ impl GestureStatus {
         });
     }
 
-    /// Whether gestures will start at next login. A desktop that needs a manual config line
-    /// doesn't use the autostart entry, so nothing can be said about it there.
-    fn autostart_enabled() -> bool {
-        gestos::config::manual_autostart_for(gestos::config::get_environment_suffix()).is_none()
-            && get_autostart_file_path().is_some_and(|path| path.exists())
-    }
-
     fn render(&self) {
         let Some(running) = self.last_running.get() else {
             return;
         };
 
-        self.status_label
-            .set_text(status_text(running, Self::autostart_enabled()));
-        self.action_button
-            .set_label(if running { "Stop" } else { "Start" });
-        self.action_button.set_tooltip_text(Some(button_tooltip(running)));
-        if running {
-            self.action_button.remove_css_class("suggested-action");
-        } else {
-            self.action_button.add_css_class("suggested-action");
-        }
-        self.action_button.set_sensitive(true);
+        self.status_label.set_text(status_text(running));
     }
 
     fn show_error(&self, message: Option<&str>) {
@@ -327,10 +254,8 @@ mod tests {
     }
 
     #[test]
-    fn stopped_warns_only_when_gestures_will_return_at_login() {
-        assert!(status_text(false, true).contains("login"));
-        assert!(!status_text(false, false).contains("login"));
-        assert_eq!(status_text(true, true), "Running");
-        assert_eq!(status_text(true, false), "Running");
+    fn says_whether_gestures_run() {
+        assert_eq!(status_text(true), "Running");
+        assert_eq!(status_text(false), "Stopped");
     }
 }

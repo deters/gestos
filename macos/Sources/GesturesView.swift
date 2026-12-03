@@ -310,10 +310,10 @@ struct GesturesView: View {
     @ObservedObject private var model = GesturesWindowModel.shared
     @ObservedObject private var gestos = GestosModel.shared
 
-    /// Whether gestures run, under the window's title, as the Linux app's header says.
+    /// Whether gestures run, under the window's title, as the Linux app's header says: with the
+    /// mouse, or with fingers on the trackpad. Settings turns them on and off.
     private var status: String {
-        if gestos.running { return "Running" }
-        return SMAppService.mainApp.status == .enabled ? "Stopped, starts at login" : "Stopped"
+        gestos.running || gestos.settings.trackpadFingers != 0 ? "Running" : "Stopped"
     }
 
     var body: some View {
@@ -361,16 +361,6 @@ struct GesturesView: View {
             }
             // At the end of the header, as Linux has its Preferences button, which macOS calls
             // Settings.
-            // Beside Settings, as the Linux app's Start and Stop button.
-            ToolbarItem(placement: .primaryAction) {
-                Button(gestos.running ? "Stop" : "Start") {
-                    gestos.setRunning(!gestos.running)
-                }
-                .help(gestos.running
-                      ? "Stop gestures. Your mouse and trackpad will work normally."
-                      : "Start gestures. Hold the gesture button (normally right) and draw.")
-                .disabled(!gestos.trusted)
-            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     model.settingsShown = true

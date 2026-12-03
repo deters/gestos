@@ -58,10 +58,11 @@ pub fn set_autostart_enabled(enabled: bool) -> std::io::Result<()> {
 }
 
 fn stopped_by_user_path() -> std::path::PathBuf {
-    gestos::config::config_home().join("gestos").join("stopped_by_user")
+    gestos::config::turned_off_path()
 }
 
-/// Whether the user turned gestures off, so that opening the app doesn't turn them back on.
+/// Whether the user turned gestures off, with "Off" in "Mouse Gestures", so that neither opening
+/// the app nor logging in turns them back on.
 pub fn is_stopped_by_user() -> bool {
     stopped_by_user_path().exists()
 }
@@ -78,38 +79,14 @@ pub fn set_stopped_by_user(stopped: bool) {
     }
 }
 
-fn autostart_decided_path() -> std::path::PathBuf {
-    gestos::config::config_home().join("gestos").join("autostart_decided")
-}
-
-/// Records that login startup is the user's own choice from now on, so that it's never changed
-/// for them again.
-pub fn mark_autostart_decided() -> std::io::Result<()> {
-    let path = autostart_decided_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+/// Starts gestures at login while they're on, and not while they're off, as "Mouse Gestures" in
+/// Preferences has them. A desktop that only starts them from its own config file is left as it
+/// is, as Preferences says what to add there. Says why it couldn't, if it couldn't.
+pub fn follow_login(on: bool) -> std::io::Result<()> {
+    if gestos::config::manual_autostart_for(gestos::config::get_environment_suffix()).is_some() {
+        return Ok(());
     }
-    std::fs::write(path, "")
-}
-
-/// Whether a first start should also turn on login startup: only for someone new. Anyone who
-/// has chosen, or who used MyGestures and may have left it off on purpose, keeps their setting.
-fn is_new_to_autostart(
-    decided: bool,
-    autostart_enabled: bool,
-    used_mygestures: bool,
-    needs_manual_setup: bool,
-) -> bool {
-    !decided && !autostart_enabled && !used_mygestures && !needs_manual_setup
-}
-
-pub fn should_enable_autostart_on_first_start() -> bool {
-    is_new_to_autostart(
-        autostart_decided_path().exists(),
-        get_autostart_file_path().is_some_and(|path| path.exists()),
-        gestos::config::config_home().join("mygestures").exists(),
-        gestos::config::manual_autostart_for(gestos::config::get_environment_suffix()).is_some(),
-    )
+    set_autostart_enabled(on)
 }
 
 /// Stops this user's overlay, which is Gestos run with `--overlay`.
@@ -167,13 +144,4 @@ pub fn is_osd_enabled() -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_someone_new_gets_autostart_on_first_start() {
-        assert!(is_new_to_autostart(false, false, false, false));
-
-        assert!(!is_new_to_autostart(true, false, false, false));
-        assert!(!is_new_to_autostart(false, true, false, false));
-        assert!(!is_new_to_autostart(false, false, true, false));
-        assert!(!is_new_to_autostart(false, false, false, true));
-    }
 }

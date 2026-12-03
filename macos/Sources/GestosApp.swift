@@ -1,6 +1,7 @@
 // Gestos for macOS: the menu bar icon and the Settings window. What Gestos does, drawing gestures
 // and tiling windows, is in the Rust library this starts, through the functions in gestos.h.
 
+import ServiceManagement
 import SwiftUI
 
 @main
@@ -113,11 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { ChooserPanel.show(text) }
         })
         GestosModel.shared.refresh()
-        // Stopped gestures start again at login, as they do on Linux. Opened by the user, they
-        // stay as the user left them.
-        if launchedAtLogin && !GestosModel.shared.running {
-            GestosModel.shared.setRunning(true)
-        }
+        // Gestos starts at login while mouse or touchpad gestures are on, as Settings has them.
+        GestosModel.shared.followLogin()
         // Opened by the user, it shows its window; opened at login, it stays in the menu bar.
         if !launchedAtLogin {
             AppWindow.gestures.show()
@@ -193,12 +191,37 @@ final class GestosModel: ObservableObject {
         guard let json = try? encoder.encode(changed), let text = String(data: json, encoding: .utf8) else { return }
         problem = text.withCString { taken(gestos_save_settings($0)) }
         refresh()
+        followLogin()
     }
 
-    /// Starts or stops gestures, as the Linux app's Start and Stop button does.
+    /// Turns mouse gestures on or off, as "Off" in "Mouse Gestures" does.
     func setRunning(_ running: Bool) {
         gestos_set_gestures_running(running)
         refresh()
+        followLogin()
+    }
+
+    /// Whether macOS asks the user to allow Gestos in Login Items, before it starts at login.
+    @Published private(set) var loginNeedsApproval = false
+    @Published var loginProblem: String?
+
+    /// Starts Gestos at login while mouse or touchpad gestures are on, and not while both are off,
+    /// as on Linux, where "Start When I Log In" was a setting of its own.
+    func followLogin() {
+        let wanted = running || settings.trackpadFingers != 0
+        let service = SMAppService.mainApp
+        let enabled = service.status == .enabled || service.status == .requiresApproval
+        do {
+            if wanted && !enabled {
+                try service.register()
+            } else if !wanted && enabled {
+                try service.unregister()
+            }
+            loginProblem = nil
+        } catch {
+            loginProblem = "Couldn't change whether Gestos starts at login: \(error.localizedDescription)"
+        }
+        loginNeedsApproval = service.status == .requiresApproval
     }
 
     func toggleTiling() {
@@ -240,8 +263,6 @@ struct MenuContent: View {
             Button("Allow Gestos to Control Windows…") { gestos_open_accessibility_settings() }
             Divider()
         }
-        Toggle("Gestures", isOn: Binding(get: { model.running }, set: { model.setRunning($0) }))
-            .disabled(!model.trusted)
         tileToggle
             .disabled(!model.trusted)
         Divider()

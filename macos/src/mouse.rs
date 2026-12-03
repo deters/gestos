@@ -120,12 +120,21 @@ static DRAW_BUTTON: AtomicI32 = AtomicI32::new(3);
 static OVERVIEW_CLICK: AtomicBool = AtomicBool::new(false);
 /// A left click taken for the overview, whose release is taken too, and the right button's.
 static CHORD_TAKEN: AtomicBool = AtomicBool::new(false);
-/// Whether drawing is held back: gestures are stopped, or disabled in the app in front. The button
-/// and the trackpad then do what they do without Gestos.
+/// Whether drawing with the mouse is held back: mouse gestures are off, or gestures are disabled in
+/// the app in front. The button then does what it does without Gestos.
 static HELD_BACK: AtomicBool = AtomicBool::new(false);
 
-pub fn hold_back(held: bool) {
-    HELD_BACK.store(held, Ordering::Relaxed);
+/// Whether gestures are disabled in the app in front, which holds the trackpad back too. Mouse
+/// gestures turned off hold back only the mouse.
+static PAUSED_HERE: AtomicBool = AtomicBool::new(false);
+
+pub fn hold_back(mouse_held: bool, paused_here: bool) {
+    HELD_BACK.store(mouse_held, Ordering::Relaxed);
+    PAUSED_HERE.store(paused_here, Ordering::Relaxed);
+}
+
+pub fn paused_here() -> bool {
+    PAUSED_HERE.load(Ordering::Relaxed)
 }
 
 pub fn held_back() -> bool {
