@@ -590,6 +590,18 @@ pub fn set_panels(notice: Option<extern "C" fn(*const std::ffi::c_char)>, choose
     });
 }
 
+/// Shows what a command printed, for a step that shows it, for its seconds, in a fixed-width
+/// font, as the GNOME extension does.
+pub fn show_printed(text: String, seconds: u32) {
+    with_state(|state| {
+        let Some(notice) = state.notice else { return };
+        let json = serde_json::json!({ "symbol": "terminal", "text": text, "failed": false, "printed": seconds });
+        if let Ok(json) = std::ffi::CString::new(json.to_string()) {
+            notice(json.as_ptr());
+        }
+    });
+}
+
 /// Says that an action failed, and why.
 pub fn action_failed(problem: String) {
     with_state(|state| show_notice(state, "exclamationmark.triangle", &problem, true));

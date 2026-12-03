@@ -49,6 +49,9 @@ struct Notice: Decodable {
     var text: String
     /// A failure stands out, and shows longer, as there's more to read in it.
     var failed: Bool
+    /// For what a command printed, the seconds it shows for. It's in a fixed-width font, lined
+    /// up on the left, as it printed it.
+    var printed: Double?
 }
 
 struct NoticeView: View {
@@ -59,9 +62,10 @@ struct NoticeView: View {
             Image(systemName: notice.symbol)
                 .font(.system(size: 17, weight: .medium))
             Text(notice.text)
-                .font(.headline)
-                .lineLimit(4)
-                .frame(maxWidth: 480, alignment: .leading)
+                .font(notice.printed == nil ? .headline : .body.monospaced())
+                .multilineTextAlignment(.leading)
+                .lineLimit(notice.printed == nil ? 4 : 24)
+                .frame(maxWidth: notice.printed == nil ? 480 : 720, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(.white)
@@ -116,7 +120,8 @@ enum NoticePanel {
             })
         }
         hiding = hide
-        DispatchQueue.main.asyncAfter(deadline: .now() + (notice.failed ? failedShownTime : shownTime), execute: hide)
+        let shown = notice.printed ?? (notice.failed ? failedShownTime : shownTime)
+        DispatchQueue.main.asyncAfter(deadline: .now() + shown, execute: hide)
     }
 }
 

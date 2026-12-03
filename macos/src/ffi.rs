@@ -142,6 +142,15 @@ pub extern "C" fn gestos_read_app_shortcuts(app: *const c_char, asked: bool) {
     }
 }
 
+/// The variables commands, or text to type, can use, as the editor offers them: a JSON list of
+/// what each holds and how it's written, as Linux has them.
+#[no_mangle]
+pub extern "C" fn gestos_offered_variables(for_typing: bool) -> *mut c_char {
+    let offered: &[(&str, &str)] =
+        if for_typing { &crate::command_variables::OFFERED_FOR_TYPING } else { &crate::command_variables::OFFERED };
+    answer(Ok(offered.to_vec()))
+}
+
 /// Whether gestures run, as the user left them.
 #[no_mangle]
 pub extern "C" fn gestos_gestures_running() -> bool {

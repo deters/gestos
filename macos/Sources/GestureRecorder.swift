@@ -197,26 +197,28 @@ struct ShortcutSheet: View {
     }
 }
 
-/// "Edit Command": the command, with room for it, and whether it's given the variables.
+/// "Edit Command": the command, with room for it, whether it's given the variables, and a menu
+/// of them, as the Linux app's command window.
 struct CommandSheet: View {
     @State var command: String
     @State var variables: Bool
     let set: (String, Bool) -> Void
     let cancel: () -> Void
+    @StateObject private var inserter = VariableInserter()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Edit Command").font(.headline).frame(maxWidth: .infinity)
-            TextEditor(text: $command)
-                .font(.body.monospaced())
-                .frame(minHeight: 120)
+            ScriptTextView(text: $command, monospaced: true, inserter: inserter)
+                .frame(minHeight: 140)
                 .overlay(alignment: .topLeading) {
                     if command.isEmpty {
-                        Text("e.g. open -a Notes").foregroundStyle(.tertiary).font(.body.monospaced()).padding(5).allowsHitTesting(false)
+                        Text("e.g. open -a Notes").foregroundStyle(.tertiary).font(.body.monospaced())
+                            .padding(.horizontal, 9).padding(.vertical, 7).allowsHitTesting(false)
                     }
                 }
                 .accessibilityLabel("Command")
-            Toggle("Use Variables", isOn: $variables)
+            VariablesControls(variables: $variables, target: .command, inserter: inserter)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
@@ -227,6 +229,6 @@ struct CommandSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 480)
+        .frame(width: 520)
     }
 }

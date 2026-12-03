@@ -194,8 +194,14 @@ pub fn is_copy_shortcut(keys: &str) -> bool {
         })
         .collect();
     parts.sort();
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    // On macOS, Command copies, as Super names it.
+    #[cfg(target_os = "macos")]
+    if matches!(parts.as_slice(), ["c", "super"] | ["super", "x"]) {
+        return true;
+    }
     matches!(
-        parts.iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
+        parts.as_slice(),
         ["c", "control"] | ["c", "control", "shift"] | ["control", "x"] | ["control", "insert"]
     )
 }

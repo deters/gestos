@@ -1087,3 +1087,17 @@ mod tests {
         assert_eq!(Held::from(modifiers), held);
     }
 }
+
+#[cfg(test)]
+mod typed_round_trip {
+    use super::*;
+
+    #[test]
+    fn typed_text_comes_back_as_it_was_written() {
+        for text in ["hello ", "two\nlines", "line\n", " lead", "quote \" and \\ slash", "{{clipboard}} x"] {
+            let steps = vec![KeyStep::Type(crate::command_variables::TypedText::new(text, true))];
+            let back = steps_of(&steps_text(&steps));
+            assert_eq!(back, steps, "{text:?}");
+        }
+    }
+}

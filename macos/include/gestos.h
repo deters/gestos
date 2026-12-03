@@ -20,6 +20,7 @@ void gestos_record_drawing(bool recording);
 void gestos_set_apps(const char *json);
 char *gestos_page(const char *json);
 char *gestos_existing_gesture(const char *json);
+char *gestos_offered_variables(bool for_typing);
 bool gestos_gestures_running(void);
 void gestos_set_gestures_running(bool running);
 char *gestos_paused_apps(void);

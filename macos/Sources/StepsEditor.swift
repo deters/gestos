@@ -104,6 +104,9 @@ enum Steps {
 struct StepsEditor: View {
     @Binding var text: String
     @State private var recording: Int?
+    /// The command step whose command is being written, -1 for a new one, which is only added once
+    /// it has a command, as on Linux.
+    @State private var editingCommand: Int?
 
     var body: some View {
         let steps = Steps.read(text)
@@ -139,14 +142,36 @@ struct StepsEditor: View {
                 // A new shortcut is recorded first, and added once it's set.
                 Button("Press a Shortcut…") { recording = -1 }
                 Button("Type a Text") { change(steps) { $0.append(.type(text: "", variables: false)) } }
-                Button("Run a Command") { change(steps) { $0.append(.run(text: "", variables: false)) } }
-                Button("Add a Pause") { change(steps) { $0.append(.wait(500)) } }
+                Button("Run a Command") { editingCommand = -1 }
+                Button("Copy the Selection") { change(steps) { $0.append(.copy("Files")) } }
+                Button("Add a Pause") { change(steps) { $0.append(.wait(200)) } }
+                Button("Show the Result of the Command") { change(steps) { $0.append(.show(5)) } }
             }
             .fixedSize()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(minHeight: 44)
+        .sheet(isPresented: Binding(get: { editingCommand != nil }, set: { if !$0 { editingCommand = nil } })) {
+            let steps = Steps.read(text)
+            let index = editingCommand ?? -1
+            let current: (String, Bool) = {
+                if steps.indices.contains(index), case .run(let command, let variables) = steps[index] { return (command, variables) }
+                return ("", false)
+            }()
+            CommandSheet(command: current.0, variables: current.1) { command, variables in
+                change(Steps.read(text)) { steps in
+                    if steps.indices.contains(index) {
+                        steps[index] = .run(text: command, variables: variables)
+                    } else {
+                        steps.append(.run(text: command, variables: variables))
+                    }
+                }
+                editingCommand = nil
+            } cancel: {
+                editingCommand = nil
+            }
+        }
         .sheet(isPresented: Binding(get: { recording != nil }, set: { if !$0 { recording = nil } })) {
             ShortcutSheet(title: "", keys: "") { keys in
                 if let index = recording {
@@ -166,11 +191,14 @@ struct StepsEditor: View {
         switch step {
         case .press(let keys):
             Button(keys.isEmpty ? "Record Shortcut" : shortcutLabel(keys)) { recording = index }
+        // Several lines, for text like a signature, each line break typed as Return, with what
+        // fills in variables under it, as on Linux.
         case .type(let typed, let variables):
-            TextField("Text", text: Binding(get: { typed }, set: { new in change(steps) { $0[index] = .type(text: new, variables: variables) } }))
-                .labelsHidden()
+            TypeStepEditor(
+                text: Binding(get: { typed }, set: { new in change(Steps.read(text)) { $0[index] = .type(text: new, variables: variables) } }),
+                variables: Binding(get: { variables }, set: { new in change(Steps.read(text)) { $0[index] = .type(text: typed, variables: new) } }))
         case .wait(let millis):
-            Stepper("\(millis) ms", value: Binding(get: { Int(millis) }, set: { new in change(steps) { $0[index] = .wait(UInt32(max(0, min(60000, new)))) } }), in: 0...60000, step: 100)
+            Stepper("\(millis) ms", value: Binding(get: { Int(millis) }, set: { new in change(steps) { $0[index] = .wait(UInt32(max(0, min(60000, new)))) } }), in: 0...60000, step: 50)
         case .open(let app):
             HStack(spacing: 6) {
                 AppIcon(bundleID: app, size: 16)
@@ -178,12 +206,27 @@ struct StepsEditor: View {
                 Button("Change…") { if let chosen = chooseApp() { change(steps) { $0[index] = .open(chosen) } } }
                     .buttonStyle(.borderless)
             }
-        case .run(let command, let variables):
-            TextField("Command", text: Binding(get: { command }, set: { new in change(steps) { $0[index] = .run(text: new, variables: variables) } }))
-                .font(.body.monospaced())
-                .labelsHidden()
-        case .copy, .show:
-            Text("Not on macOS yet").foregroundStyle(.secondary)
+        // Written in the command window, as on Linux, and shown here on one line.
+        case .run(let command, _):
+            HStack(spacing: 6) {
+                Text(command.components(separatedBy: .newlines).first ?? "")
+                    .font(.body.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Button("Edit Command…") { editingCommand = index }
+                    .buttonStyle(.borderless)
+            }
+        // The selected files or text, for the command after it.
+        case .copy(let kind):
+            Picker("Copy", selection: Binding(get: { kind }, set: { new in change(steps) { $0[index] = .copy(new) } })) {
+                Text("Selected Files").tag("Files")
+                Text("Selected Text").tag("Text")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        case .show(let seconds):
+            Stepper("\(seconds) s", value: Binding(get: { Int(seconds) }, set: { new in change(steps) { $0[index] = .show(UInt32(max(1, min(60, new)))) } }), in: 1...60)
         }
     }
 
@@ -206,4 +249,19 @@ func chooseApp() -> String? {
     panel.prompt = "Choose"
     guard panel.runModal() == .OK, let url = panel.url else { return nil }
     return Bundle(url: url)?.bundleIdentifier
+}
+
+/// A "Type a Text" step: a box for several lines, and the variables it can use.
+struct TypeStepEditor: View {
+    @Binding var text: String
+    @Binding var variables: Bool
+    @StateObject private var inserter = VariableInserter()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ScriptTextView(text: $text, inserter: inserter)
+                .frame(height: 72)
+            VariablesControls(variables: $variables, target: .typing, inserter: inserter)
+        }
+    }
 }

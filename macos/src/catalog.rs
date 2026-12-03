@@ -517,7 +517,6 @@ pub fn works_here(action: &ActionType) -> bool {
         | ActionType::Lookup
         | ActionType::ToggleMiddleButtonWindows
         | ActionType::ToggleMiddleClickPaste => false,
-        ActionType::Keyboard(steps) => !steps.iter().any(|step| matches!(step, KeyStep::Copy(_) | KeyStep::Show(_))),
         _ => true,
     }
 }

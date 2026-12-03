@@ -1,9 +1,9 @@
 //! What gestures do on macOS: the same actions as on Linux, done the Mac's way. Actions run on a
 //! thread of their own for each gesture, as on Linux, so waits and commands don't hold up the app.
 
-use crate::command_variables::ShellCommand;
+use crate::command_variables::{CommandContext, Copied, ShellCommand, TypedText};
 use crate::config::ActionType;
-use crate::key_steps::KeyStep;
+use crate::key_steps::{CopyKind, CopyWait, KeyStep};
 use crate::keycodes;
 use crate::windows;
 use objc2::msg_send;
@@ -197,26 +197,226 @@ fn open_path(path: &str) {
     NSWorkspace::sharedWorkspace().openURL(&url);
 }
 
-/// Runs a command in a shell, with what Gestos tells commands. Waits for it only when asked, as
-/// steps after it do.
-fn run_command(command: &ShellCommand, context: &Context, wait: bool) -> Result<(), String> {
-    let mut shell = std::process::Command::new("/bin/sh");
-    shell
-        .arg("-c")
-        .arg(&command.text)
-        .env("GESTOS_APP", context.app.clone().unwrap_or_default())
-        .env("GESTOS_GESTURE", &context.gesture)
-        .stdin(std::process::Stdio::null());
-    let mut child = shell.spawn().map_err(|e| format!("Couldn't run the command: {e}"))?;
-    if wait {
-        child.wait().map_err(|e| e.to_string())?;
-    } else {
-        // Waited for here, so it doesn't stay behind as a zombie once it ends.
+// How long a copy made for a command is waited for, and how often it's looked at meanwhile, as on
+// Linux.
+const COPY_TIMEOUT: Duration = Duration::from_secs(1);
+const COPY_POLL: Duration = Duration::from_millis(30);
+// How many of the last lines a command printed, or wrote as errors, are kept and shown, as on
+// Linux: as much of each printed line as fits a line of the message, and a few words of each error.
+const KEPT_OUTPUT_LINES: usize = 1000;
+const KEPT_ERROR_LINES: usize = 20;
+const SHOWN_OUTPUT_LINES: usize = 24;
+const SHOWN_OUTPUT_CHARS: usize = SHOWN_OUTPUT_LINES * 100;
+const SHOWN_ERROR_LINES: usize = 3;
+const SHOWN_ERROR_CHARS: usize = 300;
+// How long the last of a command's output is waited for once it ended. An app it started can keep
+// writing to it for as long as it runs.
+const OUTPUT_WAIT: Duration = Duration::from_millis(200);
+
+fn pasteboard() -> Retained<objc2_app_kit::NSPasteboard> {
+    objc2_app_kit::NSPasteboard::generalPasteboard()
+}
+
+/// What's copied and selected: the text copied, the text selected where the keyboard is, and the
+/// files copied, as a list of URIs.
+fn copied() -> Copied {
+    let board = pasteboard();
+    let clipboard = unsafe { board.stringForType(objc2_app_kit::NSPasteboardTypeString) }.map(|text| text.to_string()).unwrap_or_default();
+    let mut uri_list = String::new();
+    if let Some(items) = board.pasteboardItems() {
+        for item in items.iter() {
+            if let Some(uri) = unsafe { item.stringForType(objc2_app_kit::NSPasteboardTypeFileURL) } {
+                uri_list.push_str(&uri.to_string());
+                uri_list.push('\n');
+            }
+        }
+    }
+    Copied { clipboard, selection: windows::selected_text(), uri_list }
+}
+
+/// Clears what's copied, before a copy made for a command, which can then tell when the copy is
+/// there.
+fn clear_copied() {
+    pasteboard().clearContents();
+}
+
+/// What's copied, for a command that uses it, or why it can't be had. Right after a copy, it's
+/// what that copy put there, once it's there.
+fn copied_for(after_copy: CopyWait) -> Result<Copied, String> {
+    let deadline = std::time::Instant::now() + COPY_TIMEOUT;
+    loop {
+        let copied = copied();
+        let has_files = !crate::command_variables::uris(&copied.uri_list).is_empty();
+        let (arrived, missing) = match after_copy {
+            CopyWait::Nothing => (true, ""),
+            CopyWait::Anything => (!copied.clipboard.is_empty() || has_files, "Nothing was copied"),
+            CopyWait::Kind(CopyKind::Files) => (has_files, "No files were selected"),
+            CopyWait::Kind(CopyKind::Text) => (!copied.clipboard.is_empty(), "No text was selected"),
+        };
+        if arrived {
+            return Ok(copied);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(missing.to_string());
+        }
+        std::thread::sleep(COPY_POLL);
+    }
+}
+
+fn command_context(context: &Context) -> CommandContext {
+    CommandContext { gesture: context.gesture.clone(), app: context.app.clone() }
+}
+
+/// A line without the codes terminals color text with.
+fn without_colors(line: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            plain.push(c);
+        }
+    }
+    plain
+}
+
+/// The last `count` lines that aren't empty, together, cut short at the end past `max_chars`.
+fn shown_lines(lines: &[String], count: usize, max_chars: usize) -> Option<String> {
+    let lines: Vec<&str> = lines.iter().map(String::as_str).filter(|line| !line.trim().is_empty()).collect();
+    let text = lines[lines.len().saturating_sub(count)..].join("\n");
+    if text.is_empty() {
+        return None;
+    }
+    let mut shown: String = text.chars().take(max_chars).collect();
+    if shown.len() < text.len() {
+        shown.push('…');
+    }
+    Some(shown)
+}
+
+/// The last lines read from a command's output, as it writes them, each passed on to the log.
+struct KeptOutput {
+    lines: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
+    ended: std::sync::mpsc::Receiver<()>,
+}
+
+impl KeptOutput {
+    fn read(pipe: impl std::io::Read + Send + 'static, keep: usize) -> Self {
+        use std::io::BufRead;
+        let lines: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>> = Default::default();
+        let (ended_tx, ended) = std::sync::mpsc::channel();
+        let kept = std::sync::Arc::clone(&lines);
         std::thread::spawn(move || {
-            let _ = child.wait();
+            let mut reader = std::io::BufReader::new(pipe);
+            let mut bytes = Vec::new();
+            while reader.read_until(b'\n', &mut bytes).is_ok_and(|read| read > 0) {
+                let line = without_colors(String::from_utf8_lossy(&bytes).trim_end());
+                bytes.clear();
+                println!("{line}");
+                let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+                kept.push_back(line);
+                if kept.len() > keep {
+                    kept.pop_front();
+                }
+            }
+            let _ = ended_tx.send(());
+        });
+        KeptOutput { lines, ended }
+    }
+
+    /// The lines kept, once the output ended or a moment after the command did.
+    fn finish(self) -> Vec<String> {
+        let _ = self.ended.recv_timeout(OUTPUT_WAIT);
+        self.lines.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
+    }
+}
+
+/// Runs a command, as the Linux app does: in sh, or with the program its first line names, which
+/// reads it as a script, given here on its input. With the variables, it's given what's copied,
+/// once a copy made right before it is there, and the copied files as its arguments. Gives what it
+/// printed, without the empty lines it ends with, or why it failed.
+fn run_command(shell_command: &ShellCommand, context: &Context, after_copy: CopyWait) -> Result<String, String> {
+    use std::process::{Command, Stdio};
+    let cmd = shell_command.text.as_str();
+    let interpreter = shell_command.interpreter();
+    let name = interpreter.as_ref().map_or_else(|| crate::config::short_command(cmd), |i| i.name().to_string());
+    let mut command = match &interpreter {
+        Some(interpreter) => {
+            let mut command = Command::new(&interpreter.program);
+            command.args(&interpreter.argument).arg("/dev/stdin");
+            command
+        }
+        None => {
+            let mut command = Command::new("/bin/sh");
+            command.arg("-c").arg(cmd);
+            command
+        }
+    };
+    command
+        .env("GESTOS_APP", context.app.clone().unwrap_or_default())
+        .env("GESTOS_GESTURE", &context.gesture);
+    if shell_command.variables {
+        let copied = copied_for(after_copy)?;
+        // The copied files are its arguments, after the name sh -c gives itself.
+        if interpreter.is_none() {
+            command.arg("gestos");
+        }
+        command.args(crate::command_variables::file_paths(&crate::command_variables::uris(&copied.uri_list)));
+        for (variable, value) in crate::command_variables::variables(&command_context(context), &copied) {
+            if crate::command_variables::too_big(variable, &value) {
+                return Err(format!("What's copied is too big to give to {name}"));
+            }
+            command.env(variable, value);
+        }
+    }
+    command
+        .stdin(if interpreter.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{name} isn't installed"),
+        _ => format!("{name} couldn't start: {e}"),
+    })?;
+    if let Some(mut input) = child.stdin.take() {
+        use std::io::Write;
+        let script = cmd.to_string();
+        std::thread::spawn(move || {
+            let _ = input.write_all(script.as_bytes());
         });
     }
-    Ok(())
+    let printed = child.stdout.take().map(|pipe| KeptOutput::read(pipe, KEPT_OUTPUT_LINES));
+    let errors = child.stderr.take().map(|pipe| KeptOutput::read(pipe, KEPT_ERROR_LINES));
+    let status = child.wait();
+    let printed = printed.map(KeptOutput::finish).unwrap_or_default();
+    let errors = errors.map(KeptOutput::finish).and_then(|lines| shown_lines(&lines, SHOWN_ERROR_LINES, SHOWN_ERROR_CHARS));
+    match status {
+        Ok(status) if status.success() => Ok(printed.join("\n").trim_end_matches(['\n', ' ', '\t']).to_string()),
+        // sh -c says 127 when it can't find the program.
+        Ok(status) if status.code() == Some(127) && interpreter.is_none() => Err(format!("{name} isn't installed")),
+        Ok(_) if errors.is_some() => Err(errors.unwrap_or_default()),
+        Ok(status) => Err(match status.code() {
+            Some(code) => format!("{name} failed with code {code}"),
+            None => format!("{name} was stopped"),
+        }),
+        Err(e) => Err(format!("{name} couldn't start: {e}")),
+    }
+}
+
+/// Text for a step to type, with its variables filled in: what's copied, if it uses that, and what
+/// the command before it printed.
+fn filled_text(typed: &TypedText, context: &Context, after_copy: CopyWait, result: &str) -> Result<String, String> {
+    let copied = if typed.reads_copied() { copied_for(after_copy)? } else { Copied::default() };
+    let filled = typed.filled(&crate::command_variables::typed_variables(&command_context(context), &copied, result));
+    if filled.chars().count() > crate::key_steps::MAX_TYPED_CHARS {
+        return Err("The text to type is too long".to_string());
+    }
+    Ok(filled)
 }
 
 /// What a gesture's actions are given.
@@ -273,7 +473,17 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
             let template = crate::action_templates::find(id).ok_or_else(|| format!("No action template is called {id}"))?;
             run_steps(&template.steps, context)
         }
-        ActionType::Execute(command) => run_command(command, context, false),
+        // On a thread of its own, as a command can run for as long as it likes, like an app it
+        // opens, while what it says when it fails is still shown.
+        ActionType::Execute(command) => {
+            let (command, context) = (command.clone(), context.clone());
+            std::thread::spawn(move || {
+                if let Err(problem) = run_command(&command, &context, CopyWait::Nothing) {
+                    crate::app::on_main(Box::new(move || crate::app::action_failed(problem)));
+                }
+            });
+            Ok(())
+        }
         ActionType::Click(button) => {
             click(button.unwrap_or(1));
             Ok(())
@@ -336,20 +546,51 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
     }
 }
 
-/// A custom action's steps, in order. Opening an app takes a moment before the next step.
+/// A custom action's steps, in order, as the Linux app runs them. Opening an app takes a moment
+/// before the next step. A shortcut that copies for a step after it, and a copy step, clear what
+/// was copied first, so the step after gets what they copy. What a command prints is kept for a
+/// step that shows it or types it. A step that fails stops the rest, which may count on it.
 fn run_steps(steps: &[KeyStep], context: &Context) -> Result<(), String> {
-    for step in steps {
+    let copies = crate::key_steps::copies_for_commands(steps);
+    let mut just_copied = CopyWait::Nothing;
+    let mut printed: Option<String> = None;
+    for (i, step) in steps.iter().enumerate() {
         match step {
+            KeyStep::Press(keys) if copies.contains(&i) => {
+                clear_copied();
+                press(keys)?;
+                just_copied = CopyWait::Anything;
+            }
             KeyStep::Press(keys) => press(keys)?,
+            // Command-C copies everywhere on macOS.
+            KeyStep::Copy(kind) => {
+                clear_copied();
+                press("Super+C")?;
+                just_copied = CopyWait::Kind(*kind);
+            }
+            KeyStep::Type(text) if text.variables => {
+                let after_copy = std::mem::replace(&mut just_copied, CopyWait::Nothing);
+                type_text(&filled_text(text, context, after_copy, printed.as_deref().unwrap_or_default())?);
+            }
             KeyStep::Type(text) => type_text(&text.text),
             KeyStep::Wait(millis) => std::thread::sleep(Duration::from_millis(u64::from(*millis))),
             KeyStep::Open(app) => {
                 open_app(app)?;
                 std::thread::sleep(Duration::from_millis(500));
             }
-            KeyStep::Run(command) => run_command(command, context, true)?,
-            KeyStep::Copy(_) | KeyStep::Show(_) => {
-                return Err("copying and showing results don't work on macOS yet".to_string());
+            KeyStep::Run(command) => {
+                let after_copy = std::mem::replace(&mut just_copied, CopyWait::Nothing);
+                printed = Some(run_command(command, context, after_copy)?);
+            }
+            // A command that printed nothing has nothing to show.
+            KeyStep::Show(seconds) => {
+                if let Some(text) = printed.as_deref().and_then(|text| {
+                    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+                    shown_lines(&lines, SHOWN_OUTPUT_LINES, SHOWN_OUTPUT_CHARS)
+                }) {
+                    let seconds = *seconds;
+                    crate::app::on_main(Box::new(move || crate::app::show_printed(text, seconds)));
+                }
             }
         }
     }
@@ -365,6 +606,52 @@ mod tests {
         let context = Context { gesture: "Test".to_string(), app: None };
         assert!(run_action(&ActionType::Gnome("x".to_string()), &context).is_err());
         assert!(run_action(&ActionType::Abort, &context).is_ok());
+    }
+
+    fn context() -> Context {
+        Context { gesture: "Test".to_string(), app: Some("com.apple.Safari".to_string()) }
+    }
+
+    #[test]
+    fn a_command_gives_what_it_printed_without_the_empty_lines_it_ends_with() {
+        let printed = run_command(&ShellCommand::new("echo one; echo; echo two; echo", false), &context(), CopyWait::Nothing);
+        assert_eq!(printed.unwrap(), "one\n\ntwo");
+    }
+
+    #[test]
+    fn a_command_is_told_its_gesture_and_app() {
+        let printed = run_command(&ShellCommand::new("echo \"$GESTOS_GESTURE in $GESTOS_APP\"", false), &context(), CopyWait::Nothing);
+        assert_eq!(printed.unwrap(), "Test in com.apple.Safari");
+    }
+
+    #[test]
+    fn a_command_that_fails_says_why() {
+        let missing = run_command(&ShellCommand::new("no-such-program-gestos", false), &context(), CopyWait::Nothing);
+        assert_eq!(missing.unwrap_err(), "no-such-program-gestos isn't installed");
+        let said = run_command(&ShellCommand::new("echo 'It broke' >&2; exit 3", false), &context(), CopyWait::Nothing);
+        assert_eq!(said.unwrap_err(), "It broke");
+        let silent = run_command(&ShellCommand::new("exit 4", false), &context(), CopyWait::Nothing);
+        assert!(silent.unwrap_err().ends_with("failed with code 4"));
+    }
+
+    #[test]
+    fn a_script_runs_with_the_program_its_first_line_names() {
+        let script = ShellCommand::new("#!/bin/zsh\nprint -r -- ${ZSH_VERSION:+zsh}", false);
+        assert_eq!(run_command(&script, &context(), CopyWait::Nothing).unwrap(), "zsh");
+    }
+
+    #[test]
+    fn colors_are_left_out_and_long_output_is_cut_short() {
+        assert_eq!(without_colors("\u{1b}[31mred\u{1b}[0m"), "red");
+        let lines: Vec<String> = (0..30).map(|n| n.to_string()).collect();
+        assert_eq!(shown_lines(&lines, 2, 100).unwrap(), "28\n29");
+        assert!(shown_lines(&[" ".to_string()], 2, 100).is_none());
+    }
+
+    #[test]
+    fn command_c_copies_on_macos_as_control_c_does_on_linux() {
+        assert!(crate::key_steps::is_copy_shortcut("Super+C"));
+        assert!(crate::key_steps::is_copy_shortcut("Control+C"));
     }
 
     #[test]

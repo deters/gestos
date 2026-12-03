@@ -383,6 +383,13 @@ pub fn focused_window() -> Option<Element> {
     system.child("AXFocusedApplication")?.child("AXFocusedWindow")
 }
 
+/// The text selected where the keyboard is, in any app, as Accessibility knows it, or nothing.
+pub fn selected_text() -> String {
+    let system = Element(unsafe { AXUIElementCreateSystemWide() });
+    unsafe { AXUIElementSetMessagingTimeout(system.0, 1.0) };
+    system.child("AXFocusedUIElement").map(|element| element.string("AXSelectedText")).unwrap_or_default()
+}
+
 /// An app's bundle ID, from one of its processes, which the sizes given to its windows are kept
 /// under.
 pub fn bundle_id(pid: i32) -> Option<String> {
