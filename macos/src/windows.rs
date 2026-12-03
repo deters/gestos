@@ -55,6 +55,7 @@ extern "C" {
     fn CFGetTypeID(cf: CFTypeRef) -> usize;
     fn CFStringGetTypeID() -> usize;
     fn CFBooleanGetTypeID() -> usize;
+    fn CFNumberGetTypeID() -> usize;
     fn CFBooleanGetValue(boolean: CFTypeRef) -> u8;
     fn CFStringCreateWithCString(alloc: *const c_void, text: *const i8, encoding: u32) -> CFStringRef;
     fn CFStringGetCString(string: CFStringRef, buffer: *mut i8, size: isize, encoding: u32) -> u8;
@@ -264,9 +265,29 @@ impl Element {
 
     /// An app's windows.
     pub fn windows(&self) -> Vec<Element> {
-        let Some(array) = self.attribute("AXWindows") else { return Vec::new() };
+        self.elements("AXWindows")
+    }
+
+    /// The elements an attribute lists, like an element's children.
+    pub fn elements(&self, name: &str) -> Vec<Element> {
+        let Some(array) = self.attribute(name) else { return Vec::new() };
         let count = unsafe { CFArrayGetCount(array.0) };
         (0..count).map(|i| Element::retained(unsafe { CFArrayGetValueAtIndex(array.0, i) })).collect()
+    }
+
+    /// An attribute's text, or nothing.
+    pub fn string(&self, name: &str) -> String {
+        self.text(name)
+    }
+
+    /// An attribute's whole number, if it has one.
+    pub fn integer(&self, name: &str) -> Option<i64> {
+        let value = self.attribute(name)?;
+        if unsafe { CFGetTypeID(value.0) } != unsafe { CFNumberGetTypeID() } {
+            return None;
+        }
+        let mut number = 0i64;
+        (unsafe { CFNumberGetValue(value.0, CF_NUMBER_SINT64, &mut number as *mut _ as *mut c_void) } != 0).then_some(number)
     }
 
     /// Where the window is, and its size, from the top left of the main screen.

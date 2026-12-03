@@ -44,6 +44,9 @@ struct OptionShown: Decodable, Hashable {
     var category: String?
     var opensPage: Bool
     var apps: [String]
+    /// For one of an app's shortcuts, its keys, and how its row shows them.
+    var detail: String?
+    var keys: String?
 }
 
 /// A row: a gesture, which is its action with its drawing at the end, or an action without one
@@ -59,6 +62,8 @@ struct PageSection: Decodable {
     var heading: String?
     var rows: [PageRow]
     var apart: Bool
+    /// A heading of the app's own, like a menu's title.
+    var minor: Bool
 }
 
 struct PageContent: Decodable {
@@ -68,6 +73,7 @@ struct PageContent: Decodable {
     var sections: [PageSection]
     var empty: [String?]?
     var noMatch: String?
+    var note: String?
 }
 
 struct SavedAt: Decodable {
@@ -183,7 +189,8 @@ final class GesturesWindowModel: ObservableObject {
     /// the drawing, then the editor.
     func create(from option: OptionShown) {
         let draft = Draft.new(option: option, query: path.isEmpty ? search : "")
-        flow = option.key == "keypress" ? .shortcut(draft) : drawOrOpen(draft)
+        // One of an app's shortcuts has its keys already.
+        flow = option.key == "keypress" && option.detail == nil ? .shortcut(draft) : drawOrOpen(draft)
     }
 
     /// Draws the new gesture, unless its action already has one in the same apps, as an action has
@@ -497,6 +504,13 @@ struct PageView: View {
                             if route != nil {
                                 PageHeading(content: content)
                             }
+                            if let note = content.note {
+                                Text(note)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.bottom, 18)
+                            }
                             if let noMatch = content.noMatch {
                                 Text(noMatch)
                                     .foregroundStyle(.secondary)
@@ -504,7 +518,7 @@ struct PageView: View {
                                     .padding(.bottom, 8)
                             }
                             ForEach(Array(content.sections.enumerated()), id: \.offset) { _, section in
-                                BoxedList(heading: section.heading, items: section.rows) { row in
+                                BoxedList(heading: section.heading, minor: section.minor, items: section.rows) { row in
                                     if let gesture = row.gesture {
                                         GestureRow(gesture: gesture, inside: row.inside, selected: model.selected == gesture.name)
                                             .id(gesture.name)
@@ -526,7 +540,13 @@ struct PageView: View {
             }
             .onChange(of: model.revision) { _, _ in load(scroller) }
             .onChange(of: model.search) { _, _ in if route == nil { load(scroller) } }
-            .onAppear { load(scroller) }
+            .onAppear {
+                load(scroller)
+                // Its menus are read again if it's running, and the page follows once they are.
+                if case .app(let app) = route {
+                    app.withCString { gestos_read_app_shortcuts($0) }
+                }
+            }
         }
         .navigationTitle(content?.title ?? "Gestures")
     }
@@ -687,6 +707,9 @@ struct OptionRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if let keys = option.keys {
+                    Text(keys).foregroundStyle(.secondary)
+                }
                 if option.opensPage {
                     if option.count > 0 {
                         Text("\(option.count)").foregroundStyle(.secondary)

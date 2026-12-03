@@ -55,6 +55,10 @@ pub struct OptionShown {
     pub opens_page: bool,
     /// The apps a gesture made from it starts in, as on an app's page.
     pub apps: Vec<String>,
+    /// For one of an app's shortcuts, its keys, which a gesture made from it presses, and how
+    /// its row shows them.
+    pub detail: Option<String>,
+    pub keys: Option<String>,
 }
 
 fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &str) -> OptionShown {
@@ -76,6 +80,8 @@ fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &str) -> Opt
         category: None,
         opens_page: false,
         apps: Vec::new(),
+        detail: None,
+        keys: None,
     }
 }
 
@@ -89,6 +95,8 @@ fn category_shown(category: Category, count: usize) -> OptionShown {
         category: Some(category),
         opens_page: true,
         apps: Vec::new(),
+        detail: None,
+        keys: None,
     }
 }
 
@@ -104,6 +112,8 @@ fn app_shown(app: &str, name: String, gestures: &[Gesture]) -> OptionShown {
         category: None,
         opens_page: true,
         apps: Vec::new(),
+        detail: None,
+        keys: None,
     }
 }
 
@@ -281,6 +291,8 @@ pub struct Section {
     pub heading: Option<String>,
     pub rows: Vec<Row>,
     pub apart: bool,
+    /// A heading of the app's own, like a menu's title, smaller and dimmer than Gestos's.
+    pub minor: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -293,12 +305,14 @@ pub struct Page {
     pub empty: Option<(String, Option<String>)>,
     /// What a search that found no gestures says, above the actions it found.
     pub no_match: Option<String>,
+    /// A note under the page's heading, like how to list an app's shortcuts.
+    pub note: Option<String>,
 }
 
 impl Page {
     fn add(&mut self, heading: Option<String>, rows: Vec<Row>, apart: bool) {
         if !rows.is_empty() {
-            self.sections.push(Section { heading, rows, apart });
+            self.sections.push(Section { heading, rows, apart, minor: false });
         }
     }
 }
@@ -474,11 +488,47 @@ fn category_page(category: Category, gestures: &[Gesture], options: &[ActionOpti
     page
 }
 
-/// An app's page: what can be made inside it, a shortcut it has or an advanced action, each named
-/// for it, then the gestures made inside it.
+/// An app's page, as the Linux app's: the shortcuts in the app's menus, each menu under its title,
+/// each with its gesture's drawing if it has one, then a shortcut its menus don't list and an
+/// advanced action, each named for it, and the other gestures made inside it.
 fn app_page(app: &str, gestures: &[Gesture], options: &[ActionOption]) -> Page {
+    app_page_with(app, gestures, options, crate::menus::shortcuts_of(app))
+}
+
+/// An app's page, with the shortcuts read from its menus, or None if they never were.
+fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menus: Option<Vec<crate::menus::Section>>) -> Page {
     let name = catalog::app_name(app);
     let mut page = Page { title: Some(name.clone()), app: Some(app.to_string()), ..Page::default() };
+    let mut inside: Vec<Gesture> = gestures_inside(gestures, app).cloned().collect();
+    let custom = options.iter().find(|o| catalog::is_custom_shortcut(o));
+    match menus {
+        Some(menus) => {
+            for menu in menus {
+                let mut rows = Vec::new();
+                for shortcut in &menu.shortcuts {
+                    let its = take_gestures(&mut inside, |g| {
+                        matches!(g.actions.first(), Some(ActionType::Keypress(keys)) if catalog::same_keys(keys, &shortcut.keys))
+                    });
+                    if its.is_empty() {
+                        if let Some(custom) = custom {
+                            rows.push(Row::option(OptionShown {
+                                name: shortcut.title.clone(),
+                                apps: vec![app.to_string()],
+                                detail: Some(shortcut.keys.clone()),
+                                keys: crate::keycodes::label(&shortcut.keys),
+                                ..option_shown(custom, gestures, "")
+                            }));
+                        }
+                    }
+                    rows.extend(its.iter().map(|g| Row::gesture(g, options, false)));
+                }
+                if !rows.is_empty() {
+                    page.sections.push(Section { heading: Some(menu.title), rows, apart: false, minor: true });
+                }
+            }
+        }
+        None => page.note = Some(format!("Open {name} once to list the shortcuts in its menus here.")),
+    }
     let mut rows: Vec<Row> = options
         .iter()
         .filter(|o| catalog::is_custom_shortcut(o) || catalog::is_advanced(o))
@@ -490,7 +540,7 @@ fn app_page(app: &str, gestures: &[Gesture], options: &[ActionOption]) -> Page {
             })
         })
         .collect();
-    rows.extend(gestures_inside(gestures, app).map(|g| Row::gesture(g, options, false)));
+    rows.extend(inside.iter().map(|g| Row::gesture(g, options, false)));
     page.add(None, rows, true);
     page
 }
@@ -550,6 +600,17 @@ pub fn has_own_name(option: &ActionOption) -> bool {
 }
 
 /// The name a gesture gets from its action, as the Linux app's `get_default_gesture_name`.
+/// The name a gesture gets when it isn't given one: a shortcut made inside one app is named as the
+/// app's menus name it, as the Linux app names one after the app's own shortcut, and any other
+/// after its action.
+fn name_for(option: &ActionOption, detail: &str, apps: &[String]) -> String {
+    match apps {
+        [app] if catalog::is_custom_shortcut(option) && !detail.trim().is_empty() => crate::menus::title_for(app, detail.trim()),
+        _ => None,
+    }
+    .unwrap_or_else(|| default_name(option, detail))
+}
+
 pub fn default_name(option: &ActionOption, detail: &str) -> String {
     let detail = detail.trim();
     match &option.action {
@@ -663,7 +724,7 @@ pub fn save(edited: &Edited) -> Result<Saved, String> {
     let own_id = edited.id.as_deref();
     let typed = edited.name.trim();
     let name = if typed.is_empty() {
-        unique_name(&default_name(&option, &edited.detail), &config.gestures, own_id)
+        unique_name(&name_for(&option, &edited.detail, &edited.apps), &config.gestures, own_id)
     } else {
         if config.gestures.iter().any(|g| g.name == typed && Some(g.id.as_str()) != own_id) {
             return Err("Another gesture already has this name".to_string());
@@ -785,7 +846,7 @@ pub fn option_info(edited: &Edited) -> Result<OptionInfo, String> {
     };
     Ok(OptionInfo {
         own_name: has_own_name(&option),
-        default_name: default_name(&option, &edited.detail),
+        default_name: name_for(&option, &edited.detail, &edited.apps),
         detail,
         customizable: catalog::opened_app(&option.action).is_some(),
         // What it will do once filled in, as one waiting for its keys or steps does nothing yet.
@@ -888,6 +949,34 @@ mod tests {
         assert!(plain.keys.is_some());
         let named = shown(&made("Clear Log", ActionType::Keypress("Super+K".to_string()), &[]), &options);
         assert_eq!((named.keys, named.title.as_str()), (None, "Clear Log"));
+    }
+
+    #[test]
+    fn an_apps_menus_list_its_shortcuts_until_one_has_a_gesture() {
+        use crate::menus::{Section as Menu, Shortcut};
+        let options = catalog::options();
+        let menus = || {
+            Some(vec![Menu {
+                title: "File".to_string(),
+                shortcuts: vec![
+                    Shortcut { title: "New Tab".to_string(), keys: "Super+T".to_string() },
+                    Shortcut { title: "Close Tab".to_string(), keys: "Super+W".to_string() },
+                ],
+            }])
+        };
+        let page = app_page_with("com.apple.Safari", &[], &options, menus());
+        let file = &page.sections[0];
+        assert_eq!((file.heading.as_deref(), file.minor), (Some("File"), true));
+        let new_tab = file.rows[0].option.as_ref().unwrap();
+        assert_eq!((new_tab.name.as_str(), new_tab.detail.as_deref()), ("New Tab", Some("Super+T")));
+        assert_eq!(new_tab.apps, ["com.apple.Safari"]);
+
+        let made = made("New Tab", ActionType::Keypress("Super+T".to_string()), &["com.apple.Safari"]);
+        let page = app_page_with("com.apple.Safari", &[made], &options, menus());
+        assert!(page.sections[0].rows[0].gesture.is_some());
+        // It's on its shortcut's row, not again among the other gestures inside the app.
+        assert!(page.sections.iter().skip(1).all(|s| s.rows.iter().all(|r| r.gesture.is_none())));
+        assert!(app_page_with("com.apple.Safari", &[], &options, None).note.is_some());
     }
 
     #[test]

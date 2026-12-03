@@ -12,6 +12,7 @@ mod gestures;
 mod hotkey;
 mod housekeeping;
 mod keycodes;
+mod menus;
 mod mouse;
 mod trail;
 

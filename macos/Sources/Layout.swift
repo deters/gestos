@@ -61,13 +61,23 @@ struct RowDivider: View {
 /// A list of items in a box, under its heading, with a line between each.
 struct BoxedList<Item, Row: View>: View {
     let heading: String?
+    /// A heading of an app's own, like a menu's title: smaller and dimmer than Gestos's, as on
+    /// Linux.
+    var minor = false
     let items: [Item]
     @ViewBuilder let row: (Item) -> Row
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let heading {
-                Heading(heading)
+                if minor {
+                    Text(heading)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 6)
+                } else {
+                    Heading(heading)
+                }
             }
             Boxed {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in

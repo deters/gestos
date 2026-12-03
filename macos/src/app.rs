@@ -552,6 +552,22 @@ fn sync_observers(state: &mut State) {
     }
 }
 
+/// Reads the menus of the app in front, a moment after it comes to the front, for the shortcuts
+/// its page lists.
+fn read_front_menus() {
+    after(1.0, || {
+        let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication() else { return };
+        if let Some(app) = front.bundleIdentifier() {
+            crate::menus::refresh(front.processIdentifier(), app.to_string(), shortcuts_read);
+        }
+    });
+}
+
+/// Tells the windows an app's shortcuts were read, as its page lists them.
+pub fn shortcuts_read() {
+    with_state(|state| notify(state));
+}
+
 /// Tiles the windows on screen that aren't yet, in a moment, and again a little later, for apps
 /// that are slow to place theirs. A window its app opened at a size tiling gave one gets its own
 /// back, as a window opening does.
@@ -643,8 +659,12 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
             after(1.0, || with_state(sync_observers));
         });
         observe(NSWorkspaceDidTerminateApplicationNotification, || with_state(sync_observers));
-        // An app in front may have windows Gestos wasn't told about, as its first.
-        observe(objc2_app_kit::NSWorkspaceDidActivateApplicationNotification, adopt_soon);
+        // An app in front may have windows Gestos wasn't told about, as its first. Its menus
+        // are read again, for the shortcuts its page lists.
+        observe(objc2_app_kit::NSWorkspaceDidActivateApplicationNotification, || {
+            adopt_soon();
+            read_front_menus();
+        });
         observe(NSWorkspaceActiveSpaceDidChangeNotification, || {
             // A tiled Space gets the windows that came meanwhile, and one shown for the first time
             // is tiled, while tiling is automatic. The menu's tick follows the Space in front.

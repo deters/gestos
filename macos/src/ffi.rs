@@ -133,6 +133,15 @@ pub extern "C" fn gestos_page(json: *const c_char) -> *mut c_char {
     answer(read::<crate::editing::PageRequest>(json).and_then(|request| crate::editing::page(&request)))
 }
 
+/// Reads an app's menus again, if it's running, as its page is shown. The windows are told once
+/// they're read, if they changed.
+#[no_mangle]
+pub extern "C" fn gestos_read_app_shortcuts(app: *const c_char) {
+    if let Some(app) = given(app) {
+        crate::menus::refresh_app(&app, crate::app::shortcuts_read);
+    }
+}
+
 /// The gesture an action already has in the same apps, which a new one for it opens instead, or
 /// null.
 #[no_mangle]

@@ -24,7 +24,8 @@ struct Draft: Encodable, Equatable {
     }
 
     static func new(option: OptionShown, query: String) -> Draft {
-        var draft = Draft(option: option.key, apps: option.apps, madeOnMainPage: GesturesWindowModel.shared.path.isEmpty)
+        var draft = Draft(option: option.key, detail: option.detail ?? "", apps: option.apps,
+                          madeOnMainPage: GesturesWindowModel.shared.path.isEmpty)
         // An advanced action or a custom shortcut made from a search is named after it.
         let info = draft.info
         if info?.ownName == true, let name = nameFromSearch(query, actionName: info?.name ?? "") {
