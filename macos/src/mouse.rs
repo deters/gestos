@@ -120,6 +120,10 @@ static DRAW_BUTTON: AtomicI32 = AtomicI32::new(3);
 static OVERVIEW_CLICK: AtomicBool = AtomicBool::new(false);
 /// A left click taken for the overview, whose release is taken too, and the right button's.
 static CHORD_TAKEN: AtomicBool = AtomicBool::new(false);
+/// Whether the left button's release after both buttons were pressed still goes nowhere. It's
+/// apart from the right one's, as either can come up first, and a release reaching the overview
+/// would click in it, which closes it.
+static CHORD_LEFT_UP_TAKEN: AtomicBool = AtomicBool::new(false);
 /// Whether drawing with the mouse is held back: mouse gestures are off, or gestures are disabled in
 /// the app in front. The button then does what it does without Gestos.
 static HELD_BACK: AtomicBool = AtomicBool::new(false);
@@ -212,16 +216,17 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
     let Ok(mut tap) = TAP.lock() else { return event };
     let at = unsafe { CGEventGetLocation(event) };
     let button = mac_button(DRAW_BUTTON.load(Ordering::Relaxed));
-    // The left button, clicked while the right one draws, shows the overview, as on Linux. Its
-    // release, and the right button's after it, go nowhere.
+    // The left button, clicked while the right one draws, shows the overview, as on Linux. Both
+    // buttons' releases go nowhere, whichever comes first.
     if kind == LEFT_MOUSE_DOWN || kind == LEFT_MOUSE_UP {
         if kind == LEFT_MOUSE_DOWN && tap.is_some() && button == 1 && OVERVIEW_CLICK.load(Ordering::Relaxed) {
             *tap = None;
             CHORD_TAKEN.store(true, Ordering::Relaxed);
+            CHORD_LEFT_UP_TAKEN.store(true, Ordering::Relaxed);
             crate::app::hand_over(Drawing::Chord);
             return ptr::null_mut();
         }
-        if kind == LEFT_MOUSE_UP && CHORD_TAKEN.load(Ordering::Relaxed) {
+        if kind == LEFT_MOUSE_UP && CHORD_LEFT_UP_TAKEN.swap(false, Ordering::Relaxed) {
             return ptr::null_mut();
         }
         return event;
