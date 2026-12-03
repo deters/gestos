@@ -56,7 +56,7 @@ struct State {
     choose: Option<extern "C" fn(*const std::ffi::c_char)>,
     /// The window the trackpad moves while it's pressed down: it, where it was, and where the
     /// pointer was, all from the top left of the main screen.
-    moving: Option<(windows::Element, (f64, f64), (f64, f64))>,
+    moving: Option<(Win, (f64, f64), (f64, f64))>,
     /// The gestures offered to choose from, and the app they'd run in.
     choosing: Option<(Vec<crate::config::Gesture>, Option<String>)>,
     // Kept so they stay registered while the app runs.
@@ -556,7 +556,8 @@ fn start_moving(state: &mut State) {
         println!("gestos: There's no window under the pointer to move.");
         return;
     };
-    if window.is_full_screen() || window.pid() == std::process::id() as i32 {
+    if window.is_full_screen() {
+        println!("gestos: Window {} is full screen, so it isn't moved.", window.window_id().unwrap_or(0));
         return;
     }
     let Some(frame) = window.frame() else { return };

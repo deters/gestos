@@ -88,7 +88,6 @@ extern "C" {
     fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
     fn AXUIElementPerformAction(element: AXUIElementRef, action: CFStringRef) -> AXError;
-    fn AXUIElementCopyElementAtPosition(app: AXUIElementRef, x: f32, y: f32, element: *mut AXUIElementRef) -> AXError;
     fn AXUIElementGetTypeID() -> usize;
     fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: *mut CFTypeRef) -> AXError;
     fn AXUIElementSetAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: CFTypeRef) -> AXError;
@@ -390,19 +389,17 @@ pub fn focused_window() -> Option<Element> {
     system.child("AXFocusedApplication")?.child("AXFocusedWindow")
 }
 
-/// The window under a point, from the top left of the main screen, as Accessibility finds it.
-pub fn window_at(x: f64, y: f64) -> Option<Element> {
-    let system = Element(unsafe { AXUIElementCreateSystemWide() });
-    unsafe { AXUIElementSetMessagingTimeout(system.0, 1.0) };
-    let mut found: AXUIElementRef = ptr::null();
-    if unsafe { AXUIElementCopyElementAtPosition(system.0, x as f32, y as f32, &mut found) } != AX_SUCCESS || found.is_null() {
-        return None;
+/// The window on top under a point, from the top left of the main screen, as the window server
+/// has them, in front or not: one of Gestos's own, or another app's, as Accessibility has it.
+pub fn window_at(x: f64, y: f64) -> Option<Win> {
+    let found = on_screen().into_iter().find(|window| {
+        let f = window.frame;
+        x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height
+    })?;
+    if found.pid == std::process::id() as i32 {
+        return own_window(found.id);
     }
-    let element = Element(found);
-    if element.string("AXRole") == "AXWindow" {
-        return Some(element);
-    }
-    element.child("AXWindow")
+    Element::app(found.pid).windows().into_iter().find(|window| window.window_id() == Some(found.id)).map(Win::Ax)
 }
 
 /// The text selected where the keyboard is, in any app, as Accessibility knows it, or nothing.
@@ -430,6 +427,8 @@ pub fn active_space() -> SpaceId {
 pub struct OnScreen {
     pub id: WindowId,
     pub pid: i32,
+    /// Where it is, from the top left of the main screen.
+    pub frame: Rect,
 }
 
 fn number(dict: CFDictionaryRef, key: &str) -> Option<i64> {
@@ -472,6 +471,7 @@ pub fn on_screen() -> Vec<OnScreen> {
             Some(OnScreen {
                 id: number(info, "kCGWindowNumber")? as WindowId,
                 pid: number(info, "kCGWindowOwnerPID")? as i32,
+                frame: Rect::new(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height),
             })
         })
         .collect()
@@ -660,6 +660,14 @@ impl Win {
                 window.setFrame_display(frame, true);
                 true
             }
+        }
+    }
+
+    /// Moves it, keeping its size: its top left to a point from the top left of the main screen.
+    pub fn move_to(&self, x: f64, y: f64) -> bool {
+        match self {
+            Win::Ax(element) => element.move_to(x, y),
+            Win::Own(_) => self.frame().is_some_and(|f| self.set_frame(Rect::new(x, y, f.width, f.height))),
         }
     }
 
