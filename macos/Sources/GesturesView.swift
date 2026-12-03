@@ -206,8 +206,13 @@ enum Route: Hashable {
 final class GesturesWindowModel: ObservableObject {
     static let shared = GesturesWindowModel()
 
-    @Published var path: [Route] = []
+    /// The pages open, each with its own search, which starts empty on every page opened.
+    @Published var path: [Route] = [] {
+        didSet { if path != oldValue { pageSearch = "" } }
+    }
     @Published var search = ""
+    /// The search of the category's or app's page in front.
+    @Published var pageSearch = ""
     /// Raised whenever gestures change, so every page reads itself again.
     @Published private(set) var revision = 0
     @Published var flow: Flow?
@@ -354,11 +359,14 @@ struct GesturesView: View {
     var body: some View {
         NavigationStack(path: $model.path) {
             PageView(route: nil)
-                // The main page's search, as on Linux, where typing on another page goes to it.
+                // The main page's search, as on Linux.
                 .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
                 .navigationSubtitle(status)
                 .navigationDestination(for: Route.self) { route in
                     PageView(route: route)
+                        // A category's or an app's page has its own search, which only looks in
+                        // that page.
+                        .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
                         .navigationSubtitle(status)
                         // The window's own back button is the one, as on Linux.
                         .navigationBarBackButtonHidden(true)
@@ -419,10 +427,7 @@ struct GesturesView: View {
         } message: {
             Text(model.problem ?? "")
         }
-        .onChange(of: model.search) { _, search in
-            // Typing searches the main page, as on Linux.
-            if !search.isEmpty && !model.path.isEmpty { model.path = [] }
-        }
+
         .frame(minWidth: 480, minHeight: 480)
         .onAppear {
             InstalledApps.share()
@@ -437,8 +442,8 @@ struct GesturesView: View {
 }
 
 /// The Gestures window's keys, as the Linux app's: Back with Escape, ⌘[ (the Mac's Back, where
-/// Linux has Alt+Left) or the mouse's back button; ⌘F for the search, and typing anywhere on the
-/// main page goes to it; ⌘? for the Keyboard Shortcuts window; ⌘W closes a Gestos window. Gestos
+/// Linux has Alt+Left) or the mouse's back button; ⌘F for the search of the page in front, and typing
+/// on a page goes to it; ⌘? for the Keyboard Shortcuts window; ⌘W closes a Gestos window. Gestos
 /// has no menu bar of its own, which would give it these otherwise.
 enum WindowKeys {
     private static var monitor: Any?
@@ -476,9 +481,9 @@ enum WindowKeys {
         default:
             break
         }
-        // Typing on the main page goes to its search, unless something else takes text.
+        // Typing goes to the search of the page in front, unless something else takes text.
         let typing = window.firstResponder is NSText || window.firstResponder is NSTextView
-        if model.path.isEmpty, !typing, mods.subtracting(.shift).isEmpty,
+        if !typing, mods.subtracting(.shift).isEmpty,
            let characters = event.characters, let first = characters.unicodeScalars.first,
            !CharacterSet.controlCharacters.contains(first), first.value < 0xF700 {
             focusSearch(in: window, typing: characters)
@@ -496,8 +501,9 @@ enum WindowKeys {
 
     private static func focusSearch(in window: NSWindow, typing: String?) {
         let model = GesturesWindowModel.shared
-        if !model.path.isEmpty { model.path = [] }
-        if let typing { model.search += typing }
+        if let typing {
+            if model.path.isEmpty { model.search += typing } else { model.pageSearch += typing }
+        }
         DispatchQueue.main.async {
             guard let item = window.toolbar?.items.compactMap({ $0 as? NSSearchToolbarItem }).first else { return }
             window.makeFirstResponder(item.searchField)
@@ -649,6 +655,7 @@ struct PageView: View {
             }
             .onChange(of: model.revision) { _, _ in load(scroller) }
             .onChange(of: model.search) { _, _ in if route == nil { load(scroller) } }
+            .onChange(of: model.pageSearch) { _, _ in if route != nil { load(scroller) } }
             .onAppear {
                 load(scroller)
                 // Its menus are read again if it's running, and the page follows once they are.
@@ -663,8 +670,8 @@ struct PageView: View {
     private func load(_ scroller: ScrollViewProxy) {
         let request: PageRequest
         switch route {
-        case .category(let category): request = PageRequest(category: category, query: "")
-        case .app(let app): request = PageRequest(app: app, query: "")
+        case .category(let category): request = PageRequest(category: category, query: model.pageSearch)
+        case .app(let app): request = PageRequest(app: app, query: model.pageSearch)
         case nil: request = PageRequest(query: model.search)
         }
         // Read after the page is laid out, as changing a list while it is isn't allowed.

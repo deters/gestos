@@ -368,10 +368,10 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
     let gestures: Vec<Gesture> = config.gestures.iter().filter(|g| !g.is_deleted).cloned().collect();
     let options = catalog::options();
     if let Some(app) = &request.app {
-        return Ok(app_page(app, &gestures, &options));
+        return Ok(searched(app_page(app, &gestures, &options), &request.query));
     }
     if let Some(category) = request.category {
-        return Ok(category_page(category, &gestures, &options, &config.gestures_paused));
+        return Ok(searched(category_page(category, &gestures, &options, &config.gestures_paused), &request.query));
     }
 
     let query = request.query.trim();
@@ -443,6 +443,28 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
         });
     }
     Ok(page)
+}
+
+/// A category's or an app's page with only the rows that match its own search, under their
+/// headings. The row that reads an app's menus is left out while searching.
+fn searched(mut page: Page, query: &str) -> Page {
+    let query = query.trim();
+    if query.is_empty() {
+        return page;
+    }
+    let matches = |row: &Row| match (&row.gesture, &row.option) {
+        (Some(gesture), _) => catalog::search_matches(&gesture.title, query) || catalog::search_matches(&gesture.description, query),
+        (None, Some(option)) => catalog::search_matches(&option.name, query),
+        _ => false,
+    };
+    for section in &mut page.sections {
+        section.rows.retain(|row| matches(row));
+    }
+    page.sections.retain(|section| !section.rows.is_empty());
+    if page.sections.is_empty() {
+        page.empty = Some(("Nothing Found".to_string(), Some("Try different words.".to_string())));
+    }
+    page
 }
 
 /// A category's page: each action, with its gesture's drawing if it has one, in the order they're
