@@ -596,27 +596,34 @@ struct MenusRow: View {
     let read: Bool
     @ObservedObject private var model = GesturesWindowModel.shared
     @State private var reading = false
+    /// Whether the app runs, which says whether choosing the row opens it. Followed as apps open
+    /// and quit.
+    @State private var running = false
 
-    private var running: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: app).isEmpty
+    private func checkRunning() {
+        running = !NSRunningApplication.runningApplications(withBundleIdentifier: app).isEmpty
+    }
+
+    /// Says plainly when choosing it opens the app, as that's more than reading.
+    private var title: String {
+        if !running { return "Open \(name) and Read Its Menus" }
+        return read ? "Read Shortcuts from Menus Again" : "Read Shortcuts from Menus"
     }
 
     private var subtitle: String {
-        switch (running, read) {
-        case (true, _): return "From the menus of \(name), which is open"
-        case (false, true): return "Opens \(name), as its menus only exist while it's open"
-        case (false, false): return "Opens \(name), to list the shortcuts in its menus here"
-        }
+        running
+            ? "From the menus of \(name), which is open"
+            : "\(name) opens behind this window, as its menus only exist while it's open"
     }
 
     var body: some View {
         Button(action: readMenus) {
             HStack(spacing: 12) {
-                Image(systemName: "arrow.clockwise")
+                Image(systemName: running ? "arrow.clockwise" : "arrow.up.forward.app")
                     .frame(width: 16)
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(read ? "Read Shortcuts from Menus Again" : "Read Shortcuts from Menus")
+                    Text(title)
                     Text(subtitle)
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -634,6 +641,9 @@ struct MenusRow: View {
         .disabled(reading)
         // The page shows what was read, which ends the reading.
         .onChange(of: model.revision) { _, _ in reading = false }
+        .onAppear(perform: checkRunning)
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in checkRunning() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in checkRunning() }
     }
 
     private func readMenus() {
