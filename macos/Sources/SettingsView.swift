@@ -18,6 +18,8 @@ struct SettingsView: View {
     @State private var contentHeight: CGFloat = 600
     /// The apps gestures are disabled in while they're in front.
     @State private var pausedApps: [String] = []
+    /// Whether the report was just copied, which the button says for a moment.
+    @State private var copied = false
 
     var body: some View {
         ScrollView {
@@ -246,7 +248,12 @@ struct SettingsView: View {
             Heading("Troubleshooting")
             Boxed {
                 SettingsRow(title: "Debugging Information", subtitle: "Details about your setup for a bug report") {
-                    Button("Create Report", action: createReport)
+                    // Says so on the button for a moment, as copying shows nothing else.
+                    Button(copied ? "Copied" : "Copy", action: copyReport)
+                }
+                RowDivider()
+                SettingsRow(title: "Report a Problem", subtitle: "Open a new issue on GitHub, and paste the debugging information in it") {
+                    Button("Open GitHub", action: openNewIssue)
                 }
             }
         }
@@ -324,13 +331,27 @@ struct SettingsView: View {
         GesturesWindowModel.shared.changed()
     }
 
-    /// Saves the report and opens it in the app for text files, as Linux does.
-    private func createReport() {
-        switch answer(gestos_save_report(), as: String.self) {
-        case .success(let path):
-            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    /// Copies the report, to paste in a new issue, as Linux does.
+    private func copyReport() {
+        switch answer(gestos_report(), as: String.self) {
+        case .success(let report):
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(report, forType: .string)
+            copied = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
         case .failure(let problem):
             failure = problem
+        }
+    }
+
+    /// Opens a new issue for Gestos, with Linux's template, which says where the report goes, as
+    /// it's too long for the link.
+    private func openNewIssue() {
+        let template = "**What happened**\n\n\n**What you expected**\n\n\n**Debugging information**\n\n<details>\n\n```\nPaste the debugging information here: \"Copy\" in Gestos's Settings copies it.\n```\n\n</details>\n"
+        var link = URLComponents(string: "https://github.com/deters/gestos/issues/new")
+        link?.queryItems = [URLQueryItem(name: "body", value: template)]
+        if let url = link?.url {
+            NSWorkspace.shared.open(url)
         }
     }
 

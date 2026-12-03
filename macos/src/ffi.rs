@@ -286,10 +286,10 @@ pub extern "C" fn gestos_remove_all_gestures() -> *mut c_char {
     answer(crate::housekeeping::remove_all().map(|()| true))
 }
 
-/// Saves the debugging report, and answers with where it is.
+/// The debugging report, to copy and paste in an issue.
 #[no_mangle]
-pub extern "C" fn gestos_save_report() -> *mut c_char {
-    answer(app::save_report().map(|path| path.display().to_string()))
+pub extern "C" fn gestos_report() -> *mut c_char {
+    answer(app::report())
 }
 
 /// What macOS does itself with that many fingers on the trackpad, as JSON.

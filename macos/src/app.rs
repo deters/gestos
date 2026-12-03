@@ -306,7 +306,7 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
 }
 
 /// Saves the debugging report, and gives back where it is.
-pub fn save_report() -> Result<std::path::PathBuf, String> {
+pub fn report() -> Result<String, String> {
     let mut report = None;
     with_state(|state| {
         let app = NSWorkspace::sharedWorkspace()
@@ -315,7 +315,7 @@ pub fn save_report() -> Result<std::path::PathBuf, String> {
             .map(|id| id.to_string());
         report = Some(crate::housekeeping::ReportState { tapping: state.tapping, tiling: state.tiler.is_tiled_here(), trusted: state.trusted, app });
     });
-    crate::housekeeping::save_report(&report.ok_or("Gestos hasn't started")?)
+    Ok(crate::housekeeping::report(&report.ok_or("Gestos hasn't started")?))
 }
 
 /// Tiles every Space, or only those chosen, as the setting says. Needs the permission, as

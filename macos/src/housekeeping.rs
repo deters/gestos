@@ -3,7 +3,7 @@
 
 use crate::config::{ActionType, Configuration};
 use std::fmt::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// What a file to import would do: the commands its gestures run, shown before it replaces the
 /// gestures, as a file from someone else can run anything as this user.
@@ -182,15 +182,6 @@ pub struct ReportState {
     pub app: Option<String>,
 }
 
-/// Saves the report beside the log, where it's opened from.
-pub fn save_report(state: &ReportState) -> Result<PathBuf, String> {
-    let path = crate::log_path().with_file_name("Gestos Debugging Information.txt");
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, report(state)).map_err(|e| format!("Could not save the debugging information: {e}"))?;
-    Ok(path)
-}
 
 #[cfg(test)]
 mod tests {
