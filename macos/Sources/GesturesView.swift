@@ -56,6 +56,8 @@ struct PageRow: Decodable {
     /// The apps a gesture works in, named after its title, on the main page.
     var inside: String?
     var option: OptionShown?
+    /// The row that reads the app's menus again, on an app's page.
+    var readsMenus: Bool
 }
 
 struct PageSection: Decodable {
@@ -505,12 +507,6 @@ struct PageView: View {
                             if route != nil {
                                 PageHeading(content: content)
                             }
-                            if let menusRead = content.menusRead, case .app(let app) = route {
-                                Boxed {
-                                    MenusRow(app: app, name: content.title ?? "", read: menusRead)
-                                }
-                                .padding(.bottom, 24)
-                            }
                             if let noMatch = content.noMatch {
                                 Text(noMatch)
                                     .foregroundStyle(.secondary)
@@ -524,6 +520,8 @@ struct PageView: View {
                                             .id(gesture.name)
                                     } else if let option = row.option {
                                         OptionRow(option: option, apart: section.apart) { open(option) }
+                                    } else if row.readsMenus, case .app(let app) = route {
+                                        MenusRow(app: app, name: content.title ?? "", read: content.menusRead == true)
                                     }
                                 }
                                 .padding(.bottom, section.apart ? 16 : 24)

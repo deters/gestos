@@ -272,12 +272,14 @@ pub struct Row {
     /// The apps a gesture works in, named after its title, on the main page.
     pub inside: Option<String>,
     pub option: Option<OptionShown>,
+    /// The row that reads the app's menus again, on an app's page.
+    pub reads_menus: bool,
 }
 
 impl Row {
     fn gesture(gesture: &Gesture, options: &[ActionOption], show_apps: bool) -> Row {
         let inside = (show_apps && !gesture.apps.is_empty()).then(|| apps_named(&gesture.apps));
-        Row { gesture: Some(shown(gesture, options)), inside, option: None }
+        Row { gesture: Some(shown(gesture, options)), inside, ..Row::default() }
     }
 
     fn option(option: OptionShown) -> Row {
@@ -502,6 +504,12 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
     let mut inside: Vec<Gesture> = gestures_inside(gestures, app).cloned().collect();
     let custom = options.iter().find(|o| catalog::is_custom_shortcut(o));
     page.menus_read = Some(menus.is_some());
+    let reads_menus = Row { reads_menus: true, ..Row::default() };
+    // Until they're read, reading them is what the page is for, so it comes first. Then it's one
+    // more thing to do on the page, with the others.
+    if menus.is_none() {
+        page.add(None, vec![reads_menus.clone()], false);
+    }
     match menus {
         Some(menus) => {
             for menu in menus {
@@ -530,6 +538,7 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
         }
         None => {}
     }
+    let read = page.menus_read == Some(true);
     let mut rows: Vec<Row> = options
         .iter()
         .filter(|o| catalog::is_custom_shortcut(o) || catalog::is_advanced(o))
@@ -541,6 +550,9 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
             })
         })
         .collect();
+    if read {
+        rows.push(reads_menus);
+    }
     rows.extend(inside.iter().map(|g| Row::gesture(g, options, false)));
     page.add(None, rows, true);
     page
@@ -917,9 +929,8 @@ mod tests {
         let options = catalog::options();
         let inside = made("New Tab", ActionType::Keypress("Super+T".to_string()), &["com.apple.Safari"]);
         assert_eq!(catalog::gesture_category(&inside, &options), Some(Category::InsideApps));
-        let page = app_page("com.apple.Safari", &[inside.clone()], &options);
-        assert_eq!(page.sections.len(), 1);
-        assert!(page.sections[0].rows.iter().any(|row| row.gesture.as_ref().is_some_and(|g| g.id == inside.id)));
+        let page = app_page_with("com.apple.Safari", &[inside.clone()], &options, None);
+        assert!(page.sections.iter().flat_map(|s| &s.rows).any(|row| row.gesture.as_ref().is_some_and(|g| g.id == inside.id)));
         // Not on its action's category's page.
         let shortcuts = category_page(Category::KeyboardShortcuts, &[inside], &options);
         assert!(!titles(&shortcuts).iter().any(|title| title.starts_with("gesture")));
@@ -977,7 +988,12 @@ mod tests {
         assert!(page.sections[0].rows[0].gesture.is_some());
         // It's on its shortcut's row, not again among the other gestures inside the app.
         assert!(page.sections.iter().skip(1).all(|s| s.rows.iter().all(|r| r.gesture.is_none())));
-        assert_eq!(app_page_with("com.apple.Safari", &[], &options, None).menus_read, Some(false));
+        // Reading them comes first until they're read, then with the other things to do.
+        let unread = app_page_with("com.apple.Safari", &[], &options, None);
+        assert!(unread.sections[0].rows[0].reads_menus);
+        let read = app_page_with("com.apple.Safari", &[], &options, menus());
+        assert!(!read.sections[0].rows[0].reads_menus);
+        assert!(read.sections.last().unwrap().rows.iter().any(|row| row.reads_menus));
     }
 
     #[test]
