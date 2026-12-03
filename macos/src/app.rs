@@ -197,6 +197,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
         hold_back(state);
         register_shortcut(state, &settings.tile_shortcut);
         crate::trackpad::set_fingers(settings.trackpad_fingers);
+        crate::trackpad::set_moving(settings.move_windows_with_four_fingers);
         let trackpads = crate::trackpad::start();
         println!("gestos: Trackpads that can draw gestures: {trackpads}.");
         sync_observers(state);
@@ -257,6 +258,8 @@ pub struct SettingsView {
     #[serde(default)]
     pub trackpad_fingers: u8,
     #[serde(default)]
+    pub move_windows_with_four_fingers: bool,
+    #[serde(default)]
     pub shortcut_label: String,
     #[serde(flatten)]
     pub gestures: crate::gestures::GestureOptions,
@@ -271,6 +274,7 @@ pub fn settings_view() -> SettingsView {
         window_gap: settings.window_gap,
         tile_automatically: settings.tile_automatically,
         trackpad_fingers: settings.trackpad_fingers,
+        move_windows_with_four_fingers: settings.move_windows_with_four_fingers,
         tile_shortcut: settings.tile_shortcut,
         gestures: gestures.unwrap_or_else(|| crate::gestures::Gestures::new().options()),
     }
@@ -285,10 +289,12 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
         tile_shortcut: view.tile_shortcut.clone(),
         tile_automatically: view.tile_automatically,
         trackpad_fingers: view.trackpad_fingers,
+        move_windows_with_four_fingers: view.move_windows_with_four_fingers,
         // Not one of the window's settings; it's kept as it is.
         gestures_stopped: settings::load().gestures_stopped,
     };
     crate::trackpad::set_fingers(saved.trackpad_fingers);
+    crate::trackpad::set_moving(saved.move_windows_with_four_fingers);
     settings::save(&saved).map_err(|e| format!("Couldn't save the settings: {e}"))?;
     let mut result = Ok(());
     with_state(|state| {

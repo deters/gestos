@@ -22,9 +22,13 @@ fn file_text(settings: &Settings) -> String {
          # How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.\n\
          trackpad_fingers: {}\n\
          \n\
+         # Whether four fingers move the window under the pointer, while three draw gestures.\n\
+         move_windows_with_four_fingers: {}\n\
+         \n\
          # Whether mouse gestures are off, so the mouse works as without Gestos.\n\
          gestures_stopped: {}\n",
-        settings.window_gap, settings.tile_shortcut, settings.tile_automatically, settings.trackpad_fingers, settings.gestures_stopped
+        settings.window_gap, settings.tile_shortcut, settings.tile_automatically, settings.trackpad_fingers,
+        settings.move_windows_with_four_fingers, settings.gestures_stopped
     )
 }
 
@@ -47,6 +51,8 @@ pub struct Settings {
     pub tile_automatically: bool,
     /// How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.
     pub trackpad_fingers: u8,
+    /// Whether four fingers move the window under the pointer, while three draw gestures.
+    pub move_windows_with_four_fingers: bool,
     /// Whether the user turned mouse gestures off, with "Off" in "Mouse Gestures".
     pub gestures_stopped: bool,
 }
@@ -58,6 +64,7 @@ impl Default for Settings {
             tile_shortcut: "Control+Alt+T".to_string(),
             tile_automatically: false,
             trackpad_fingers: 0,
+            move_windows_with_four_fingers: false,
             gestures_stopped: false,
         }
     }
@@ -125,7 +132,8 @@ mod tests {
             window_gap: 0,
             tile_shortcut: "Super+Shift+F5".to_string(),
             tile_automatically: true,
-            trackpad_fingers: 4,
+            trackpad_fingers: 3,
+            move_windows_with_four_fingers: true,
             gestures_stopped: true,
         };
         assert_eq!(parse(&file_text(&changed)).unwrap(), changed);

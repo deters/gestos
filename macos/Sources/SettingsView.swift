@@ -71,6 +71,7 @@ struct SettingsView: View {
             readTrackpad()
         }
         .onChange(of: model.settings.trackpadFingers) { _, _ in readTrackpad() }
+        .onChange(of: model.settings.moveWindowsWithFourFingers) { _, _ in readTrackpad() }
         .alert(confirming?.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { confirmation in
             Button("Cancel", role: .cancel) { confirming = nil }
             switch confirmation {
@@ -129,6 +130,12 @@ struct SettingsView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                RowDivider()
+                SettingsRow(title: "Move Windows With Four Fingers") {
+                    RowSwitch(label: "Move Windows With Four Fingers", isOn: setting(\.moveWindowsWithFourFingers))
+                }
+                // Four fingers are free to move windows only while three draw gestures.
+                .disabled(model.settings.trackpadFingers != 3)
                 if model.settings.trackpadFingers != 0 && !(trackpadConflicts.isEmpty && movingConflicts.isEmpty) {
                     TrackpadNote(fingers: model.settings.trackpadFingers, conflicts: trackpadConflicts, moving: movingConflicts)
                         .padding(.horizontal, 12)
@@ -264,7 +271,7 @@ struct SettingsView: View {
     private func readTrackpad() {
         let fingers = UInt8(clamping: model.settings.trackpadFingers)
         trackpadConflicts = (try? answer(gestos_trackpad_conflicts(fingers), as: [TrackpadConflict].self).get()) ?? []
-        movingConflicts = fingers == 3
+        movingConflicts = fingers == 3 && model.settings.moveWindowsWithFourFingers
             ? (try? answer(gestos_trackpad_conflicts(4), as: [TrackpadConflict].self).get()) ?? []
             : []
     }

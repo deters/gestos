@@ -290,10 +290,17 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
 /// How many fingers move windows: four, while three draw gestures. While four draw them, none do.
 pub const MOVING_FINGERS: usize = 4;
 
-/// Whether this many fingers move the window under the pointer, while gestures are drawn with
-/// `wanted`, and aren't disabled in the app in front.
+/// Whether four fingers move windows, as Settings has it.
+static MOVING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_moving(moving: bool) {
+    MOVING.store(moving, Ordering::Relaxed);
+}
+
+/// Whether this many fingers move the window under the pointer: it's on in Settings, gestures are
+/// drawn with three, and they aren't disabled in the app in front.
 fn moves_windows(touching: usize, wanted: usize) -> bool {
-    wanted == 3 && touching == MOVING_FINGERS && !crate::mouse::paused_here()
+    MOVING.load(Ordering::Relaxed) && wanted == 3 && touching == MOVING_FINGERS && !crate::mouse::paused_here()
 }
 
 /// The fingers start moving the window under the pointer, from where their middle is.
