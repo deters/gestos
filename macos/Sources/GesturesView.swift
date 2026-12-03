@@ -131,8 +131,7 @@ enum InstalledApps {
         // folder of the one in a folder of its own.
         var names: [String: Int] = [:]
         func add(_ url: URL, from folder: String?) {
-            guard let id = Bundle(url: url)?.bundleIdentifier, found[id] == nil,
-                  id != Bundle.main.bundleIdentifier else { return }
+            guard let id = Bundle(url: url)?.bundleIdentifier, found[id] == nil else { return }
             var name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
             if let folder { name += "\u{0}" + folder }
             found[id] = name
