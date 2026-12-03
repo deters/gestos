@@ -257,10 +257,16 @@ pub fn draw_gesture_path(
     }
     cr.stroke().unwrap();
 
-    // Draw end indicator (arrowhead pointing in the direction of the last segment)
+    // The arrowhead, pointing from the last point a few pixels back from the end, as the last
+    // points are often on top of each other where the drawing stopped. Only a drawing that never
+    // moved that far has a dot.
     if points.len() >= 2 {
         let end = points.last().unwrap();
-        let prev = &points[points.len() - 2];
+        let prev = points
+            .iter()
+            .rev()
+            .find(|point| ((point.x - end.x).powi(2) + (point.y - end.y).powi(2)).sqrt() >= 3.0 / scale)
+            .unwrap_or(end);
 
         let dy = end.y - prev.y;
         let dx = end.x - prev.x;

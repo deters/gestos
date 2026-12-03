@@ -954,8 +954,11 @@ struct GestureShape: View {
             }
             context.stroke(line, with: .color(ink), style: StrokeStyle(lineWidth: 4 * thin, lineCap: .round, lineJoin: .round))
 
-            // The arrowhead, along the last piece drawn, or a dot where that has no length.
-            let end = place(path[path.count - 1]), before = place(path[path.count - 2])
+            // The arrowhead, pointing from the last point a few pixels back from the end, as the
+            // last points are often on top of each other where the drawing stopped. Only a drawing
+            // that never moved that far has a dot.
+            let end = place(path[path.count - 1])
+            let before = path.reversed().map(place).first { hypot($0.x - end.x, $0.y - end.y) >= 3 } ?? end
             let (dx, dy) = (end.x - before.x, end.y - before.y)
             if (dx * dx + dy * dy).squareRoot() > 0.001 {
                 let angle = atan2(dy, dx)
