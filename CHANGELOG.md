@@ -10,7 +10,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- New category "Actions inside Apps": lists every app by name, each opening a page of what can be done inside it.
+- New category "Actions inside Apps": lists every app, like "Actions inside Files", each opening a page of what can be done inside it.
 - Searching for an app on the main page now also offers "Actions inside" and its name, like "Actions inside Files", which opens that app's page.
 - New row "Shortcuts in Apps" on the "Keyboard Shortcuts" page: opens the list of apps, where each app's page has its own shortcuts.
 - New option "Report a Problem" in Settings, under "Troubleshooting". Its button "Open GitHub" opens a new issue for Gestos in your browser, where you can paste the debugging information.

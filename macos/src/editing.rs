@@ -451,7 +451,10 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
 fn category_page(category: Category, gestures: &[Gesture], options: &[ActionOption], paused: &[String]) -> Page {
     let mut page = Page { title: Some(category.name().to_string()), symbol: Some(category.symbol()), ..Page::default() };
     if category == Category::InsideApps {
-        let rows = catalog::installed_apps().into_iter().map(|(app, name)| Row::option(app_shown(&app, name, gestures, paused))).collect();
+        let rows = catalog::installed_apps()
+            .into_iter()
+            .map(|(app, name)| Row::option(app_shown(&app, format!("Actions inside {name}"), gestures, paused)))
+            .collect();
         page.add(None, rows, false);
         return page;
     }

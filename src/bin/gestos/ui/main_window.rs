@@ -611,8 +611,8 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
     if category == Category::InsideApps {
         // Every app, those Gestos tells by their windows among them, as each opens its own page,
         // by name, in one list, with how many gestures are made inside it.
-        for (app, _) in apps_to_be_inside(&state) {
-            page.actions.append(&app_row(&state, &app));
+        for (app, name) in apps_to_be_inside(&state) {
+            page.actions.append(&app_row_named(&state, &app, &format!("Actions inside {name}")));
             actions_shown.push(Entry::AppPage(app));
         }
     } else {
