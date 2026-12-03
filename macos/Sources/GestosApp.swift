@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        AnthropicKey.share()
         // Rust says when what's shown changed, like tiling switched on with the shortcut, or an
         // app's shortcuts read from its menus.
         gestos_start({

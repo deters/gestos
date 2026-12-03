@@ -127,6 +127,12 @@ pub extern "C" fn gestos_set_apps(json: *const c_char) {
     }
 }
 
+/// The Anthropic API key, for the actions that ask Claude, or nothing to remove it.
+#[no_mangle]
+pub extern "C" fn gestos_set_anthropic_key(key: *const c_char) {
+    crate::actions::set_anthropic_key(given(key));
+}
+
 /// A page of the Gestures window, for a request like `{"category": "Windows"}`, as JSON.
 #[no_mangle]
 pub extern "C" fn gestos_page(json: *const c_char) -> *mut c_char {

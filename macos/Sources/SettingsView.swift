@@ -1,5 +1,6 @@
 // The Settings window: what used to be in macos.yaml, and whether the path is drawn.
 
+import Security
 import ServiceManagement
 import SwiftUI
 
@@ -9,6 +10,7 @@ let drawButtons: [(String, Int)] = [("Right", 3), ("Middle", 2), ("Back", 8), ("
 /// The Settings window, as the Linux Preferences lay it out, with what only the Mac has: the
 /// Accessibility permission, and the shortcut that switches tiling.
 struct SettingsView: View {
+    @State private var anthropicKey = ""
     @EnvironmentObject private var model: GestosModel
     @State private var confirming: Confirmation?
     /// What macOS does itself with the fingers that draw, which runs as well.
@@ -40,6 +42,7 @@ struct SettingsView: View {
                     gestures
                     disabledIn
                     tiling
+                    claude
                     yourGestures
                     troubleshooting
                     Button("About Gestos", action: showAbout)
@@ -237,6 +240,23 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    /// The key the actions that ask Claude use, kept in the keychain.
+    private var claude: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Heading("Claude")
+            Boxed {
+                SettingsRow(title: "Anthropic API Key", subtitle: "For the actions that ask Claude, like “Summarize with Claude”") {
+                    SecureField("API Key", text: $anthropicKey, prompt: Text("sk-ant-…"))
+                        .labelsHidden()
+                        .frame(maxWidth: 200)
+                        .onSubmit { AnthropicKey.save(anthropicKey) }
+                        .onDisappear { AnthropicKey.save(anthropicKey) }
+                }
+            }
+        }
+        .onAppear { anthropicKey = AnthropicKey.read() ?? "" }
     }
 
     private var yourGestures: some View {
@@ -545,5 +565,46 @@ struct TrackpadNote: View {
 
     private func open(_ address: String) {
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+    }
+}
+
+/// The Anthropic API key, in the keychain, where only Gestos reads it, and handed to Rust, which
+/// gives it to the commands of the actions that ask Claude.
+enum AnthropicKey {
+    private static let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "io.github.deters.Gestos",
+        kSecAttrAccount as String: "anthropic-api-key",
+    ]
+
+    static func read() -> String? {
+        var found: AnyObject?
+        var search = query
+        search[kSecReturnData as String] = true
+        guard SecItemCopyMatching(search as CFDictionary, &found) == errSecSuccess,
+              let data = found as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Saves a key, or removes it when it's empty, and hands it to Rust.
+    static func save(_ key: String) {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard key != (read() ?? "") else { return }
+        SecItemDelete(query as CFDictionary)
+        if !key.isEmpty {
+            var item = query
+            item[kSecValueData as String] = Data(key.utf8)
+            SecItemAdd(item as CFDictionary, nil)
+        }
+        share()
+    }
+
+    /// Hands the key to Rust, as Gestos starts and when it changes.
+    static func share() {
+        if let key = read() {
+            key.withCString { gestos_set_anthropic_key($0) }
+        } else {
+            gestos_set_anthropic_key(nil)
+        }
     }
 }
