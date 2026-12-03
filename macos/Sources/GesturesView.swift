@@ -20,6 +20,7 @@ struct HeldKeys: Codable, Equatable, Hashable {
 struct Shown: Decodable, Identifiable, Hashable {
     var id: String
     var name: String
+    var title: String
     var points: [[Double]]
     var held: HeldKeys
     var apps: [String]
@@ -41,17 +42,22 @@ struct OptionShown: Decodable, Hashable {
     var app: String?
     var count: Int
     var category: String?
+    var opensPage: Bool
     var apps: [String]
 }
 
-struct GestureGroup: Decodable {
-    var heading: String?
-    var gestures: [Shown]
+/// A row: a gesture, which is its action with its drawing at the end, or an action without one
+/// yet, a category or an app.
+struct PageRow: Decodable {
+    var gesture: Shown?
+    /// The apps a gesture works in, named after its title, on the main page.
+    var inside: String?
+    var option: OptionShown?
 }
 
-struct OptionGroup: Decodable {
+struct PageSection: Decodable {
     var heading: String?
-    var options: [OptionShown]
+    var rows: [PageRow]
     var apart: Bool
 }
 
@@ -59,8 +65,7 @@ struct PageContent: Decodable {
     var title: String?
     var symbol: String?
     var app: String?
-    var gestures: [GestureGroup]
-    var options: [OptionGroup]
+    var sections: [PageSection]
     var empty: [String?]?
     var noMatch: String?
 }
@@ -178,7 +183,16 @@ final class GesturesWindowModel: ObservableObject {
     /// the drawing, then the editor.
     func create(from option: OptionShown) {
         let draft = Draft.new(option: option, query: path.isEmpty ? search : "")
-        flow = option.key == "keypress" ? .shortcut(draft) : .draw(draft)
+        flow = option.key == "keypress" ? .shortcut(draft) : drawOrOpen(draft)
+    }
+
+    /// Draws the new gesture, unless its action already has one in the same apps, as an action has
+    /// one gesture: that one opens instead, as on Linux.
+    func drawOrOpen(_ draft: Draft) -> Flow {
+        if case .success(let existing?) = call(gestos_existing_gesture, draft, as: Shown?.self) {
+            return .editor(Draft.existing(existing))
+        }
+        return .draw(draft)
     }
 
     func edit(_ gesture: Shown) {
@@ -440,7 +454,7 @@ struct FlowSheet: View {
             ShortcutSheet(title: draft.title, keys: "") { keys in
                 var draft = draft
                 draft.detail = keys
-                model.flow = .draw(draft)
+                model.flow = model.drawOrOpen(draft)
             } cancel: {
                 model.flow = nil
             }
@@ -483,24 +497,22 @@ struct PageView: View {
                             if route != nil {
                                 PageHeading(content: content)
                             }
-                            ForEach(Array(content.gestures.enumerated()), id: \.offset) { _, group in
-                                BoxedList(heading: group.heading, items: group.gestures) { gesture in
-                                    GestureRow(gesture: gesture, selected: model.selected == gesture.name)
-                                        .id(gesture.name)
-                                }
-                                .padding(.bottom, 24)
-                            }
                             if let noMatch = content.noMatch {
                                 Text(noMatch)
                                     .foregroundStyle(.secondary)
                                     .padding(.top, 24)
                                     .padding(.bottom, 8)
                             }
-                            ForEach(Array(content.options.enumerated()), id: \.offset) { _, group in
-                                BoxedList(heading: group.heading, items: group.options) { option in
-                                    OptionRow(option: option, apart: group.apart) { open(option) }
+                            ForEach(Array(content.sections.enumerated()), id: \.offset) { _, section in
+                                BoxedList(heading: section.heading, items: section.rows) { row in
+                                    if let gesture = row.gesture {
+                                        GestureRow(gesture: gesture, inside: row.inside, selected: model.selected == gesture.name)
+                                            .id(gesture.name)
+                                    } else if let option = row.option {
+                                        OptionRow(option: option, apart: section.apart) { open(option) }
+                                    }
                                 }
-                                .padding(.bottom, group.apart ? 16 : 24)
+                                .padding(.bottom, section.apart ? 16 : 24)
                             }
                         }
                     }
@@ -546,7 +558,7 @@ struct PageView: View {
         model.selected = nil
         if let category = option.category {
             model.path.append(.category(category))
-        } else if let app = option.app, route != .app(app) {
+        } else if option.opensPage, let app = option.app {
             model.path.append(.app(app))
         } else {
             model.create(from: option)
@@ -582,10 +594,13 @@ struct PageHeading: View {
 
 // MARK: - Rows
 
-/// A gesture, laid out as the Linux app's rows: its action's icon, its name, a sign when it
-/// doesn't work here, and its drawing, framed, with the keys to hold and its apps in the corner.
+/// A gesture, as the Linux app's rows show one: its action's row, as tall as the others, with what
+/// triggers it at the end, where a shortcut's keys would be: the keys to hold, small, then its
+/// drawing, plain, in the text's colour.
 struct GestureRow: View {
     let gesture: Shown
+    /// The apps it works in, named after its title.
+    var inside: String? = nil
     let selected: Bool
     @ObservedObject private var model = GesturesWindowModel.shared
 
@@ -595,47 +610,68 @@ struct GestureRow: View {
             model.edit(gesture)
         } label: {
             HStack(spacing: 16) {
-                Group {
-                    if let app = gesture.app {
-                        AppIcon(bundleID: app, size: 32)
-                    } else {
-                        Image(systemName: gesture.symbol)
-                            .font(.system(size: 16))
-                            .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor))
+                // A custom shortcut shows its keys instead, unless it's for one app, whose icon it
+                // shows beside them.
+                if gesture.keys == nil || gesture.app != nil {
+                    Group {
+                        if let app = gesture.app {
+                            AppIcon(bundleID: app, size: 16)
+                        } else {
+                            Image(systemName: gesture.symbol)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 16)
+                }
+                HStack(spacing: 6) {
+                    Text(gesture.keys ?? gesture.title)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if let inside {
+                        Text("· \(inside)")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
-                Text(gesture.name)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
                 if !gesture.worksHere {
                     Image(systemName: "exclamationmark.triangle")
                         .foregroundStyle(.yellow)
                         .help("This action doesn't work on macOS.")
                 }
-                DrawingThumbnail(points: gesture.points, held: gesture.held, apps: gesture.apps)
-                    .padding(4)
-                    .frame(width: 120, height: 60)
-                    .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                if !gesture.held.label.isEmpty {
+                    Text(gesture.held.label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                GestureShape(points: gesture.points, lineWidth: 1.5, color: .primary)
+                    .frame(width: 80)
+                    .padding(.vertical, 4)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .frame(maxHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .background(selected ? Color.accentColor.opacity(0.12) : .clear)
+        .accessibilityLabel(gesture.title)
         .accessibilityHint("Edit the gesture")
     }
 }
 
-/// An action to make a gesture from, a category or an app: its icon, its name, how many gestures
-/// it has, if any, and a chevron, as the Linux app's rows.
+/// An action without a gesture, a category or an app, as the Linux app's rows: its icon and name.
+/// An action ends in an ellipsis, as it opens the editor, which asks for the gesture first. A
+/// category or an app opens a page, so it ends in a chevron, after how many gestures it has.
 struct OptionRow: View {
     let option: OptionShown
     let apart: Bool
     let open: () -> Void
+
+    private var title: String {
+        option.opensPage || option.name.hasSuffix("…") ? option.name : option.name + "…"
+    }
 
     var body: some View {
         Button(action: open) {
@@ -647,16 +683,18 @@ struct OptionRow: View {
                         .frame(width: 16)
                         .foregroundStyle(apart ? Color.accentColor : .secondary)
                 }
-                Text(option.name)
+                Text(title)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if option.count > 0 {
-                    Text("\(option.count)").foregroundStyle(.secondary)
+                if option.opensPage {
+                    if option.count > 0 {
+                        Text("\(option.count)").foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.footnote)
+                        .foregroundStyle(.tertiary)
                 }
-                Image(systemName: "chevron.right")
-                    .font(.footnote)
-                    .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -670,6 +708,7 @@ struct OptionRow: View {
 struct GestureShape: View {
     let points: [[Double]]
     var lineWidth: CGFloat = 2
+    var color: Color = .accentColor
 
     var body: some View {
         Canvas { context, size in
@@ -678,9 +717,9 @@ struct GestureShape: View {
             var path = Path()
             path.move(to: first)
             for point in fitted.dropFirst() { path.addLine(to: point) }
-            context.stroke(path, with: .color(.accentColor), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
             let dot = lineWidth * 2.5
-            context.fill(Path(ellipseIn: CGRect(x: first.x - dot / 2, y: first.y - dot / 2, width: dot, height: dot)), with: .color(.accentColor))
+            context.fill(Path(ellipseIn: CGRect(x: first.x - dot / 2, y: first.y - dot / 2, width: dot, height: dot)), with: .color(color))
         }
         .accessibilityHidden(true)
     }

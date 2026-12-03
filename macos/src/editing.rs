@@ -51,6 +51,8 @@ pub struct OptionShown {
     pub count: usize,
     /// A category's row opens its page rather than making a gesture.
     pub category: Option<Category>,
+    /// Whether it opens a page, a category's or an app's, rather than the editor.
+    pub opens_page: bool,
     /// The apps a gesture made from it starts in, as on an app's page.
     pub apps: Vec<String>,
 }
@@ -63,9 +65,18 @@ fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &str) -> Opt
         (Some(name), _, true) => format!("Create Keyboard Shortcut: \u{201c}{name}\u{201d}"),
         _ => option.name.clone(),
     };
+    let _ = gestures;
     let app = catalog::opened_app(&option.action).map(str::to_string);
-    let count = app.as_deref().map_or(0, |app| gestures_for_app(gestures, app));
-    OptionShown { key: option.key(), name, symbol: option.category.symbol(), app, count, category: None, apps: Vec::new() }
+    OptionShown {
+        key: option.key(),
+        name,
+        symbol: option.category.symbol(),
+        app,
+        count: 0,
+        category: None,
+        opens_page: false,
+        apps: Vec::new(),
+    }
 }
 
 fn category_shown(category: Category, count: usize) -> OptionShown {
@@ -76,6 +87,22 @@ fn category_shown(category: Category, count: usize) -> OptionShown {
         app: None,
         count,
         category: Some(category),
+        opens_page: true,
+        apps: Vec::new(),
+    }
+}
+
+/// An app, which opens its own page, of what's done inside it, with how many gestures are made
+/// inside it.
+fn app_shown(app: &str, name: String, gestures: &[Gesture]) -> OptionShown {
+    OptionShown {
+        key: String::new(),
+        name,
+        symbol: Category::InsideApps.symbol(),
+        app: Some(app.to_string()),
+        count: gestures_inside(gestures, app).count(),
+        category: None,
+        opens_page: true,
         apps: Vec::new(),
     }
 }
@@ -85,12 +112,14 @@ fn category_shown(category: Category, count: usize) -> OptionShown {
 pub struct Shown {
     pub id: String,
     pub name: String,
+    /// What its row calls it: its own name, if it was given one, or else what it does.
+    pub title: String,
     pub points: Vec<[f64; 2]>,
     pub held: Held,
     pub apps: Vec<String>,
     /// What it does, under its name.
     pub description: String,
-    /// Its keys, as keycaps, for a shortcut shown by them.
+    /// Its keys, for a custom shortcut, which its row shows in place of its title.
     pub keys: Option<String>,
     pub symbol: &'static str,
     /// The app whose icon it shows: the one it opens, or the one shortcut it's for.
@@ -157,12 +186,24 @@ fn editing_option(gesture: &Gesture, options: &[ActionOption]) -> (ActionOption,
 fn shown(gesture: &Gesture, options: &[ActionOption]) -> Shown {
     let action = gesture.actions.first().cloned().unwrap_or(ActionType::Abort);
     let (option, detail, variables) = editing_option(gesture, options);
+    // As the Linux app's rows: a custom action or shortcut named by the user shows that name. A
+    // custom shortcut that isn't shows its keys, and any other gesture what it does.
+    let standard_name = match &action {
+        ActionType::Keypress(keys) => catalog::standard_shortcut_name(keys),
+        _ => None,
+    };
+    let named = matches!(action, ActionType::Keypress(_) | ActionType::Keyboard(_))
+        && standard_name.as_deref() != Some(gesture.name.as_str())
+        && !["Advanced Action", "Custom Action", "Keyboard Shortcut", "Custom Keyboard Shortcut", "Custom Keyboard Action"]
+            .iter()
+            .any(|prefix| gesture.name.starts_with(prefix));
     let keys = match &action {
-        ActionType::Keypress(keys) if catalog::standard_shortcut_name(keys).as_deref() != Some(gesture.name.as_str()) => {
-            crate::keycodes::label(keys)
+        ActionType::Keypress(keys) if !named && standard_name.as_deref() != Some(gesture.name.as_str()) => {
+            crate::keycodes::label(keys).or_else(|| Some(keys.clone()))
         }
         _ => None,
     };
+    let title = if named { gesture.name.clone() } else { describe(&action, options) };
     let app = catalog::first_app(&action).map(str::to_string).or_else(|| match (&action, gesture.apps.as_slice()) {
         (ActionType::Keypress(_), [app]) => Some(app.clone()),
         _ => None,
@@ -171,6 +212,7 @@ fn shown(gesture: &Gesture, options: &[ActionOption]) -> Shown {
     Shown {
         id: gesture.id.clone(),
         name: gesture.name.clone(),
+        title,
         points: gesture.points.iter().map(|p| [p.x, p.y]).collect(),
         held: gesture.modifiers.into(),
         apps: gesture.apps.clone(),
@@ -186,13 +228,19 @@ fn shown(gesture: &Gesture, options: &[ActionOption]) -> Shown {
     }
 }
 
-fn gestures_for_app(gestures: &[Gesture], app: &str) -> usize {
-    gestures.iter().filter(|g| !g.is_deleted && is_for_app(g, app)).count()
+/// The gestures made inside an app, which work only there, and maybe in others too.
+fn gestures_inside<'a>(gestures: &'a [Gesture], app: &'a str) -> impl Iterator<Item = &'a Gesture> {
+    gestures.iter().filter(move |g| !g.is_deleted && g.apps.iter().any(|its| its == app))
 }
 
-/// Whether a gesture is made for an app: only for it, or to open it first.
-fn is_for_app(gesture: &Gesture, app: &str) -> bool {
-    gesture.apps.iter().any(|id| id == app) || gesture.actions.first().and_then(catalog::first_app) == Some(app)
+/// The names of some apps, as a row says which it works in: "Safari", "Mail and Safari".
+fn apps_named(apps: &[String]) -> String {
+    let names: Vec<String> = apps.iter().map(|app| catalog::app_name(app)).collect();
+    match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
 }
 
 /// Which page to show.
@@ -206,18 +254,32 @@ pub struct PageRequest {
     pub query: String,
 }
 
-/// A list of gestures under its heading.
-#[derive(Debug, Clone, Serialize)]
-pub struct GestureGroup {
-    pub heading: Option<String>,
-    pub gestures: Vec<Shown>,
+/// A row: a gesture, which is its action with its drawing at the end, or an action without one
+/// yet, a category or an app.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Row {
+    pub gesture: Option<Shown>,
+    /// The apps a gesture works in, named after its title, on the main page.
+    pub inside: Option<String>,
+    pub option: Option<OptionShown>,
 }
 
-/// A list of actions under its heading. `apart` lists are the ones made one's own, set apart.
+impl Row {
+    fn gesture(gesture: &Gesture, options: &[ActionOption], show_apps: bool) -> Row {
+        let inside = (show_apps && !gesture.apps.is_empty()).then(|| apps_named(&gesture.apps));
+        Row { gesture: Some(shown(gesture, options)), inside, option: None }
+    }
+
+    fn option(option: OptionShown) -> Row {
+        Row { option: Some(option), ..Row::default() }
+    }
+}
+
+/// A list of rows, under its heading. `apart` lists are the actions made one's own, set apart.
 #[derive(Debug, Clone, Serialize)]
-pub struct OptionGroup {
+pub struct Section {
     pub heading: Option<String>,
-    pub options: Vec<OptionShown>,
+    pub rows: Vec<Row>,
     pub apart: bool,
 }
 
@@ -226,46 +288,56 @@ pub struct Page {
     pub title: Option<String>,
     pub symbol: Option<&'static str>,
     pub app: Option<String>,
-    pub gestures: Vec<GestureGroup>,
-    pub options: Vec<OptionGroup>,
+    pub sections: Vec<Section>,
     /// What an empty page says: its title and description.
     pub empty: Option<(String, Option<String>)>,
     /// What a search that found no gestures says, above the actions it found.
     pub no_match: Option<String>,
 }
 
-/// Gestures by the app they're for, those for every app first, then each app's by its name, or
-/// None when they're all for the same, which needs no grouping.
-fn by_app(gestures: Vec<Shown>) -> Vec<GestureGroup> {
-    let mut groups: Vec<(Option<String>, Vec<Shown>)> = Vec::new();
+impl Page {
+    fn add(&mut self, heading: Option<String>, rows: Vec<Row>, apart: bool) {
+        if !rows.is_empty() {
+            self.sections.push(Section { heading, rows, apart });
+        }
+    }
+}
+
+fn suggestion_row(suggestion: &Suggestion, gestures: &[Gesture], query: &str) -> Row {
+    Row::option(match suggestion {
+        Suggestion::Action(option) => option_shown(option, gestures, query),
+        Suggestion::Category(category, count) => category_shown(*category, *count),
+        Suggestion::App(app) => app_shown(app, format!("Actions inside {}", catalog::app_name(app)), gestures),
+    })
+}
+
+/// Takes the gestures out of `left` that `is_its` says are an action's, in their order.
+fn take_gestures(left: &mut Vec<Gesture>, is_its: impl Fn(&Gesture) -> bool) -> Vec<Gesture> {
+    let (taken, kept) = std::mem::take(left).into_iter().partition(|g| is_its(g));
+    *left = kept;
+    taken
+}
+
+/// Gestures by the category of what they do, in the categories' order, those that work only inside
+/// some apps in theirs, or None when they're all in the same one, which needs no grouping.
+fn by_category(gestures: &[Gesture], options: &[ActionOption]) -> Option<Vec<(Category, Vec<Gesture>)>> {
+    let mut groups: Vec<(Category, Vec<Gesture>)> = Vec::new();
     for gesture in gestures {
-        let app = gesture.apps.first().cloned();
-        match groups.iter_mut().find(|(other, _)| *other == app) {
-            Some((_, in_it)) => in_it.push(gesture),
-            None => groups.push((app, vec![gesture])),
+        let category = if gesture.apps.is_empty() {
+            catalog::action_category(gesture, options).unwrap_or(Category::Other)
+        } else {
+            Category::InsideApps
+        };
+        match groups.iter_mut().find(|(other, _)| *other == category) {
+            Some((_, in_it)) => in_it.push(gesture.clone()),
+            None => groups.push((category, vec![gesture.clone()])),
         }
     }
     if groups.len() < 2 {
-        return groups.into_iter().map(|(_, gestures)| GestureGroup { heading: None, gestures }).collect();
+        return None;
     }
-    groups.sort_by_cached_key(|(app, _)| app.as_ref().map(|app| catalog::app_name(app).to_lowercase()));
-    groups
-        .into_iter()
-        .map(|(app, gestures)| GestureGroup {
-            heading: Some(match app {
-                Some(app) => format!("Gestures inside {}", catalog::app_name(&app)),
-                None => "Gestures".to_string(),
-            }),
-            gestures,
-        })
-        .collect()
-}
-
-fn suggestion_shown(suggestion: &Suggestion, gestures: &[Gesture], query: &str) -> OptionShown {
-    match suggestion {
-        Suggestion::Action(option) => option_shown(option, gestures, query),
-        Suggestion::Category(category, count) => category_shown(*category, *count),
-    }
+    groups.sort_by_key(|(category, _)| *category);
+    Some(groups)
 }
 
 /// A page of the Gestures window, as the Linux app's main, category and app pages.
@@ -282,43 +354,66 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
 
     let query = request.query.trim();
     let searching = !query.is_empty();
-    let visible: Vec<Shown> = gestures
+    let visible: Vec<Gesture> = gestures
         .iter()
-        .map(|g| shown(g, &options))
-        .filter(|g| catalog::search_matches(&g.name, query) || catalog::search_matches(&g.description, query))
+        .filter(|g| {
+            catalog::search_matches(&g.name, query)
+                || g.actions.first().is_some_and(|action| catalog::search_matches(&describe(action, &options), query))
+        })
+        .cloned()
         .collect();
     let categorized = catalog::find_suggestions(&options, &gestures, "").len() >= catalog::FEWEST_TO_CATEGORIZE;
     let shows_categories = !searching && categorized;
     let mut page = Page::default();
+    // Above the categories too, unless Settings ask for only the categories. With none, the
+    // categories are all there is.
     let gestures_shown = !(shows_categories && (config.hide_gestures || visible.is_empty()));
-    let none_shown = visible.is_empty();
-    if gestures_shown && !visible.is_empty() {
-        page.gestures = by_app(visible);
+    if gestures_shown {
+        match by_category(&visible, &options) {
+            Some(groups) => {
+                for (category, in_it) in groups {
+                    let rows = in_it.iter().map(|g| Row::gesture(g, &options, true)).collect();
+                    page.add(Some(category.name().to_string()), rows, false);
+                }
+            }
+            None => page.add(None, visible.iter().map(|g| Row::gesture(g, &options, true)).collect(), false),
+        }
     }
 
     let found = catalog::find_suggestions(&options, &gestures, query);
     let gestures_in = catalog::gestures_by_category(&gestures, &options);
-    let (apart, found) = catalog::arrange_suggestions(found, searching, None, &gestures_in);
-    if !apart.is_empty() {
-        page.options.push(OptionGroup {
-            heading: Some("Create New Gesture".to_string()),
-            options: apart.iter().map(|o| option_shown(o, &gestures, query)).collect(),
-            apart: true,
-        });
+    let (apart, mut found) = catalog::arrange_suggestions(found, searching, None, &gestures_in);
+    // An app searched for by its name leads to what's done inside it, after opening it, if that's
+    // still offered, or first.
+    if searching {
+        let first = query.to_lowercase();
+        let first = first.split_whitespace().next().unwrap_or_default().to_string();
+        let apps: Vec<String> = catalog::installed_apps()
+            .into_iter()
+            // By a word of its name starting with what's searched, so a letter or two don't bring
+            // every app.
+            .filter(|(_, name)| {
+                let name = name.to_lowercase();
+                catalog::search_matches(&name, query) && name.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(&first))
+            })
+            .map(|(app, _)| app)
+            .collect();
+        for (index, app) in apps.into_iter().enumerate() {
+            let opens = found.iter().position(|suggestion| {
+                matches!(suggestion, Suggestion::Action(option) if catalog::opened_app(&option.action) == Some(app.as_str()))
+            });
+            found.insert(opens.map_or(index, |opens| opens + 1), Suggestion::App(app));
+        }
     }
-    if !found.is_empty() {
-        // The categories alone need no heading, as they're all the page has.
-        let heading = (!shows_categories && apart.is_empty()).then(|| "Create New Gesture".to_string());
-        page.options.push(OptionGroup {
-            heading,
-            options: found.iter().map(|s| suggestion_shown(s, &gestures, query)).collect(),
-            apart: false,
-        });
-    }
+    let none_shown = visible.is_empty();
     if none_shown && searching {
         page.no_match = Some(format!("No gestures match \u{201c}{query}\u{201d}."));
     }
-    if gestures_shown && none_shown && page.options.is_empty() {
+    page.add(None, apart.iter().map(|o| Row::option(option_shown(o, &gestures, query))).collect(), true);
+    // The categories alone need no heading, as they're all the page has.
+    let heading = (!shows_categories).then(|| "Create New Gesture".to_string());
+    page.add(heading, found.iter().map(|s| suggestion_row(s, &gestures, query)).collect(), false);
+    if gestures_shown && none_shown && found.is_empty() && apart.is_empty() {
         page.empty = Some(if searching {
             ("Nothing Found".to_string(), Some("Try different words.".to_string()))
         } else {
@@ -328,90 +423,96 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
     Ok(page)
 }
 
+/// A category's page: each action, with its gesture's drawing if it has one, in the order they're
+/// offered. Those made one's own, like a command, come first, apart, each followed by the gestures
+/// made with it. "Actions inside Apps" lists the apps instead, each opening its own page.
 fn category_page(category: Category, gestures: &[Gesture], options: &[ActionOption]) -> Page {
     let mut page = Page { title: Some(category.name().to_string()), symbol: Some(category.symbol()), ..Page::default() };
-    // The apps' gestures are each on its own app's page instead.
-    if category != Category::Apps {
-        let in_it: Vec<Shown> = gestures
-            .iter()
-            .filter(|g| catalog::gesture_category(g, options) == Some(category))
-            .map(|g| shown(g, options))
-            .collect();
-        if !in_it.is_empty() {
-            page.gestures.push(GestureGroup { heading: Some("Gestures".to_string()), gestures: in_it });
+    if category == Category::InsideApps {
+        let rows = catalog::installed_apps().into_iter().map(|(app, name)| Row::option(app_shown(&app, name, gestures))).collect();
+        page.add(None, rows, false);
+        return page;
+    }
+    // Every action, those with a gesture too, as a gesture shows on its action's row.
+    let found = catalog::find_suggestions(options, &[], "");
+    let gestures_in = catalog::gestures_by_category(gestures, options);
+    let (apart, found) = catalog::arrange_suggestions(found, false, Some(category), &gestures_in);
+    let mut left: Vec<Gesture> =
+        gestures.iter().filter(|g| catalog::gesture_category(g, options) == Some(category)).cloned().collect();
+
+    let mut apart_rows = Vec::new();
+    for option in &apart {
+        apart_rows.push(Row::option(option_shown(option, gestures, "")));
+        let own = take_gestures(&mut left, |g| g.actions.first().is_some_and(|action| catalog::action_matches(action, option)));
+        apart_rows.extend(own.iter().map(|g| Row::gesture(g, options, false)));
+    }
+    // The apps' own shortcuts are on their pages, which this leads to, after the custom shortcut,
+    // as both are for shortcuts this page doesn't list.
+    if category == Category::KeyboardShortcuts {
+        let mut row = category_shown(Category::InsideApps, 0);
+        row.name = "Shortcuts in Apps".to_string();
+        apart_rows.push(Row::option(row));
+    }
+    page.add(None, apart_rows, true);
+
+    let mut rows = Vec::new();
+    for suggestion in &found {
+        match suggestion {
+            Suggestion::Action(option) => {
+                let its = take_gestures(&mut left, |g| g.actions.first().is_some_and(|action| catalog::is_action_of(action, option)));
+                if its.is_empty() {
+                    rows.push(Row::option(option_shown(option, gestures, "")));
+                }
+                rows.extend(its.iter().map(|g| Row::gesture(g, options, false)));
+            }
+            other => rows.push(suggestion_row(other, gestures, "")),
         }
     }
-    let found = catalog::find_suggestions(options, gestures, "");
-    let gestures_in = catalog::gestures_by_category(gestures, options);
-    let (mut apart, mut found) = catalog::arrange_suggestions(found, false, Some(category), &gestures_in);
-    // Every app, as each opens its own page. Those with gestures come first, apart from the rest.
-    if category == Category::Apps {
-        let mut apps: Vec<ActionOption> = options.iter().filter(|o| catalog::opened_app(&o.action).is_some()).cloned().collect();
-        apps.sort_by_cached_key(|o| o.name.to_lowercase());
-        let (with, without): (Vec<_>, Vec<_>) = apps
-            .into_iter()
-            .partition(|o| catalog::opened_app(&o.action).is_some_and(|app| gestures_for_app(gestures, app) > 0));
-        apart = with;
-        found = without.into_iter().map(Suggestion::Action).collect();
-    }
-    // The Apps page lists apps, which aren't gestures or actions, so it needs no heading.
-    let headed = category != Category::Apps;
-    if !apart.is_empty() {
-        page.options.push(OptionGroup {
-            heading: headed.then(|| "Create New Gesture".to_string()),
-            options: apart.iter().map(|o| option_shown(o, gestures, "")).collect(),
-            apart: true,
-        });
-    }
-    if !found.is_empty() {
-        page.options.push(OptionGroup {
-            heading: (headed && apart.is_empty()).then(|| "Create New Gesture".to_string()),
-            options: found.iter().map(|s| suggestion_shown(s, gestures, "")).collect(),
-            apart: false,
-        });
-    }
+    // Any whose action isn't offered here, last.
+    rows.extend(left.iter().map(|g| Row::gesture(g, options, false)));
+    page.add(None, rows, false);
     page
 }
 
+/// An app's page: what can be made inside it, a shortcut it has or an advanced action, each named
+/// for it, then the gestures made inside it.
 fn app_page(app: &str, gestures: &[Gesture], options: &[ActionOption]) -> Page {
     let name = catalog::app_name(app);
     let mut page = Page { title: Some(name.clone()), app: Some(app.to_string()), ..Page::default() };
-    let (only_here, everywhere): (Vec<&Gesture>, Vec<&Gesture>) =
-        gestures.iter().filter(|g| is_for_app(g, app)).partition(|g| !g.apps.is_empty());
-    // Those for every app first, then those only for this one.
-    if !everywhere.is_empty() {
-        page.gestures.push(GestureGroup {
-            heading: Some("Gestures".to_string()),
-            gestures: everywhere.into_iter().map(|g| shown(g, options)).collect(),
-        });
-    }
-    if !only_here.is_empty() {
-        page.gestures.push(GestureGroup {
-            heading: Some(format!("Gestures Inside {name}")),
-            gestures: only_here.into_iter().map(|g| shown(g, options)).collect(),
-        });
-    }
-    let opened = gestures.iter().any(|g| g.actions.first().and_then(catalog::opened_app) == Some(app));
-    if !opened {
-        if let Some(open) = options.iter().find(|o| catalog::opened_app(&o.action) == Some(app)) {
-            let mut shown = option_shown(open, gestures, "");
-            shown.name = format!("Open {name}");
-            // It makes a gesture here, rather than leading to the app's page with its count.
-            shown.count = 0;
-            page.options.push(OptionGroup { heading: Some("Create New Gesture".to_string()), options: vec![shown], apart: false });
-        }
-    }
-    let inside: Vec<OptionShown> = options
+    let mut rows: Vec<Row> = options
         .iter()
         .filter(|o| catalog::is_custom_shortcut(o) || catalog::is_advanced(o))
-        .map(|o| OptionShown {
-            name: format!("{} on {name}", o.name),
-            apps: vec![app.to_string()],
-            ..option_shown(o, gestures, "")
+        .map(|o| {
+            Row::option(OptionShown {
+                name: format!("{} on {name}", o.name),
+                apps: vec![app.to_string()],
+                ..option_shown(o, gestures, "")
+            })
         })
         .collect();
-    page.options.push(OptionGroup { heading: Some(format!("Create a New Gesture Inside {name}")), options: inside, apart: true });
+    rows.extend(gestures_inside(gestures, app).map(|g| Row::gesture(g, options, false)));
+    page.add(None, rows, true);
     page
+}
+
+/// The gesture an action already has in the same apps, which making a new one for it opens
+/// instead, as an action has one gesture.
+pub fn existing(edited: &Edited) -> Result<Option<Shown>, String> {
+    let options = catalog::options();
+    let option = find_option(&edited.option, &options)?;
+    let Ok(action) = action_for(&option, &edited.detail, edited.variables) else { return Ok(None) };
+    let mut apps = edited.apps.clone();
+    apps.sort();
+    let config = load()?;
+    Ok(config
+        .gestures
+        .iter()
+        .find(|g| {
+            let mut its_apps = g.apps.clone();
+            its_apps.sort();
+            !g.is_deleted && its_apps == apps && g.actions.first().is_some_and(|its| catalog::same_action(its, &action))
+        })
+        .map(|g| shown(g, &options)))
 }
 
 /// A gesture as the editor gives it back. Without an ID, it's a new one.
@@ -530,8 +631,8 @@ fn points_of(points: &[[f64; 2]]) -> Vec<Point2D> {
     points.iter().map(|[x, y]| Point2D { x: *x, y: *y }).collect()
 }
 
-/// Where a gesture saved is kept, to show it there: its name, its category, and its app, whose
-/// page an app's gesture is on.
+/// Where a gesture saved is kept, to show it there: its name, its category, and the app whose page
+/// it's on, when it's made inside one.
 #[derive(Debug, Clone, Serialize)]
 pub struct Saved {
     pub name: String,
@@ -541,12 +642,11 @@ pub struct Saved {
 
 fn saved_at(gesture: &Gesture, options: &[ActionOption]) -> Saved {
     let category = catalog::gesture_category(gesture, options);
-    let app = (category == Some(Category::Apps))
-        .then(|| match gesture.apps.as_slice() {
-            [app] => Some(app.clone()),
-            _ => gesture.actions.first().and_then(catalog::first_app).map(str::to_string),
-        })
-        .flatten();
+    // One made inside an app is on that app's page. One that opens an app is among the apps.
+    let app = match (category, gesture.apps.as_slice()) {
+        (Some(Category::InsideApps), [app]) => Some(app.clone()),
+        _ => None,
+    };
     Saved { name: gesture.name.clone(), category, app }
 }
 
@@ -711,6 +811,83 @@ mod tests {
 
     fn option(key: &str) -> ActionOption {
         find_option(key, &catalog::options()).unwrap()
+    }
+
+    fn made(name: &str, action: ActionType, apps: &[&str]) -> Gesture {
+        Gesture {
+            id: name.to_string(),
+            name: name.to_string(),
+            raw_movement: String::new(),
+            points: vec![Point2D { x: 0.0, y: 0.0 }, Point2D { x: 10.0, y: 0.0 }],
+            actions: vec![action],
+            is_custom: true,
+            is_modified: false,
+            is_deleted: false,
+            modifiers: Default::default(),
+            apps: apps.iter().map(|app| app.to_string()).collect(),
+        }
+    }
+
+    fn titles(page: &Page) -> Vec<String> {
+        page.sections
+            .iter()
+            .flat_map(|section| &section.rows)
+            .map(|row| match (&row.gesture, &row.option) {
+                (Some(gesture), _) => format!("gesture {}", gesture.title),
+                (_, Some(option)) => option.name.clone(),
+                _ => String::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_gesture_shows_on_its_actions_row_in_its_category() {
+        let options = catalog::options();
+        let page = category_page(Category::Windows, &[made("Close Window", ActionType::Kill, &[])], &options);
+        let titles = titles(&page);
+        assert!(titles.contains(&"gesture Close Window".to_string()));
+        assert!(!titles.contains(&"Close Window".to_string()));
+        assert!(titles.contains(&"Minimize Window".to_string()));
+    }
+
+    #[test]
+    fn a_gesture_made_inside_an_app_is_on_its_page() {
+        let options = catalog::options();
+        let inside = made("New Tab", ActionType::Keypress("Super+T".to_string()), &["com.apple.Safari"]);
+        assert_eq!(catalog::gesture_category(&inside, &options), Some(Category::InsideApps));
+        let page = app_page("com.apple.Safari", &[inside.clone()], &options);
+        assert_eq!(page.sections.len(), 1);
+        assert!(page.sections[0].rows.iter().any(|row| row.gesture.as_ref().is_some_and(|g| g.id == inside.id)));
+        // Not on its action's category's page.
+        let shortcuts = category_page(Category::KeyboardShortcuts, &[inside], &options);
+        assert!(!titles(&shortcuts).iter().any(|title| title.starts_with("gesture")));
+    }
+
+    #[test]
+    fn the_keyboard_shortcuts_page_leads_to_the_apps_shortcuts() {
+        let page = category_page(Category::KeyboardShortcuts, &[], &catalog::options());
+        let apart = page.sections.iter().find(|section| section.apart).unwrap();
+        let last = apart.rows.last().and_then(|row| row.option.as_ref()).unwrap();
+        assert_eq!(last.name, "Shortcuts in Apps");
+        assert_eq!(last.category, Some(Category::InsideApps));
+    }
+
+    #[test]
+    fn gestures_in_several_categories_are_grouped_by_them() {
+        let options = catalog::options();
+        let gestures = [made("Close Window", ActionType::Kill, &[]), made("Volume Up", ActionType::VolumeUp, &[])];
+        let groups = by_category(&gestures, &options).unwrap();
+        assert_eq!(groups.iter().map(|(c, _)| *c).collect::<Vec<_>>(), [Category::Windows, Category::SoundAndMedia]);
+        assert!(by_category(&gestures[..1], &options).is_none());
+    }
+
+    #[test]
+    fn a_custom_shortcut_shows_its_keys_unless_its_named() {
+        let options = catalog::options();
+        let plain = shown(&made("Custom Keyboard Shortcut (⌘K)", ActionType::Keypress("Super+K".to_string()), &[]), &options);
+        assert!(plain.keys.is_some());
+        let named = shown(&made("Clear Log", ActionType::Keypress("Super+K".to_string()), &[]), &options);
+        assert_eq!((named.keys, named.title.as_str()), (None, "Clear Log"));
     }
 
     #[test]

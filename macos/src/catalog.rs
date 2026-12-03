@@ -12,7 +12,10 @@ use std::sync::RwLock;
 /// The groups actions are offered in, in the Linux app's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, serde::Deserialize)]
 pub enum Category {
+    // First, as using apps is what gestures are most for: opening them, then what's done inside
+    // them.
     Apps,
+    InsideApps,
     KeyboardShortcuts,
     Windows,
     Navigation,
@@ -30,6 +33,7 @@ impl Category {
     pub fn name(self) -> &'static str {
         match self {
             Category::Apps => "Apps",
+            Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::Windows => "Windows",
             Category::Navigation => "Navigation",
@@ -48,6 +52,7 @@ impl Category {
     pub fn symbol(self) -> &'static str {
         match self {
             Category::Apps => "square.grid.3x3",
+            Category::InsideApps => "macwindow.on.rectangle",
             Category::KeyboardShortcuts => "keyboard",
             Category::Windows => "macwindow",
             Category::Navigation => "rectangle.3.group",
@@ -147,6 +152,13 @@ pub fn set_apps(apps: Vec<(String, String)>) {
     if let Ok(mut known) = APPS.write() {
         *known = apps;
     }
+}
+
+/// The installed apps, by bundle ID and name, sorted by name: those gestures can be made inside.
+pub fn installed_apps() -> Vec<(String, String)> {
+    let mut apps = APPS.read().map(|apps| apps.clone()).unwrap_or_default();
+    apps.sort_by_cached_key(|(_, name)| name.to_lowercase());
+    apps
 }
 
 pub fn app_name(id: &str) -> String {
@@ -276,12 +288,19 @@ fn action_identity(action: &ActionType) -> Option<String> {
     }
 }
 
+/// Whether two actions are the same one, as an action has one gesture. A generic one, with nothing
+/// set yet, is none.
+pub fn same_action(a: &ActionType, b: &ActionType) -> bool {
+    action_identity(a).is_some_and(|identity| action_identity(b) == Some(identity))
+}
+
+/// Whether an action is an option's own: the same one, and not one only made with it, as a
+/// command is with Run Command in Shell.
+pub fn is_action_of(action: &ActionType, option: &ActionOption) -> bool {
+    same_action(action, &option.action)
+}
+
 fn is_in_use(option: &ActionOption, gestures: &[Gesture]) -> bool {
-    // An app is offered as its own page, for more gestures in it, whether it's opened by one yet
-    // or not.
-    if opened_app(&option.action).is_some() {
-        return false;
-    }
     let Some(identity) = action_identity(&option.action) else { return false };
     gestures
         .iter()
@@ -399,6 +418,8 @@ pub const FEWEST_TO_CATEGORIZE: usize = 20;
 pub enum Suggestion {
     Action(ActionOption),
     Category(Category, usize),
+    /// An app's page, of what's done inside it, by its bundle ID.
+    App(String),
 }
 
 fn is_build_your_own(option: &ActionOption) -> bool {
@@ -438,6 +459,10 @@ pub fn arrange_suggestions(
     }
     let mut categories: BTreeSet<Category> = found.iter().map(|option| option.category).collect();
     categories.extend(gestures_in.keys());
+    // What's done inside apps is on each app's page, which this leads to, as long as there are apps.
+    if categories.contains(&Category::Apps) {
+        categories.insert(Category::InsideApps);
+    }
     let categories = categories
         .into_iter()
         .map(|category| Suggestion::Category(category, gestures_in.get(&category).copied().unwrap_or(0)))
@@ -451,12 +476,17 @@ pub fn option_of(action: &ActionType, options: &[ActionOption]) -> Option<Action
 }
 
 /// The category a gesture is in: the one its action is offered in. A gesture for some apps is
-/// the apps', whatever it does.
+/// the apps', whatever it does, and is on their pages.
 pub fn gesture_category(gesture: &Gesture, options: &[ActionOption]) -> Option<Category> {
-    let action = gesture.actions.first()?;
-    if !gesture.apps.is_empty() {
-        return Some(Category::Apps);
+    if !gesture.apps.is_empty() && !gesture.actions.is_empty() {
+        return Some(Category::InsideApps);
     }
+    action_category(gesture, options)
+}
+
+/// The category of what a gesture does, wherever it works.
+pub fn action_category(gesture: &Gesture, options: &[ActionOption]) -> Option<Category> {
+    let action = gesture.actions.first()?;
     Some(match option_of(action, options) {
         Some(option) => option.category,
         None => match action {
@@ -556,7 +586,7 @@ mod tests {
         assert_eq!(gesture_category(&gesture(ActionType::Execute(Default::default())), &options), Some(Category::Advanced));
         let mut for_app = gesture(ActionType::Kill);
         for_app.apps = vec!["com.apple.Safari".into()];
-        assert_eq!(gesture_category(&for_app, &options), Some(Category::Apps));
+        assert_eq!(gesture_category(&for_app, &options), Some(Category::InsideApps));
     }
 
     #[test]

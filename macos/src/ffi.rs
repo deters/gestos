@@ -133,6 +133,13 @@ pub extern "C" fn gestos_page(json: *const c_char) -> *mut c_char {
     answer(read::<crate::editing::PageRequest>(json).and_then(|request| crate::editing::page(&request)))
 }
 
+/// The gesture an action already has in the same apps, which a new one for it opens instead, or
+/// null.
+#[no_mangle]
+pub extern "C" fn gestos_existing_gesture(json: *const c_char) -> *mut c_char {
+    answer(read::<crate::editing::Edited>(json).and_then(|edited| crate::editing::existing(&edited)))
+}
+
 /// What the editor shows for the gesture as it's being edited.
 #[no_mangle]
 pub extern "C" fn gestos_option_info(json: *const c_char) -> *mut c_char {
