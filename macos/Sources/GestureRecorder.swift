@@ -47,7 +47,8 @@ struct ModifierKeycaps: View {
 }
 
 /// "Draw Gesture": the next gesture drawn with the right button, anywhere, is the one kept, with
-/// the keys held while drawing it. Escape leaves the gesture as it was.
+/// the keys held while drawing it. Escape leaves the gesture as it was. On the Mac, unlike Linux,
+/// the drawing shows here, and drawing again replaces it, until it's set.
 struct DrawSheet: View {
     let name: String
     let apps: [String]
@@ -56,6 +57,8 @@ struct DrawSheet: View {
 
     @State private var held = HeldKeys()
     @State private var monitor: Any?
+    /// The drawing made last, which "Set" keeps.
+    @State private var drawing: Drawing?
 
     var body: some View {
         VStack(spacing: 14) {
@@ -65,10 +68,17 @@ struct DrawSheet: View {
             }
             // A mouse shows how, with the button it's drawn with, as gestures aren't drawn here
             // but anywhere, as on Linux.
-            GestureDemo(button: GestosModel.shared.settings.drawButton)
-                .frame(height: 150)
-            Text(drawHint)
-            ModifierKeycaps(held: held)
+            Group {
+                if let drawing {
+                    GestureShape(points: drawing.points)
+                } else {
+                    GestureDemo(button: GestosModel.shared.settings.drawButton)
+                }
+            }
+            .frame(height: 150)
+            Text(drawing == nil ? drawHint : "Draw again to replace it.")
+            // The keys held now, or else those the drawing was made with.
+            ModifierKeycaps(held: held != HeldKeys() ? held : drawing?.held ?? held)
             Text("Hold the keys the gesture needs while you draw it.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -86,6 +96,13 @@ struct DrawSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
+                Button("Set") {
+                    guard let drawing else { return }
+                    stop()
+                    drawn(drawing)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(drawing == nil)
             }
             .padding(.top, 6)
         }
@@ -105,9 +122,10 @@ struct DrawSheet: View {
     }
 
     private func start() {
-        DrawingInbox.handler = { drawing in
-            stop()
-            drawn(drawing)
+        // Each drawing replaces the one before, and the next is waited for.
+        DrawingInbox.handler = { drawn in
+            drawing = drawn
+            gestos_record_drawing(true)
         }
         gestos_record_drawing(true)
         // The keys held light up, so the one each name means can be found by pressing it.
