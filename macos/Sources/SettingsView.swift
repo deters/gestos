@@ -131,8 +131,14 @@ struct SettingsView: View {
                     .fixedSize()
                 }
                 RowDivider()
-                SettingsRow(title: "Move Windows With Four Fingers") {
-                    RowSwitch(label: "Move Windows With Four Fingers", isOn: setting(\.moveWindowsWithFourFingers))
+                SettingsRow(title: "Move Windows") {
+                    Picker("Move Windows", selection: setting(\.moveWindowsWithFourFingers)) {
+                        Text("Off").tag(false)
+                        Text("Four Fingers").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                 }
                 // Four fingers are free to move windows only while three draw gestures.
                 .disabled(model.settings.trackpadFingers != 3)
