@@ -54,6 +54,9 @@ struct State {
     notice: Option<extern "C" fn(*const std::ffi::c_char)>,
     /// Shows the gestures a drawing is close to, given as JSON, to choose one.
     choose: Option<extern "C" fn(*const std::ffi::c_char)>,
+    /// The window the trackpad moves while it's pressed down: it, where it was, and where the
+    /// pointer was, all from the top left of the main screen.
+    moving: Option<(windows::Element, (f64, f64), (f64, f64))>,
     /// The gestures offered to choose from, and the app they'd run in.
     choosing: Option<(Vec<crate::config::Gesture>, Option<String>)>,
     // Kept so they stay registered while the app runs.
@@ -175,6 +178,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
             notice: None,
             choose: None,
             choosing: None,
+            moving: None,
             _keep: keep,
         })
     });
@@ -469,6 +473,24 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
         }
         Drawing::Moved(x, y) => state.trail.add(x, y),
         Drawing::Cancelled => state.trail.hide(),
+        Drawing::MoveStarted => start_moving(state),
+        Drawing::MovedBy(dx, dy) => {
+            if let Some((window, (x, y), (px, py))) = &state.moving {
+                window.move_to(x + dx, y + dy);
+                // The pointer comes along, so the window is still under it when it's let go.
+                unsafe { CGWarpMouseCursorPosition(CGPointValue { x: px + dx, y: py + dy }) };
+            }
+            crate::trackpad::moved();
+        }
+        Drawing::MoveEnded => {
+            if let Some((window, ..)) = state.moving.take() {
+                println!("gestos: Window {} was moved with the trackpad.", window.window_id().unwrap_or(0));
+            }
+            crate::trackpad::moved();
+            if state.tiler.mouse_released() {
+                arrange(state);
+            }
+        }
         // Both buttons show the overview, which is Mission Control on the Mac.
         Drawing::Chord => {
             state.trail.hide();
@@ -512,6 +534,34 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
             }
         }
     }
+}
+
+#[repr(C)]
+struct CGPointValue {
+    x: f64,
+    y: f64,
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGWarpMouseCursorPosition(point: CGPointValue) -> i32;
+}
+
+/// Finds the window under the pointer for the trackpad to move. One that's full screen, or that
+/// can't be moved, is left alone. Tiling takes it as one moved with the mouse: the others make
+/// room for it as it goes.
+fn start_moving(state: &mut State) {
+    let (px, py) = crate::trackpad::pointer();
+    let Some(window) = windows::window_at(px, py) else {
+        println!("gestos: There's no window under the pointer to move.");
+        return;
+    };
+    if window.is_full_screen() || window.pid() == std::process::id() as i32 {
+        return;
+    }
+    let Some(frame) = window.frame() else { return };
+    state.tiler.mouse_pressed(NSEvent::mouseLocation().x);
+    state.moving = Some((window, (frame.x, frame.y), (px, py)));
 }
 
 /// The app in front, by its bundle ID.
@@ -799,7 +849,12 @@ extern "C" fn on_window_event(observer: *const c_void, element: *const c_void, n
 fn on_window_change(state: &mut State, name: &str, element: &Win) {
     // The left button may have been let go of where Gestos didn't see it, as after dragging one
     // of its own windows by its title bar.
-    if state.tiler.mouse_down && NSEvent::pressedMouseButtons() & 1 == 0 && state.tiler.mouse_released() {
+    // The trackpad's click that moves a window goes nowhere, so macOS doesn't see it held.
+    if state.moving.is_none()
+        && state.tiler.mouse_down
+        && NSEvent::pressedMouseButtons() & 1 == 0
+        && state.tiler.mouse_released()
+    {
         arrange(state);
     }
     {

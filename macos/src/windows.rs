@@ -88,6 +88,7 @@ extern "C" {
     fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
     fn AXUIElementPerformAction(element: AXUIElementRef, action: CFStringRef) -> AXError;
+    fn AXUIElementCopyElementAtPosition(app: AXUIElementRef, x: f32, y: f32, element: *mut AXUIElementRef) -> AXError;
     fn AXUIElementGetTypeID() -> usize;
     fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: *mut CFTypeRef) -> AXError;
     fn AXUIElementSetAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: CFTypeRef) -> AXError;
@@ -306,6 +307,12 @@ impl Element {
         Some(Rect::new(origin.x, origin.y, size.width, size.height))
     }
 
+    /// Moves a window, keeping its size: its top left to a point from the top left of the main
+    /// screen.
+    pub fn move_to(&self, x: f64, y: f64) -> bool {
+        self.set_position(x, y)
+    }
+
     fn set_position(&self, x: f64, y: f64) -> bool {
         let point = CGPoint { x, y };
         let value = Owned(unsafe { AXValueCreate(AX_VALUE_CGPOINT, &point as *const _ as *const c_void) });
@@ -381,6 +388,21 @@ pub fn focused_window() -> Option<Element> {
     let system = Element(unsafe { AXUIElementCreateSystemWide() });
     unsafe { AXUIElementSetMessagingTimeout(system.0, 1.0) };
     system.child("AXFocusedApplication")?.child("AXFocusedWindow")
+}
+
+/// The window under a point, from the top left of the main screen, as Accessibility finds it.
+pub fn window_at(x: f64, y: f64) -> Option<Element> {
+    let system = Element(unsafe { AXUIElementCreateSystemWide() });
+    unsafe { AXUIElementSetMessagingTimeout(system.0, 1.0) };
+    let mut found: AXUIElementRef = ptr::null();
+    if unsafe { AXUIElementCopyElementAtPosition(system.0, x as f32, y as f32, &mut found) } != AX_SUCCESS || found.is_null() {
+        return None;
+    }
+    let element = Element(found);
+    if element.string("AXRole") == "AXWindow" {
+        return Some(element);
+    }
+    element.child("AXWindow")
 }
 
 /// The text selected where the keyboard is, in any app, as Accessibility knows it, or nothing.
