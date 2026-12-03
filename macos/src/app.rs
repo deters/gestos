@@ -43,6 +43,15 @@ struct State {
     /// Where a drawing goes while the draw window is open, instead of running.
     drawn: Option<extern "C" fn(*const std::ffi::c_char)>,
     recording: bool,
+    /// Whether the user stopped gestures.
+    stopped: bool,
+    /// Shows a message at the bottom of the screen, given as JSON: what a gesture did, or that it
+    /// wasn't recognized, as the GNOME extension's panel does.
+    notice: Option<extern "C" fn(*const std::ffi::c_char)>,
+    /// Shows the gestures a drawing is close to, given as JSON, to choose one.
+    choose: Option<extern "C" fn(*const std::ffi::c_char)>,
+    /// The gestures offered to choose from, and the app they'd run in.
+    choosing: Option<(Vec<crate::config::Gesture>, Option<String>)>,
     // Kept so they stay registered while the app runs.
     _keep: Vec<Retained<AnyObject>>,
 }
@@ -156,6 +165,10 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
             changed,
             drawn,
             recording: false,
+            stopped: false,
+            notice: None,
+            choose: None,
+            choosing: None,
             _keep: keep,
         })
     });
@@ -167,6 +180,11 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
         state.gestures.load();
         start_tapping(state);
         let settings = settings::load();
+        state.stopped = settings.gestures_stopped;
+        if state.stopped {
+            println!("gestos: Gestures are stopped, as they were when Gestos quit.");
+        }
+        hold_back(state);
         register_shortcut(state, &settings.tile_shortcut);
         crate::trackpad::set_fingers(settings.trackpad_fingers);
         let trackpads = crate::trackpad::start();
@@ -253,6 +271,8 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
         tile_shortcut: view.tile_shortcut.clone(),
         tile_automatically: view.tile_automatically,
         trackpad_fingers: view.trackpad_fingers,
+        // Not one of the window's settings; it's kept as it is.
+        gestures_stopped: settings::load().gestures_stopped,
     };
     crate::trackpad::set_fingers(saved.trackpad_fingers);
     settings::save(&saved).map_err(|e| format!("Couldn't save the settings: {e}"))?;
@@ -418,20 +438,135 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
                 }
                 return;
             }
-            let app = NSWorkspace::sharedWorkspace()
-                .frontmostApplication()
-                .and_then(|app| app.bundleIdentifier())
-                .map(|id| id.to_string());
-            match state.gestures.find(&points, modifiers, app.as_deref()) {
-                Some(gesture) => {
-                    println!("gestos: \"{}\" in {}.", gesture.name, app.as_deref().unwrap_or("an unknown app"));
-                    let context = crate::actions::Context { gesture: gesture.name.clone(), app };
-                    crate::actions::run(gesture.actions.clone(), context);
+            let app = front_app();
+            // The app came to the front while it was drawn.
+            if state.gestures.is_paused(app.as_deref()) {
+                println!("gestos: Not running the gesture, as gestures are disabled in {}.", app.as_deref().unwrap_or(""));
+                return;
+            }
+            let mut candidates = state.gestures.candidates(&points, modifiers, app.as_deref());
+            match candidates.len() {
+                0 => {
+                    println!("gestos: The drawing ({} points) matches no gesture.", points.len());
+                    show_notice(state, "questionmark.circle", "Gesture not recognized", false);
                 }
-                None => println!("gestos: The drawing ({} points) matches no gesture.", points.len()),
+                1 => run_gesture(state, candidates.remove(0), app),
+                _ => {
+                    let names: Vec<&str> = candidates.iter().map(|g| g.name.as_str()).collect();
+                    println!("gestos: The drawing is close to {}; asking which.", names.join(", "));
+                    offer_choice(state, candidates, app);
+                }
             }
         }
     }
+}
+
+/// The app in front, by its bundle ID.
+fn front_app() -> Option<String> {
+    NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|app| app.bundleIdentifier()).map(|id| id.to_string())
+}
+
+/// Holds drawing back while gestures are stopped, or disabled in the app in front, so the button
+/// and the trackpad work there as without Gestos.
+fn hold_back(state: &mut State) {
+    let app = front_app();
+    let held = state.stopped || state.gestures.is_paused(app.as_deref());
+    crate::mouse::hold_back(held);
+}
+
+/// Shows a message at the bottom of the screen the pointer is on, with an SF Symbol, as the GNOME
+/// extension's panel does. A failure shows longer, and stands out.
+fn show_notice(state: &State, symbol: &str, text: &str, failed: bool) {
+    let Some(notice) = state.notice else { return };
+    let json = serde_json::json!({ "symbol": symbol, "text": text, "failed": failed });
+    if let Ok(json) = std::ffi::CString::new(json.to_string()) {
+        notice(json.as_ptr());
+    }
+}
+
+/// Runs a gesture, and says so.
+fn run_gesture(state: &State, gesture: crate::config::Gesture, app: Option<String>) {
+    println!("gestos: \"{}\" in {}.", gesture.name, app.as_deref().unwrap_or("an unknown app"));
+    let options = crate::catalog::options();
+    let symbol = crate::catalog::gesture_category(&gesture, &options).map_or("hand.draw", |category| category.symbol());
+    show_notice(state, symbol, &gesture.name, false);
+    let context = crate::actions::Context { gesture: gesture.name.clone(), app };
+    crate::actions::run(gesture.actions, context);
+}
+
+/// Offers the gestures a drawing is close to, at the pointer, to choose which runs. Without the
+/// window to offer them in, the closest runs.
+fn offer_choice(state: &mut State, candidates: Vec<crate::config::Gesture>, app: Option<String>) {
+    let Some(choose) = state.choose else {
+        let closest = candidates.into_iter().next().expect("several");
+        return run_gesture(state, closest, app);
+    };
+    let options = crate::catalog::options();
+    let entries: Vec<serde_json::Value> = candidates
+        .iter()
+        .map(|g| {
+            serde_json::json!({
+                "name": g.name,
+                "description": g.actions.first().map(|action| crate::editing::describe(action, &options)).unwrap_or_default(),
+                "points": g.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    state.choosing = Some((candidates, app));
+    if let Ok(json) = std::ffi::CString::new(serde_json::Value::Array(entries).to_string()) {
+        choose(json.as_ptr());
+    }
+}
+
+/// Runs the gesture chosen from those offered, by its place among them, or none, if it's negative.
+pub fn chosen(index: i32) {
+    with_state(|state| {
+        let Some((mut candidates, app)) = state.choosing.take() else { return };
+        match usize::try_from(index).ok().filter(|index| *index < candidates.len()) {
+            Some(index) => run_gesture(state, candidates.swap_remove(index), app),
+            None => println!("gestos: No gesture was chosen."),
+        }
+    });
+}
+
+/// Where messages and the gestures to choose from are shown.
+pub fn set_panels(notice: Option<extern "C" fn(*const std::ffi::c_char)>, choose: Option<extern "C" fn(*const std::ffi::c_char)>) {
+    with_state(|state| {
+        state.notice = notice;
+        state.choose = choose;
+    });
+}
+
+/// Says that an action failed, and why.
+pub fn action_failed(problem: String) {
+    with_state(|state| show_notice(state, "exclamationmark.triangle", &problem, true));
+}
+
+/// Whether gestures run, as the user left them.
+pub fn is_running() -> bool {
+    let mut running = true;
+    with_state(|state| running = !state.stopped);
+    running
+}
+
+/// Starts or stops gestures, and remembers it, so they stay as the user left them.
+pub fn set_running(running: bool) {
+    with_state(|state| {
+        state.stopped = !running;
+        let mut settings = settings::load();
+        settings.gestures_stopped = !running;
+        if let Err(e) = settings::save(&settings) {
+            eprintln!("gestos: Couldn't remember that gestures were {}: {e}", if running { "started" } else { "stopped" });
+        }
+        println!("gestos: Gestures {}.", if running { "started" } else { "stopped" });
+        hold_back(state);
+        notify(state);
+    });
+}
+
+/// Follows the apps gestures are disabled in, after they change.
+pub fn paused_changed() {
+    with_state(hold_back);
 }
 
 fn register_shortcut(state: &mut State, text: &str) {
@@ -664,6 +799,8 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
         observe(objc2_app_kit::NSWorkspaceDidActivateApplicationNotification, || {
             adopt_soon();
             read_front_menus();
+            // Gestures may be disabled in the app now in front.
+            with_state(hold_back);
         });
         observe(NSWorkspaceActiveSpaceDidChangeNotification, || {
             // A tiled Space gets the windows that came meanwhile, and one shown for the first time

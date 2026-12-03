@@ -2,6 +2,7 @@
 // an app's page, with the gestures on each and the actions to make new ones from. What each page
 // shows is worked out in Rust (editing.rs), as Linux works it out.
 
+import ServiceManagement
 import SwiftUI
 
 // MARK: - What Rust answers
@@ -41,6 +42,8 @@ struct OptionShown: Decodable, Hashable {
     var symbol: String
     var app: String?
     var count: Int
+    /// For an app's row, whether gestures are disabled in it.
+    var paused: Bool
     var category: String?
     var opensPage: Bool
     var apps: [String]
@@ -297,14 +300,23 @@ enum Flow: Identifiable {
 
 struct GesturesView: View {
     @ObservedObject private var model = GesturesWindowModel.shared
+    @ObservedObject private var gestos = GestosModel.shared
+
+    /// Whether gestures run, under the window's title, as the Linux app's header says.
+    private var status: String {
+        if gestos.running { return "Running" }
+        return SMAppService.mainApp.status == .enabled ? "Stopped, starts at login" : "Stopped"
+    }
 
     var body: some View {
         NavigationStack(path: $model.path) {
             PageView(route: nil)
                 // The main page's search, as on Linux, where typing on another page goes to it.
                 .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
+                .navigationSubtitle(status)
                 .navigationDestination(for: Route.self) { route in
                     PageView(route: route)
+                        .navigationSubtitle(status)
                         // The window's own back button is the one, as on Linux.
                         .navigationBarBackButtonHidden(true)
                 }
@@ -322,6 +334,16 @@ struct GesturesView: View {
             }
             // At the end of the header, as Linux has its Preferences button, which macOS calls
             // Settings.
+            // Beside Settings, as the Linux app's Start and Stop button.
+            ToolbarItem(placement: .primaryAction) {
+                Button(gestos.running ? "Stop" : "Start") {
+                    gestos.setRunning(!gestos.running)
+                }
+                .help(gestos.running
+                      ? "Stop gestures. Your mouse and trackpad will work normally."
+                      : "Start gestures. Hold the gesture button (normally right) and draw.")
+                .disabled(!gestos.trusted)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     AppWindow.settings.show()
@@ -812,7 +834,11 @@ struct OptionRow: View {
                     Text(keys).foregroundStyle(.secondary)
                 }
                 if option.opensPage {
-                    if option.count > 0 {
+                    // Where gestures are disabled, that's what matters about it, rather than how
+                    // many it has.
+                    if option.paused {
+                        Text("Paused").foregroundStyle(.secondary)
+                    } else if option.count > 0 {
                         Text("\(option.count)").foregroundStyle(.secondary)
                     }
                     Image(systemName: "chevron.right")

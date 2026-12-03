@@ -16,6 +16,8 @@ struct SettingsView: View {
     @State private var trackpadConflicts: [TrackpadConflict] = []
     @State private var failure: String?
     @State private var contentHeight: CGFloat = 600
+    /// The apps gestures are disabled in while they're in front.
+    @State private var pausedApps: [String] = []
 
     var body: some View {
         ScrollView {
@@ -33,6 +35,7 @@ struct SettingsView: View {
                         }
                     }
                     gestures
+                    disabledIn
                     tiling
                     yourGestures
                     troubleshooting
@@ -54,6 +57,7 @@ struct SettingsView: View {
         .onPreferenceChange(ContentHeight.self) { contentHeight = $0 }
         .frame(width: 560, height: min(contentHeight, (NSScreen.main?.visibleFrame.height ?? 800) - 120))
         .onAppear {
+            readPausedApps()
             model.refresh()
             loginItem.refresh()
             readTrackpad()
@@ -142,6 +146,61 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    /// The apps gestures are disabled in, as the Linux Preferences list them: each with a button
+    /// that removes it, and one beside the heading that adds one. In them, the mouse button and the
+    /// trackpad work as without Gestos.
+    private var disabledIn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Heading("Disable Gestures In")
+                Button("Add App…", action: addPausedApp)
+            }
+            if !pausedApps.isEmpty {
+                Boxed {
+                    ForEach(Array(pausedApps.enumerated()), id: \.offset) { index, app in
+                        if index > 0 {
+                            RowDivider()
+                        }
+                        HStack(spacing: 12) {
+                            AppIcon(bundleID: app, size: 32)
+                            Text(appName(app))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                setPaused(app, false)
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Remove")
+                            .accessibilityLabel("Remove")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 50)
+                    }
+                }
+            }
+        }
+    }
+
+    private func readPausedApps() {
+        pausedApps = (try? answer(gestos_paused_apps(), as: [String].self).get()) ?? []
+    }
+
+    private func addPausedApp() {
+        guard let app = chooseApp(), !pausedApps.contains(app) else { return }
+        setPaused(app, true)
+    }
+
+    private func setPaused(_ app: String, _ paused: Bool) {
+        if let problem = app.withCString({ taken(gestos_set_paused($0, paused)) }) {
+            failure = problem
+        }
+        readPausedApps()
+        // Actions inside Apps says which are paused.
+        GesturesWindowModel.shared.changed()
     }
 
     private var tiling: some View {

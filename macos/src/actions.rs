@@ -258,6 +258,8 @@ pub fn run(actions: Vec<ActionType>, context: Context) {
         for action in &actions {
             if let Err(problem) = run_action(action, &context) {
                 eprintln!("gestos: \"{}\": {problem}.", context.gesture);
+                crate::app::on_main(Box::new(move || crate::app::action_failed(problem)));
+                return;
             }
         }
     });

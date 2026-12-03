@@ -206,7 +206,7 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
     let Ok(mut state) = STATE.lock() else { return 0 };
     let device = device as usize;
     match &mut *state {
-        Fingers::Idle if touching.len() == wanted => {
+        Fingers::Idle if touching.len() == wanted && !crate::mouse::held_back() => {
             let middle = middle.expect("touching");
             let screen = pointer();
             let mut recognizer = GestureRecognizer::new(SAMPLE_DISTANCE, MIN_PATH_LENGTH);

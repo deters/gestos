@@ -142,6 +142,52 @@ pub extern "C" fn gestos_read_app_shortcuts(app: *const c_char, asked: bool) {
     }
 }
 
+/// Whether gestures run, as the user left them.
+#[no_mangle]
+pub extern "C" fn gestos_gestures_running() -> bool {
+    crate::app::is_running()
+}
+
+/// Starts or stops gestures. Stopped, the mouse and the trackpad work as without Gestos.
+#[no_mangle]
+pub extern "C" fn gestos_set_gestures_running(running: bool) {
+    crate::app::set_running(running);
+}
+
+/// The apps gestures are disabled in, as a JSON list of bundle IDs.
+#[no_mangle]
+pub extern "C" fn gestos_paused_apps() -> *mut c_char {
+    answer(crate::editing::paused_apps())
+}
+
+/// Disables gestures in an app, or enables them there again. Answers with what's wrong, if
+/// anything.
+#[no_mangle]
+pub extern "C" fn gestos_set_paused(app: *const c_char, paused: bool) -> *mut c_char {
+    let Some(app) = given(app) else { return ptr::null_mut() };
+    let result = crate::editing::set_paused(&app, paused);
+    crate::app::paused_changed();
+    match result {
+        Ok(()) => ptr::null_mut(),
+        Err(problem) => handed_back(problem),
+    }
+}
+
+/// Where messages show, and the gestures a drawing is close to are offered, both given as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_set_panels(
+    notice: Option<extern "C" fn(*const c_char)>,
+    choose: Option<extern "C" fn(*const c_char)>,
+) {
+    crate::app::set_panels(notice, choose);
+}
+
+/// The gesture chosen from those offered, by its place among them, or -1 for none.
+#[no_mangle]
+pub extern "C" fn gestos_chosen(index: i32) {
+    crate::app::chosen(index);
+}
+
 /// The gesture an action already has in the same apps, which a new one for it opens instead, or
 /// null.
 #[no_mangle]

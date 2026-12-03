@@ -91,7 +91,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let text = String(cString: json)
             DispatchQueue.main.async { DrawingInbox.receive(text) }
         })
+        // What a gesture did, at the bottom of the screen, and the gestures a drawing is close to,
+        // at the pointer, to choose one.
+        gestos_set_panels({ json in
+            guard let json else { return }
+            let text = String(cString: json)
+            DispatchQueue.main.async { NoticePanel.show(text) }
+        }, { json in
+            guard let json else { return }
+            let text = String(cString: json)
+            DispatchQueue.main.async { ChooserPanel.show(text) }
+        })
         GestosModel.shared.refresh()
+        // Stopped gestures start again at login, as they do on Linux. Opened by the user, they
+        // stay as the user left them.
+        if launchedAtLogin && !GestosModel.shared.running {
+            GestosModel.shared.setRunning(true)
+        }
         // Opened by the user, it shows its window; opened at login, it stays in the menu bar.
         if !launchedAtLogin {
             AppWindow.gestures.show()
@@ -143,6 +159,8 @@ final class GestosModel: ObservableObject {
 
     @Published private(set) var trusted = false
     @Published private(set) var tiling = false
+    /// Whether gestures run, or the user stopped them.
+    @Published private(set) var running = true
     @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, trackpadFingers: 0, shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false, hideGestures: false)
     /// What went wrong when settings were last saved, if anything did.
     @Published var problem: String?
@@ -150,6 +168,7 @@ final class GestosModel: ObservableObject {
     func refresh() {
         trusted = gestos_is_trusted()
         tiling = gestos_is_tiling()
+        running = gestos_gestures_running()
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         if let json = taken(gestos_settings())?.data(using: .utf8),
@@ -163,6 +182,12 @@ final class GestosModel: ObservableObject {
         encoder.keyEncodingStrategy = .convertToSnakeCase
         guard let json = try? encoder.encode(changed), let text = String(data: json, encoding: .utf8) else { return }
         problem = text.withCString { taken(gestos_save_settings($0)) }
+        refresh()
+    }
+
+    /// Starts or stops gestures, as the Linux app's Start and Stop button does.
+    func setRunning(_ running: Bool) {
+        gestos_set_gestures_running(running)
         refresh()
     }
 
@@ -205,6 +230,8 @@ struct MenuContent: View {
             Button("Allow Gestos to Control Windows…") { gestos_open_accessibility_settings() }
             Divider()
         }
+        Toggle("Gestures", isOn: Binding(get: { model.running }, set: { model.setRunning($0) }))
+            .disabled(!model.trusted)
         tileToggle
             .disabled(!model.trusted)
         Divider()

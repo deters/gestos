@@ -49,6 +49,9 @@ pub struct OptionShown {
     pub app: Option<String>,
     /// How many gestures there are for the app, or in the category.
     pub count: usize,
+    /// For an app's row, whether gestures are disabled in it, which matters more than how many
+    /// it has.
+    pub paused: bool,
     /// A category's row opens its page rather than making a gesture.
     pub category: Option<Category>,
     /// Whether it opens a page, a category's or an app's, rather than the editor.
@@ -77,6 +80,7 @@ fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &str) -> Opt
         symbol: option.category.symbol(),
         app,
         count: 0,
+        paused: false,
         category: None,
         opens_page: false,
         apps: Vec::new(),
@@ -92,6 +96,7 @@ fn category_shown(category: Category, count: usize) -> OptionShown {
         symbol: category.symbol(),
         app: None,
         count,
+        paused: false,
         category: Some(category),
         opens_page: true,
         apps: Vec::new(),
@@ -101,14 +106,15 @@ fn category_shown(category: Category, count: usize) -> OptionShown {
 }
 
 /// An app, which opens its own page, of what's done inside it, with how many gestures are made
-/// inside it.
-fn app_shown(app: &str, name: String, gestures: &[Gesture]) -> OptionShown {
+/// inside it, or that they're disabled there.
+fn app_shown(app: &str, name: String, gestures: &[Gesture], paused: &[String]) -> OptionShown {
     OptionShown {
         key: String::new(),
         name,
         symbol: Category::InsideApps.symbol(),
         app: Some(app.to_string()),
         count: gestures_inside(gestures, app).count(),
+        paused: paused.iter().any(|other| other == app),
         category: None,
         opens_page: true,
         apps: Vec::new(),
@@ -154,7 +160,7 @@ pub fn name_from_search(query: &str, action_name: &str) -> Option<String> {
 }
 
 /// What an action does, in words, as the Linux app's `get_action_human_readable`.
-fn describe(action: &ActionType, options: &[ActionOption]) -> String {
+pub fn describe(action: &ActionType, options: &[ActionOption]) -> String {
     match action {
         ActionType::Keypress(keys) if keys.is_empty() => "Custom Keyboard Shortcut".to_string(),
         ActionType::Keypress(keys) => catalog::standard_shortcut_name(keys)
@@ -319,11 +325,11 @@ impl Page {
     }
 }
 
-fn suggestion_row(suggestion: &Suggestion, gestures: &[Gesture], query: &str) -> Row {
+fn suggestion_row(suggestion: &Suggestion, gestures: &[Gesture], query: &str, paused: &[String]) -> Row {
     Row::option(match suggestion {
         Suggestion::Action(option) => option_shown(option, gestures, query),
         Suggestion::Category(category, count) => category_shown(*category, *count),
-        Suggestion::App(app) => app_shown(app, format!("Actions inside {}", catalog::app_name(app)), gestures),
+        Suggestion::App(app) => app_shown(app, format!("Actions inside {}", catalog::app_name(app)), gestures, paused),
     })
 }
 
@@ -365,7 +371,7 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
         return Ok(app_page(app, &gestures, &options));
     }
     if let Some(category) = request.category {
-        return Ok(category_page(category, &gestures, &options));
+        return Ok(category_page(category, &gestures, &options, &config.gestures_paused));
     }
 
     let query = request.query.trim();
@@ -428,7 +434,7 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
     page.add(None, apart.iter().map(|o| Row::option(option_shown(o, &gestures, query))).collect(), true);
     // The categories alone need no heading, as they're all the page has.
     let heading = (!shows_categories).then(|| "Create New Gesture".to_string());
-    page.add(heading, found.iter().map(|s| suggestion_row(s, &gestures, query)).collect(), false);
+    page.add(heading, found.iter().map(|s| suggestion_row(s, &gestures, query, &config.gestures_paused)).collect(), false);
     if gestures_shown && none_shown && found.is_empty() && apart.is_empty() {
         page.empty = Some(if searching {
             ("Nothing Found".to_string(), Some("Try different words.".to_string()))
@@ -442,10 +448,10 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
 /// A category's page: each action, with its gesture's drawing if it has one, in the order they're
 /// offered. Those made one's own, like a command, come first, apart, each followed by the gestures
 /// made with it. "Actions inside Apps" lists the apps instead, each opening its own page.
-fn category_page(category: Category, gestures: &[Gesture], options: &[ActionOption]) -> Page {
+fn category_page(category: Category, gestures: &[Gesture], options: &[ActionOption], paused: &[String]) -> Page {
     let mut page = Page { title: Some(category.name().to_string()), symbol: Some(category.symbol()), ..Page::default() };
     if category == Category::InsideApps {
-        let rows = catalog::installed_apps().into_iter().map(|(app, name)| Row::option(app_shown(&app, name, gestures))).collect();
+        let rows = catalog::installed_apps().into_iter().map(|(app, name)| Row::option(app_shown(&app, name, gestures, paused))).collect();
         page.add(None, rows, false);
         return page;
     }
@@ -481,7 +487,7 @@ fn category_page(category: Category, gestures: &[Gesture], options: &[ActionOpti
                 }
                 rows.extend(its.iter().map(|g| Row::gesture(g, options, false)));
             }
-            other => rows.push(suggestion_row(other, gestures, "")),
+            other => rows.push(suggestion_row(other, gestures, "", paused)),
         }
     }
     // Any whose action isn't offered here, last.
@@ -556,6 +562,21 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
     rows.extend(inside.iter().map(|g| Row::gesture(g, options, false)));
     page.add(None, rows, true);
     page
+}
+
+/// The apps gestures are disabled in while they're in front, by their bundle IDs.
+pub fn paused_apps() -> Result<Vec<String>, String> {
+    Ok(load()?.gestures_paused)
+}
+
+/// Disables gestures in an app, or enables them there again.
+pub fn set_paused(app: &str, paused: bool) -> Result<(), String> {
+    let mut config = load()?;
+    config.gestures_paused.retain(|other| other != app);
+    if paused {
+        config.gestures_paused.push(app.to_string());
+    }
+    config.save_to_file().map_err(|e| format!("Couldn't save the change: {e}"))
 }
 
 /// The gesture an action already has in the same apps, which making a new one for it opens
@@ -917,7 +938,7 @@ mod tests {
     #[test]
     fn a_gesture_shows_on_its_actions_row_in_its_category() {
         let options = catalog::options();
-        let page = category_page(Category::Windows, &[made("Close Window", ActionType::Kill, &[])], &options);
+        let page = category_page(Category::Windows, &[made("Close Window", ActionType::Kill, &[])], &options, &[]);
         let titles = titles(&page);
         assert!(titles.contains(&"gesture Close Window".to_string()));
         assert!(!titles.contains(&"Close Window".to_string()));
@@ -932,13 +953,13 @@ mod tests {
         let page = app_page_with("com.apple.Safari", &[inside.clone()], &options, None);
         assert!(page.sections.iter().flat_map(|s| &s.rows).any(|row| row.gesture.as_ref().is_some_and(|g| g.id == inside.id)));
         // Not on its action's category's page.
-        let shortcuts = category_page(Category::KeyboardShortcuts, &[inside], &options);
+        let shortcuts = category_page(Category::KeyboardShortcuts, &[inside], &options, &[]);
         assert!(!titles(&shortcuts).iter().any(|title| title.starts_with("gesture")));
     }
 
     #[test]
     fn the_keyboard_shortcuts_page_leads_to_the_apps_shortcuts() {
-        let page = category_page(Category::KeyboardShortcuts, &[], &catalog::options());
+        let page = category_page(Category::KeyboardShortcuts, &[], &catalog::options(), &[]);
         let apart = page.sections.iter().find(|section| section.apart).unwrap();
         let last = apart.rows.last().and_then(|row| row.option.as_ref()).unwrap();
         assert_eq!(last.name, "Shortcuts in Apps");

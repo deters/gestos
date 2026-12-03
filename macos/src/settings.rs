@@ -20,8 +20,11 @@ fn file_text(settings: &Settings) -> String {
          tile_automatically: {}\n\
          \n\
          # How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.\n\
-         trackpad_fingers: {}\n",
-        settings.window_gap, settings.tile_shortcut, settings.tile_automatically, settings.trackpad_fingers
+         trackpad_fingers: {}\n\
+         \n\
+         # Whether gestures were stopped, so the mouse and the trackpad work as without Gestos.\n\
+         gestures_stopped: {}\n",
+        settings.window_gap, settings.tile_shortcut, settings.tile_automatically, settings.trackpad_fingers, settings.gestures_stopped
     )
 }
 
@@ -44,11 +47,19 @@ pub struct Settings {
     pub tile_automatically: bool,
     /// How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.
     pub trackpad_fingers: u8,
+    /// Whether the user stopped gestures, which stay stopped until they start them again.
+    pub gestures_stopped: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { window_gap: 8, tile_shortcut: "Control+Alt+T".to_string(), tile_automatically: false, trackpad_fingers: 0 }
+        Settings {
+            window_gap: 8,
+            tile_shortcut: "Control+Alt+T".to_string(),
+            tile_automatically: false,
+            trackpad_fingers: 0,
+            gestures_stopped: false,
+        }
     }
 }
 
@@ -110,7 +121,13 @@ mod tests {
     #[test]
     fn reads_the_default_file() {
         assert_eq!(parse(&file_text(&Settings::default())).unwrap(), Settings::default());
-        let changed = Settings { window_gap: 0, tile_shortcut: "Super+Shift+F5".to_string(), tile_automatically: true, trackpad_fingers: 4 };
+        let changed = Settings {
+            window_gap: 0,
+            tile_shortcut: "Super+Shift+F5".to_string(),
+            tile_automatically: true,
+            trackpad_fingers: 4,
+            gestures_stopped: true,
+        };
         assert_eq!(parse(&file_text(&changed)).unwrap(), changed);
     }
 

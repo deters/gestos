@@ -117,6 +117,17 @@ static DRAW_BUTTON: AtomicI32 = AtomicI32::new(3);
 static OVERVIEW_CLICK: AtomicBool = AtomicBool::new(false);
 /// A left click taken for the overview, whose release is taken too, and the right button's.
 static CHORD_TAKEN: AtomicBool = AtomicBool::new(false);
+/// Whether drawing is held back: gestures are stopped, or disabled in the app in front. The button
+/// and the trackpad then do what they do without Gestos.
+static HELD_BACK: AtomicBool = AtomicBool::new(false);
+
+pub fn hold_back(held: bool) {
+    HELD_BACK.store(held, Ordering::Relaxed);
+}
+
+pub fn held_back() -> bool {
+    HELD_BACK.load(Ordering::Relaxed)
+}
 
 /// What draws, from the gestures' settings: the button, and whether both buttons show the
 /// overview.
@@ -216,6 +227,8 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
     let (down, dragged, up) = events_of(button);
     match kind {
         _ if kind == up && CHORD_TAKEN.swap(false, Ordering::Relaxed) => ptr::null_mut(),
+        // The app gets the button, as it would without Gestos.
+        _ if kind == down && held_back() => event,
         _ if kind == down => {
             let mut recognizer = GestureRecognizer::new(SAMPLE_DISTANCE, MIN_PATH_LENGTH);
             recognizer.set_x(at.x);

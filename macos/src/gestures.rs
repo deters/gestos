@@ -147,28 +147,35 @@ impl Gestures {
         Ok(())
     }
 
-    /// The gesture drawn, with the modifiers held, in the app in front. One made for that app is
-    /// an exception to those that work everywhere, as on Linux. Where a drawing is close to
-    /// several, the closest is taken, as the Mac has no chooser yet.
-    pub fn find(&mut self, points: &[Point2D], modifiers: Modifiers, app: Option<&str>) -> Option<Gesture> {
+    /// Whether gestures are disabled in an app, while it's in front.
+    pub fn is_paused(&mut self, app: Option<&str>) -> bool {
         self.load();
-        let config = self.config.as_ref()?;
+        let (Some(config), Some(app)) = (self.config.as_ref(), app) else { return false };
+        config.gestures_paused.iter().any(|paused| paused == app)
+    }
+
+    /// The gestures a drawing is close to, with the modifiers held, in the app in front, the
+    /// closest first. Those made for that app are an exception to those that work everywhere, so
+    /// when a drawing matches both, only the app's own count, as on Linux. Several are offered to
+    /// choose from.
+    pub fn candidates(&mut self, points: &[Point2D], modifiers: Modifiers, app: Option<&str>) -> Vec<Gesture> {
+        self.load();
+        let Some(config) = self.config.as_ref() else { return Vec::new() };
         let templates: Vec<(String, Vec<Point2D>)> = config
             .gestures
             .iter()
             .filter(|g| !g.is_deleted && g.modifiers == modifiers && g.works_in(app))
             .map(|g| (g.name.clone(), g.points.clone()))
             .collect();
-        let candidates: Vec<&Gesture> = match_gesture_candidates(points, &templates)
+        let candidates: Vec<Gesture> = match_gesture_candidates(points, &templates)
             .iter()
-            .filter_map(|name| config.gestures.iter().find(|g| &g.name == name))
+            .filter_map(|name| config.gestures.iter().find(|g| &g.name == name).cloned())
             .collect();
-        if candidates.len() > 1 {
-            let names: Vec<&str> = candidates.iter().map(|g| g.name.as_str()).collect();
-            println!("gestos: The drawing is close to {}; taking the first.", names.join(", "));
+        if candidates.iter().any(|g| !g.apps.is_empty()) {
+            candidates.into_iter().filter(|g| !g.apps.is_empty()).collect()
+        } else {
+            candidates
         }
-        let for_app = candidates.iter().find(|g| !g.apps.is_empty());
-        for_app.or(candidates.first()).map(|g| (*g).clone())
     }
 }
 
