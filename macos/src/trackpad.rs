@@ -208,8 +208,11 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
             touching.iter().map(|f| f.normalized.position.y as f64).sum::<f64>() / n,
         )
     });
-    let Ok(mut state) = STATE.lock() else { return 0 };
     let device = device as usize;
+    if let Ok(mut touch) = LAST_TOUCH.lock() {
+        *touch = middle.map(|middle| Touch { count: touching.len(), middle, device });
+    }
+    let Ok(mut state) = STATE.lock() else { return 0 };
     match &mut *state {
         Fingers::Idle if touching.len() == wanted && !crate::mouse::paused_here() => {
             let middle = middle.expect("touching");
@@ -277,6 +280,16 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
     0
 }
 
+/// The fingers on a trackpad in its last frame: how many, where their middle was, and which
+/// trackpad, whatever Gestos was doing with them.
+struct Touch {
+    count: usize,
+    middle: (f64, f64),
+    device: usize,
+}
+
+static LAST_TOUCH: Mutex<Option<Touch>> = Mutex::new(None);
+
 /// Whether a window's move waits for the main thread to place it, so moves don't pile up.
 static MOVE_PENDING: AtomicBool = AtomicBool::new(false);
 
@@ -285,13 +298,28 @@ pub fn moved() {
     MOVE_PENDING.store(false, Ordering::Relaxed);
 }
 
-/// The trackpad was pressed down: while fingers draw a gesture on it, they move the window under
-/// the pointer instead. Says whether they do, which takes the click.
+/// The trackpad was pressed down with at least as many fingers as draw gestures on it: they move
+/// the window under the pointer instead, whether they'd started drawing yet or not, or rest with
+/// one more beside them. Says whether they do, which takes the click.
 pub fn start_moving() -> bool {
+    let wanted = FINGERS.load(Ordering::Relaxed) as usize;
+    if wanted == 0 || crate::mouse::paused_here() {
+        return false;
+    }
     let Ok(mut state) = STATE.lock() else { return false };
-    let Fingers::Drawing { device, last, .. } = &*state else { return false };
-    let (from, device) = (*last, *device);
+    let (from, device) = match &*state {
+        Fingers::Drawing { device, last, .. } => (*last, *device),
+        Fingers::Moving { .. } => return false,
+        _ => {
+            let Ok(touch) = LAST_TOUCH.lock() else { return false };
+            match touch.as_ref() {
+                Some(touch) if touch.count >= wanted => (touch.middle, touch.device),
+                _ => return false,
+            }
+        }
+    };
     *state = Fingers::Moving { from, device };
+    DRAWING.store(true, Ordering::Relaxed);
     MOVE_PENDING.store(false, Ordering::Relaxed);
     crate::app::hand_over(Drawing::Cancelled);
     crate::app::hand_over(Drawing::MoveStarted);
