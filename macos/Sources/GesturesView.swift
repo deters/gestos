@@ -140,6 +140,12 @@ enum InstalledApps {
         func contents(_ folder: URL) -> [URL] {
             (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         }
+        // Finder, and the system's other apps a person opens, which macOS keeps apart, as
+        // Spotlight finds them.
+        add(URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app"), from: nil)
+        for url in contents(URL(fileURLWithPath: "/System/Library/CoreServices/Applications")) where url.pathExtension == "app" {
+            add(url, from: nil)
+        }
         for folder in folders {
             for url in contents(URL(fileURLWithPath: folder)) {
                 if url.pathExtension == "app" {
