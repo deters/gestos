@@ -254,7 +254,7 @@ fn refresh_app_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&str>)
     heading.set_margin_bottom(18);
     heading.set_halign(gtk::Align::Center);
     heading.append(&crate::ui::app_picker::app_icon(app, 64));
-    let title = gtk::Label::new(Some(&name));
+    let title = gtk::Label::new(Some(&format!("Actions inside {name}")));
     title.add_css_class("title-1");
     title.set_wrap(true);
     title.set_justify(gtk::Justification::Center);

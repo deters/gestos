@@ -509,7 +509,7 @@ fn app_page(app: &str, gestures: &[Gesture], options: &[ActionOption]) -> Page {
 /// An app's page, with the shortcuts read from its menus, or None if they never were.
 fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menus: Option<Vec<crate::menus::Section>>) -> Page {
     let name = catalog::app_name(app);
-    let mut page = Page { title: Some(name.clone()), app: Some(app.to_string()), ..Page::default() };
+    let mut page = Page { title: Some(format!("Actions inside {name}")), app: Some(app.to_string()), ..Page::default() };
     let mut inside: Vec<Gesture> = gestures_inside(gestures, app).cloned().collect();
     let custom = options.iter().find(|o| catalog::is_custom_shortcut(o));
     page.menus_read = Some(menus.is_some());
