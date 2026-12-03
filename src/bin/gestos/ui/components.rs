@@ -7,7 +7,6 @@ use std::cell::RefCell;
 use gestos::config::{ActionType, Gesture};
 use gestos::protractor::Point2D;
 use crate::state::AppState;
-use crate::ui::main_window::refresh_gesture_list;
 
 /// Escape and Ctrl+W close a dialog, as in GNOME's own apps.
 pub fn close_with_keys(window: &impl IsA<gtk::Window>) {
@@ -35,7 +34,13 @@ fn add_close_keys(window: &impl IsA<gtk::Window>, escape: bool) {
     });
 }
 
+/// Shows an error's message, which can be copied, to paste in a bug report.
 pub fn show_error_dialog<W: IsA<gtk::Window>>(parent: &W, message: &str) {
+    show_error_dialog_titled(parent, None, message);
+}
+
+/// Shows an error, under a title that says what failed, if it isn't plain from the message.
+pub fn show_error_dialog_titled<W: IsA<gtk::Window>>(parent: &W, title: Option<&str>, message: &str) {
     let dialog = gtk::Window::new();
     dialog.set_transient_for(Some(parent));
     dialog.set_modal(true);
@@ -63,10 +68,13 @@ pub fn show_error_dialog<W: IsA<gtk::Window>>(parent: &W, message: &str) {
     let text_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
     text_box.set_hexpand(true);
 
-    let title_label = gtk::Label::new(None);
-    title_label.set_markup("<b>Failed to start Gestos daemon</b>");
-    title_label.set_halign(gtk::Align::Start);
-    text_box.append(&title_label);
+    if let Some(title) = title {
+        let title_label = gtk::Label::new(Some(title));
+        title_label.add_css_class("heading");
+        title_label.set_wrap(true);
+        title_label.set_halign(gtk::Align::Start);
+        text_box.append(&title_label);
+    }
 
     let label = gtk::Label::new(Some(message));
     label.set_wrap(true);
@@ -78,9 +86,17 @@ pub fn show_error_dialog<W: IsA<gtk::Window>>(parent: &W, message: &str) {
     content_box.append(&text_box);
     vbox.append(&content_box);
 
-    let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     button_box.set_halign(gtk::Align::End);
     button_box.set_margin_top(12);
+    // So that it needn't be typed, to look it up or to report it.
+    let copy_button = gtk::Button::with_mnemonic("_Copy Message");
+    let copied = match title {
+        Some(title) => format!("{title}\n{message}"),
+        None => message.to_string(),
+    };
+    copy_button.connect_clicked(move |button| button.clipboard().set_text(&copied));
+    button_box.append(&copy_button);
     let ok_button = gtk::Button::with_mnemonic("_OK");
     ok_button.set_width_request(80);
     ok_button.set_receives_default(true);
@@ -153,12 +169,14 @@ fn kind_icon(action: &ActionType) -> (&'static str, &'static str) {
         _ => (action.own_icon_name(), "icon-bg-blue"),
     }
 }
+/// Draws a gesture's path, in violet to pink, or with `ink`, in that one color, dimmed, as in a
+/// list of them, where it's one of many.
 pub fn draw_gesture_path(
     cr: &cairo::Context,
     points: &[Point2D],
     width: f64,
     height: f64,
-    _draw_bg: bool,
+    ink: Option<(f64, f64, f64)>,
     fit_to_canvas: bool,
 ) {
     // Background is transparent to naturally display the theme-dependent container background (e.g. @view_bg_color)
@@ -193,8 +211,10 @@ pub fn draw_gesture_path(
     let max_dim = w.max(h);
     let scale = if fit_to_canvas {
         let size = width.min(height);
+        // Small in a row, it fills more of its room.
+        let fill = if ink.is_some() { 0.8 } else { 0.62 };
         if max_dim > 1.0 {
-            (size * 0.62) / max_dim
+            (size * fill) / max_dim
         } else {
             1.0
         }
@@ -212,15 +232,22 @@ pub fn draw_gesture_path(
         cr.translate(-cx, -cy);
     }
 
-    cr.set_line_width(4.0 / scale);
+    // In a row, thinner, and with a smaller arrowhead, as it's drawn smaller.
+    let thin = if ink.is_some() { 0.5 } else { 1.0 };
+    cr.set_line_width(4.0 * thin / scale);
     cr.set_line_cap(cairo::LineCap::Round);
     cr.set_line_join(cairo::LineJoin::Round);
 
-    // Draw stroke gradient (violet to pink)
-    let pat = cairo::LinearGradient::new(min_x, min_y, max_x, max_y);
-    pat.add_color_stop_rgba(0.0, 0.49, 0.27, 0.90, 0.9);
-    pat.add_color_stop_rgba(1.0, 0.98, 0.72, 0.80, 0.9);
-    cr.set_source(&pat).unwrap();
+    match ink {
+        Some((r, g, b)) => cr.set_source_rgba(r, g, b, 0.7),
+        // Draw stroke gradient (violet to pink)
+        None => {
+            let pat = cairo::LinearGradient::new(min_x, min_y, max_x, max_y);
+            pat.add_color_stop_rgba(0.0, 0.49, 0.27, 0.90, 0.9);
+            pat.add_color_stop_rgba(1.0, 0.98, 0.72, 0.80, 0.9);
+            cr.set_source(&pat).unwrap();
+        }
+    }
 
     // In curves, as it was drawn, with its sharp corners kept.
     cr.move_to(points[0].x, points[0].y);
@@ -243,10 +270,10 @@ pub fn draw_gesture_path(
             let angle = dy.atan2(dx);
 
             // Arrowhead size relative to scale
-            let arrow_length = 12.0 / scale;
+            let arrow_length = 12.0 * thin / scale;
 
             // Calculate base corners perpendicular to the end of the line
-            let half_width = 5.0 / scale;
+            let half_width = 5.0 * thin / scale;
             let perp_angle = angle + std::f64::consts::FRAC_PI_2;
             let x1 = end.x + half_width * perp_angle.cos();
             let y1 = end.y + half_width * perp_angle.sin();
@@ -257,7 +284,7 @@ pub fn draw_gesture_path(
             let tip_x = end.x + arrow_length * angle.cos();
             let tip_y = end.y + arrow_length * angle.sin();
 
-            cr.set_source_rgba(0.49, 0.27, 0.90, 1.0);
+            set_end_color(cr, ink);
             cr.move_to(tip_x, tip_y);
             cr.line_to(x1, y1);
             cr.line_to(x2, y2);
@@ -265,14 +292,23 @@ pub fn draw_gesture_path(
             cr.fill().unwrap();
         } else {
             // Fallback: draw a simple circle if the last segment has zero length
-            cr.set_source_rgba(0.49, 0.27, 0.90, 1.0);
-            cr.arc(end.x, end.y, 5.0 / scale, 0.0, 2.0 * std::f64::consts::PI);
+            set_end_color(cr, ink);
+            cr.arc(end.x, end.y, 5.0 * thin / scale, 0.0, 2.0 * std::f64::consts::PI);
             cr.fill().unwrap();
         }
     }
 
     cr.restore().unwrap();
 }
+
+/// The arrowhead's color: violet, or the path's own ink, as dimmed.
+fn set_end_color(cr: &cairo::Context, ink: Option<(f64, f64, f64)>) {
+    match ink {
+        Some((r, g, b)) => cr.set_source_rgba(r, g, b, 0.7),
+        None => cr.set_source_rgba(0.49, 0.27, 0.90, 1.0),
+    }
+}
+
 pub fn get_action_human_readable(action: &ActionType) -> String {
     match action {
         ActionType::Iconify => "Minimize Window".to_string(),
@@ -361,22 +397,18 @@ pub fn get_action_human_readable(action: &ActionType) -> String {
         ActionType::ToggleMiddleClickPaste => "Toggle Middle Click Paste".to_string(),
     }
 }
-pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>) -> gtk::ListBoxRow {
+/// A gesture's row: its action, as an action's row shows it, with the gesture's drawing at its end.
+/// With `show_apps`, where it isn't on its app's page, the apps it works in follow its name.
+pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, show_apps: bool) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     row.add_css_class("gesture-row");
 
+    // The room above and below is the text's, as in the rows that open pages, so the rows are as
+    // tall, and the drawing can take some of it.
     let main_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     main_hbox.set_margin_start(16);
     main_hbox.set_margin_end(16);
-    main_hbox.set_margin_top(12);
-    main_hbox.set_margin_bottom(12);
 
-    let drag_handle = gtk::Image::from_icon_name("list-drag-handle-symbolic");
-    drag_handle.add_css_class("drag-handle");
-    // Set here, as GTK's CSS has no cursor property. While dragging, the drag's own one shows.
-    drag_handle.set_cursor_from_name(Some("grab"));
-    drag_handle.set_valign(gtk::Align::Center);
-    main_hbox.append(&drag_handle);
 
     // A custom action or shortcut named by the user shows that name, even one with a standard
     // shortcut's keys. Others are named after their action, as "Advanced Action", followed by its
@@ -435,30 +467,26 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>) -
             ("system-run-symbolic".into(), "icon-bg-blue")
         };
 
-        let icon_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        icon_box.add_css_class("icon-holder");
-        icon_box.add_css_class(bg_class);
-        icon_box.set_valign(gtk::Align::Center);
-        // One that opens an app first shows that app's own icon.
+        // At the size the rows that open pages have theirs, so the rows are as tall. One that opens
+        // an app first shows that app's own icon.
         let app = gesture.actions.first().and_then(crate::ui::app_picker::first_app).or(only_app);
         let icon = match app {
-            Some(app) => crate::ui::app_picker::app_icon(app, 32),
-            None => {
-                let icon = gtk::Image::from_icon_name(&icon_name);
-                icon.set_icon_size(gtk::IconSize::Large);
-                icon
-            }
+            Some(app) => crate::ui::app_picker::app_icon(app, 16),
+            None => gtk::Image::from_icon_name(&icon_name),
         };
-        icon_box.append(&icon);
-        main_hbox.append(&icon_box);
+        icon.add_css_class(bg_class);
+        icon.set_valign(gtk::Align::Center);
+        main_hbox.append(&icon);
     }
 
     // 2. Info text label
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
     vbox.set_hexpand(true);
     vbox.set_valign(gtk::Align::Center);
+    vbox.set_margin_top(12);
+    vbox.set_margin_bottom(12);
 
-    if let Some(keys) = has_keypress {
+    let line = if let Some(keys) = has_keypress {
         let row_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         row_hbox.set_halign(gtk::Align::Start);
         row_hbox.set_valign(gtk::Align::Center);
@@ -475,7 +503,7 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>) -
                 // As shortcuts' names write it.
                 let part = if *part == "Control" { "Ctrl" } else { part };
                 let keycap_label = gtk::Label::new(Some(part));
-                keycap_label.add_css_class("keycap");
+                keycap_label.add_css_class("keycap-row");
                 keycap_label.set_valign(gtk::Align::Center);
                 row_hbox.append(&keycap_label);
             }
@@ -485,7 +513,7 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>) -
             none_label.set_valign(gtk::Align::Center);
             row_hbox.append(&none_label);
         }
-        vbox.append(&row_hbox);
+        row_hbox
     } else {
         let action_desc = if named {
             gesture.name.clone()
@@ -499,11 +527,20 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>) -
         } else {
             "No Action Configured".to_string()
         };
+        // As an action's row names it.
         let title_label = gtk::Label::new(Some(&action_desc));
         title_label.set_halign(gtk::Align::Start);
-        title_label.set_markup(&format!("<b>{}</b>", gtk::glib::markup_escape_text(&action_desc)));
-        vbox.append(&title_label);
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        line.append(&title_label);
+        line
+    };
+    if show_apps && !gesture.apps.is_empty() {
+        let apps = gtk::Label::new(Some(&format!("\u{b7} {}", crate::ui::app_picker::apps_named(&gesture.apps))));
+        apps.add_css_class("dim-label");
+        apps.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        line.append(&apps);
     }
+    vbox.append(&line);
 
     main_hbox.append(&vbox);
 
@@ -528,91 +565,40 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>) -
         main_hbox.append(&warning);
     }
 
-    // 3. Mini Cairo preview canvas
-    let preview_frame = gtk::Frame::new(None);
-    preview_frame.add_css_class("gesture-preview-frame");
-    preview_frame.set_size_request(120, 60);
-    preview_frame.set_valign(gtk::Align::Center);
+    // 3. What triggers it, as an action's shortcut would show.
+    append_trigger(&main_hbox, gesture);
+    row.set_child(Some(&main_hbox));
 
-    let preview_canvas = gtk::DrawingArea::new();
-    preview_canvas.set_vexpand(true);
-    let pts_clone = gesture.points.clone();
-    preview_canvas.set_draw_func(move |_, cr, width, height| {
-        draw_gesture_path(cr, &pts_clone, width as f64, height as f64, true, true);
-    });
-    // The keys to hold and the apps it's for show on the drawing, small, in its corner, as they're
-    // part of what triggers the gesture.
-    let preview = gtk::Overlay::new();
-    preview.set_child(Some(&preview_canvas));
+    row
+}
+/// Ends an action's row with the gesture that triggers it, where a shortcut's keys would be: the
+/// keys to hold, small, as they're part of what triggers it, then its drawing, as tall as the row,
+/// less a little, so it doesn't make the row taller. The apps it's for are the page's or the
+/// group's it's in.
+pub fn append_trigger(row_box: &gtk::Box, gesture: &Gesture) {
     let keys = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-    keys.set_halign(gtk::Align::Start);
-    keys.set_valign(gtk::Align::Start);
-    keys.set_margin_start(4);
-    keys.set_margin_top(4);
+    keys.set_valign(gtk::Align::Center);
     for label in gesture.modifiers.shown_labels(&gestos::keyboards::modifier_names()) {
         let keycap = gtk::Label::new(Some(label));
         keycap.add_css_class("keycap-small");
         keys.append(&keycap);
     }
-    if !gesture.apps.is_empty() {
-        keys.append(&crate::ui::app_picker::app_icons(&gesture.apps));
-    }
-    preview.add_overlay(&keys);
-    // The path is drawn below them, so they don't hide it.
-    if !gesture.apps.is_empty() {
-        preview_canvas.set_margin_top(20);
-    } else if !gesture.modifiers.is_empty() {
-        preview_canvas.set_margin_top(16);
-    }
-    preview_frame.set_child(Some(&preview));
-    main_hbox.append(&preview_frame);
-    row.set_child(Some(&main_hbox));
+    keys.set_visible(keys.first_child().is_some());
+    row_box.append(&keys);
 
-    // 4. Drag and Drop Controllers for reordering
-    let drag_source = gtk::DragSource::new();
-    drag_source.set_actions(gdk::DragAction::MOVE);
-    let id_str = gesture.id.clone();
-    drag_source.connect_prepare(move |_, _, _| {
-        let value = id_str.to_value();
-        let provider = gdk::ContentProvider::for_value(&value);
-        Some(provider)
+    let drawing = gtk::DrawingArea::new();
+    drawing.set_content_width(80);
+    drawing.set_margin_top(4);
+    drawing.set_margin_bottom(4);
+    let points = gesture.points.clone();
+    drawing.set_draw_func(move |drawing, cr, width, height| {
+        let fg = drawing.style_context().color();
+        let ink = (f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()));
+        draw_gesture_path(cr, &points, width as f64, height as f64, Some(ink), true);
     });
-    let row_clone = row.clone();
-    drag_source.connect_drag_begin(move |source, _| {
-        let paintable = gtk::WidgetPaintable::new(Some(&row_clone));
-        source.set_icon(Some(&paintable), 0, 0);
-    });
-    drag_handle.add_controller(drag_source);
-
-    let drop_target = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
-    let state_clone = Rc::clone(state_rc);
-    let target_id = gesture.id.clone();
-    drop_target.connect_drop(move |_, value, _, _| {
-        if let Ok(dragged_id) = value.get::<String>() {
-            if dragged_id != target_id {
-                let mut state = state_clone.borrow_mut();
-                let source_idx = state.config.gestures.iter().position(|g| g.id == dragged_id);
-                let dest_idx = state.config.gestures.iter().position(|g| g.id == target_id);
-                if let (Some(s_idx), Some(d_idx)) = (source_idx, dest_idx) {
-                    let item = state.config.gestures.remove(s_idx);
-                    let name_clone = item.name.clone();
-                    state.config.gestures.insert(d_idx, item);
-                    if let Err(e) = state.config.save_to_file() {
-                        println!("Failed to save config on reorder: {}", e);
-                    }
-                    let state_clone_inner = Rc::clone(&state_clone);
-                    glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
-                        refresh_gesture_list(&state_clone_inner, Some(&name_clone));
-                    });
-                }
-            }
-        }
-        true
-    });
-    row.add_controller(drop_target);
-
-    row
+    row_box.append(&drawing);
 }
+
 pub fn show_confirm_dialog<W: IsA<gtk::Window>, F: FnOnce() + 'static>(
     parent: &W,
     title: &str,

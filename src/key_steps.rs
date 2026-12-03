@@ -281,6 +281,9 @@ fn distinct_names(mut apps: Vec<(String, String)>) -> Vec<(String, String)> {
 #[cfg(target_os = "linux")]
 pub fn app_name(id: &str) -> String {
     use gio::prelude::AppInfoExt;
+    if let Some(program) = crate::programs::find(id) {
+        return program.name;
+    }
     installed_apps()
         .into_iter()
         .find(|(_, app)| app == id)

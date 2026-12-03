@@ -6,9 +6,8 @@ use gtk::gio;
 use gtk4 as gtk;
 use crate::extension::ExtensionStatus;
 
-// The size of app icons in the dialog that picks one, and in the list of gestures.
+// The size of app icons in the dialog that picks one.
 const ICON_SIZE: i32 = 32;
-const LIST_ICON_SIZE: i32 = 16;
 
 /// An installed app, by the desktop file ID gestures use for it, like `org.mozilla.firefox`.
 fn app_info(id: &str) -> Option<gio::DesktopAppInfo> {
@@ -20,11 +19,16 @@ pub fn app_name(id: &str) -> String {
     gestos::key_steps::app_name(id)
 }
 
-/// The app's icon at a size, or a generic one for an app that isn't installed.
+/// The app's icon at a size, or a generic one for an app that isn't installed. A program's is
+/// its own, or a generic one, from the icon theme.
 pub fn app_icon(id: &str, size: i32) -> gtk::Image {
-    let image = match app_info(id).and_then(|info| info.icon()) {
-        Some(icon) => gtk::Image::from_gicon(&icon),
-        None => gtk::Image::from_icon_name("application-x-executable"),
+    let image = if let Some(program) = gestos::programs::find(id) {
+        gtk::Image::from_icon_name(program.icon.as_deref().unwrap_or("application-x-executable-symbolic"))
+    } else {
+        match app_info(id).and_then(|info| info.icon()) {
+            Some(icon) => gtk::Image::from_gicon(&icon),
+            None => gtk::Image::from_icon_name("application-x-executable"),
+        }
     };
     image.set_pixel_size(size);
     image
@@ -52,9 +56,16 @@ pub fn opened_app(action: &gestos::config::ActionType) -> Option<&str> {
     }
 }
 
-/// The installed apps that show in the app grid, by name, as their IDs.
+/// The programs turned on, then the installed apps that show in the app grid, each by name, as
+/// gestures name them.
 fn installed_apps() -> Vec<String> {
-    gestos::key_steps::installed_apps().into_iter().map(|(_, id)| id).collect()
+    let mut programs = gestos::programs::turned_on();
+    programs.sort_by_key(|program| program.name.to_lowercase());
+    programs
+        .iter()
+        .map(gestos::programs::Program::app_id)
+        .chain(gestos::key_steps::installed_apps().into_iter().map(|(_, id)| id))
+        .collect()
 }
 
 /// What keeps a gesture limited to some apps from running, if anything. The daemon knows the app
@@ -74,10 +85,12 @@ pub fn apps_note(status: &ExtensionStatus, elsewhere: bool) -> Option<&'static s
     }
 }
 
-/// A dialog to pick one of the installed apps, with a search. Picking one closes it.
+/// A dialog to pick one of the installed apps, with a search, and with `custom_apps`, those turned
+/// on in Custom Apps too, which can't be opened. Picking one closes it.
 pub fn open_app_picker(
     parent: &gtk::Window,
     taken: &[String],
+    custom_apps: bool,
     picked: impl Fn(String) + 'static,
 ) {
     let dialog = gtk::Window::new();
@@ -112,8 +125,12 @@ pub fn open_app_picker(
     list.add_css_class("boxed-list");
     list.set_selection_mode(gtk::SelectionMode::None);
     list.set_valign(gtk::Align::Start);
-    let ids: Vec<String> =
-        installed_apps().into_iter().filter(|id| !taken.contains(id)).collect();
+    let mut ids = installed_apps();
+    if custom_apps {
+        ids.extend(gestos::programs::list().into_iter().filter(|listed| listed.on).map(|listed| listed.program.app_id()));
+        ids.sort_by_cached_key(|id| app_name(id).to_lowercase());
+    }
+    let ids: Vec<String> = ids.into_iter().filter(|id| !taken.contains(id)).collect();
     for id in &ids {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         row.add_css_class("settings-row");
@@ -167,18 +184,15 @@ pub fn open_app_picker(
     search.grab_focus();
 }
 
-/// Small icons for the apps a gesture works in, for the gesture list.
-pub fn app_icons(apps: &[String]) -> gtk::Box {
-    let icons = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    icons.set_valign(gtk::Align::Center);
-    for id in apps {
-        let icon = app_icon(id, LIST_ICON_SIZE);
-        let name = app_name(id);
-        icon.set_tooltip_text(Some(&name));
-        icon.update_property(&[gtk::accessible::Property::Label(&name)]);
-        icons.append(&icon);
+/// The apps' names, as text says them: "Files", "Files and Ptyxis", "Files, Ptyxis and Text
+/// Editor".
+pub fn apps_named(apps: &[String]) -> String {
+    let names: Vec<String> = apps.iter().map(|app| app_name(app)).collect();
+    match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
     }
-    icons
 }
 
 #[cfg(test)]

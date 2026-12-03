@@ -25,12 +25,19 @@ fn action_identity(action: &ActionType) -> Option<String> {
     }
 }
 
+/// Whether two actions are the same one, as an action has one gesture. A generic one, with nothing
+/// set yet, is none.
+pub fn same_action(a: &ActionType, b: &ActionType) -> bool {
+    action_identity(a).is_some_and(|identity| action_identity(b) == Some(identity))
+}
+
+/// Whether an action is an option's own: the same one, and not one only made with it, as a
+/// command is with Run Command in Shell.
+pub fn is_action_of(action: &ActionType, option: &EditorActionOption) -> bool {
+    same_action(action, &option.action_type)
+}
+
 fn is_in_use(option: &EditorActionOption, gestures: &[Gesture]) -> bool {
-    // An app is offered as its own page, for more gestures in it, whether it's opened by one yet
-    // or not.
-    if crate::ui::app_picker::opened_app(&option.action_type).is_some() {
-        return false;
-    }
     let Some(identity) = action_identity(&option.action_type) else {
         return false;
     };
@@ -191,6 +198,8 @@ pub fn find_suggestions(
 pub enum Suggestion {
     Action(EditorActionOption),
     Category(Category, usize),
+    /// An app's page, of what's done inside it, by its desktop file ID.
+    App(String),
 }
 
 /// How the actions found are offered: as they are, or in their categories when there are many and
@@ -220,6 +229,10 @@ pub fn arrange_suggestions(
     }
     let mut categories: BTreeSet<Category> = ready.iter().map(category_of).collect();
     categories.extend(gestures_in.keys());
+    // What's done inside apps is on each app's page, which this leads to, as long as there are apps.
+    if categories.contains(&Category::Apps) {
+        categories.insert(Category::InsideApps);
+    }
     let categories = categories
         .into_iter()
         .map(|category| {
@@ -231,11 +244,16 @@ pub fn arrange_suggestions(
 
 /// The category a gesture is in: the one its action is offered in.
 pub fn gesture_category(gesture: &Gesture, options: &[EditorActionOption]) -> Option<Category> {
-    let action = gesture.actions.first()?;
-    // A gesture for an app is that app's, whatever it does, and is in its window among the apps.
-    if !gesture.apps.is_empty() {
-        return Some(Category::Apps);
+    // A gesture for an app is that app's, whatever it does, and is on its page.
+    if !gesture.apps.is_empty() && !gesture.actions.is_empty() {
+        return Some(Category::InsideApps);
     }
+    action_category(gesture, options)
+}
+
+/// The category of what a gesture does, wherever it works.
+pub fn action_category(gesture: &Gesture, options: &[EditorActionOption]) -> Option<Category> {
+    let action = gesture.actions.first()?;
     let category = match options.iter().find(|option| crate::actions::action_matches(action, option)) {
         Some(option) => category_of(option),
         // A command of one's own, which isn't one of GNOME's custom shortcuts.
@@ -272,8 +290,10 @@ pub const FEWEST_TO_CATEGORIZE: usize = 20;
 /// list its shortcuts, and Gestos's for the apps and the shortcuts apps share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Category {
-    // First, with the shortcuts apps share, as using apps is what gestures are most for.
+    // First, with the shortcuts apps share, as using apps is what gestures are most for: opening
+    // them, then what's done inside them.
     Apps,
+    InsideApps,
     KeyboardShortcuts,
     Windows,
     Navigation,
@@ -298,6 +318,7 @@ impl Category {
             Category::SoundAndMedia => "Sound and Media",
             Category::Launchers => "Launchers",
             Category::Apps => "Apps",
+            Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::System => "System",
             Category::Accessibility => "Accessibility",
@@ -308,22 +329,29 @@ impl Category {
         }
     }
 
-    pub fn icon_name(self) -> &'static str {
+    /// Its icon's names, the first the icon theme has being shown. Those from Adwaita's legacy
+    /// icons, which some distributions package apart and other themes may lack, come with one
+    /// from the icon naming spec after them.
+    pub fn icon_names(self) -> &'static [&'static str] {
         match self {
-            Category::Windows => "focus-windows-symbolic",
-            Category::Navigation => "preferences-desktop-multitasking-symbolic",
-            Category::Screenshots => "camera-photo-symbolic",
-            Category::SoundAndMedia => "audio-volume-high-symbolic",
-            Category::Launchers => "system-run-symbolic",
-            Category::Apps => "view-app-grid-symbolic",
-            Category::KeyboardShortcuts => "input-keyboard-symbolic",
-            Category::System => "emblem-system-symbolic",
-            Category::Accessibility => "preferences-desktop-accessibility-symbolic",
-            Category::Typing => "preferences-desktop-locale-symbolic",
-            Category::Advanced => "utilities-terminal-symbolic",
-            Category::CustomShortcuts => "utilities-terminal-symbolic",
-            Category::Other => "view-more-symbolic",
+            Category::Windows => &["focus-windows-symbolic"],
+            Category::Navigation => &["preferences-desktop-multitasking-symbolic", "go-jump-symbolic"],
+            Category::Screenshots => &["camera-photo-symbolic"],
+            Category::SoundAndMedia => &["audio-volume-high-symbolic"],
+            Category::Launchers => &["system-run-symbolic"],
+            Category::Apps => &["view-app-grid-symbolic"],
+            Category::InsideApps => &["window-symbolic", "view-app-grid-symbolic"],
+            Category::KeyboardShortcuts => &["input-keyboard-symbolic"],
+            Category::System => &["emblem-system-symbolic", "preferences-system-symbolic"],
+            Category::Accessibility => &["preferences-desktop-accessibility-symbolic", "preferences-system-symbolic"],
+            Category::Typing => &["preferences-desktop-locale-symbolic", "input-keyboard-symbolic"],
+            Category::Advanced | Category::CustomShortcuts => &["utilities-terminal-symbolic", "system-run-symbolic"],
+            Category::Other => &["view-more-symbolic"],
         }
+    }
+
+    pub fn icon(self) -> gtk4::Image {
+        gtk4::Image::from_gicon(&gtk4::gio::ThemedIcon::from_names(self.icon_names()))
     }
 }
 
@@ -422,6 +450,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_action_is_the_same_by_what_it_does_and_a_generic_one_is_none() {
+        let keys = |keys: &str| ActionType::Keypress(keys.to_string());
+        assert!(same_action(&keys("Control+C"), &keys("Control+C")));
+        assert!(!same_action(&keys("Control+C"), &keys("Control+V")));
+        assert!(!same_action(&keys(""), &keys("")));
+        assert!(!same_action(&ActionType::Keyboard(Vec::new()), &ActionType::Keyboard(Vec::new())));
+        assert!(same_action(&ActionType::Maximize, &ActionType::Maximize));
+    }
+
+    #[test]
     fn actions_go_where_gnome_puts_its_own() {
         let category = |action: ActionType| category_of(&option("", action));
         assert_eq!(category(ActionType::Gnome("close".into())), Category::Windows);
@@ -454,6 +492,7 @@ mod tests {
             .map(|suggestion| match suggestion {
                 Suggestion::Action(option) => option.name.clone(),
                 Suggestion::Category(category, count) => format!("{} {count}", category.name()),
+                Suggestion::App(app) => app.clone(),
             })
             .collect()
     }
@@ -561,10 +600,10 @@ mod tests {
         let mut copy = gesture(ActionType::Keypress("Control+C".into()));
         assert_eq!(gesture_category(&copy, &options), Some(Category::KeyboardShortcuts));
         copy.apps = vec!["org.gnome.Calculator".into()];
-        assert_eq!(gesture_category(&copy, &options), Some(Category::Apps));
+        assert_eq!(gesture_category(&copy, &options), Some(Category::InsideApps));
         let mut close = gesture(ActionType::Kill);
         close.apps = vec!["org.mozilla.firefox".into()];
-        assert_eq!(gesture_category(&close, &options), Some(Category::Apps));
+        assert_eq!(gesture_category(&close, &options), Some(Category::InsideApps));
     }
 
     #[test]
@@ -795,12 +834,9 @@ mod tests {
             names(&find_suggestions(&options, &[], "")),
             ["Close Window", "Volume up", "Open Text Editor", "Copy"]
         );
-        // Still offered once a gesture opens it, as its page is where more gestures for it go.
+        // Once a gesture opens it, it's that gesture's, as any other action is.
         let used = [gesture(open("org.gnome.TextEditor"))];
-        assert_eq!(
-            names(&find_suggestions(&options, &used, "")),
-            ["Close Window", "Volume up", "Open Text Editor", "Copy"]
-        );
+        assert_eq!(names(&find_suggestions(&options, &used, "")), ["Close Window", "Volume up", "Copy"]);
     }
 
     #[test]

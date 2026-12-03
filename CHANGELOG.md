@@ -10,13 +10,41 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- New category "Actions inside Apps": lists every app by name, each opening a page of what can be done inside it.
+- Searching for an app on the main page now also offers "Actions inside" and its name, like "Actions inside Files", which opens that app's page.
+- New row "Shortcuts in Apps" on the "Keyboard Shortcuts" page: opens the list of apps, where each app's page has its own shortcuts.
+- New option "Report a Problem" in Settings, under "Troubleshooting". Its button "Open GitHub" opens a new issue for Gestos in your browser, where you can paste the debugging information.
+- "Debugging Information" in Settings now lists the Gestos processes that are running, each with the process that started it and its command line. When Gestos runs one process per mouse, this shows which mouse each one reads.
+- New page "Custom Apps" in Preferences, for apps that Gestos recognizes by their windows, such as games, which aren't in the list of installed apps. Gestos comes with "Steam Games" and "Windows Programs", turned off. One you turn on is listed in "Actions inside Apps" with your other apps, where you can make gestures that only work in it, and can be added to "Disable Gestures In". These apps can be exported to a file and imported, like actions. On GNOME, "Steam Games" only recognizes the Windows games that Steam runs with Proton. (GNOME, KDE, Sway, Hyprland, X11)
+- New group "Disable Gestures In" in Preferences: gestures are disabled while an app in it is in focus. "Add App…" adds an installed app or one turned on in "Custom Apps". On X11, the app gets the mouse button you draw with, as it would without Gestos. On other desktops, gestures drawn in the app don't run, but drawing still takes the button. These apps are marked "Paused" in "Actions inside Apps". (GNOME, KDE, Sway, Hyprland, X11)
 - Gestos now also runs on macOS 14 and later, and the install script installs it in Applications. Draw gestures with the right mouse button, and make and change them in the Gestures window, as on Linux. Some actions don't work on macOS yet, and the Gestures window marks them with a warning sign. (macOS)
 - Gestures can also be drawn with three or four fingers on the trackpad, after choosing how many in "Draw With Fingers" in Settings. Gestos then shows which macOS gestures use the same fingers, to change them in Trackpad settings. (macOS)
 - Gestos tiles windows on macOS as the GNOME extension does. Control+Option+T tiles the windows of the Space in front, or untiles them. "Tile Automatically" in Settings tiles every Space, also new ones. (macOS)
 
 ### Changed
 
+- Renamed the page "Actions" in Preferences to "Custom Actions".
+- A category's page and an app's page now list each action once, with its gesture's drawing at the end of its row. Before, the gestures were listed apart, above the actions without one.
+- The "Apps" category now only has the actions that open each app, each with its gesture's drawing. What works inside an app moved to "Actions inside Apps".
+- Starting a gesture for an action that already has one, in the same apps, now opens that gesture.
+- Gesture rows no longer show the icons of the apps they work in.
+- The main page and its search now group gestures by category, like "Windows" or "Keyboard Shortcuts". Gestures that open an app are under "Apps". Those that work inside an app are under "Actions inside Apps", with the app's name after the action's, like "New Tab · Ptyxis".
+- Gesture rows are now as tall as the other rows. Their icons and keys are smaller, and the gesture is drawn in the text color, without a dark box behind it.
+- Actions without a gesture now end in an ellipsis, like "Copy…", in place of an arrow. Only rows that open another page, like an app or a category, have an arrow.
+- "Debugging Information" in Settings now copies the report with the button "Copy", to paste in an issue. Before, "Create Report" saved it to a file and opened it in a text editor.
 - The install script now also removes an older copy of Gestos installed from the source in `/usr/local`, which ran in place of the one it installed, and lists the files it removed.
+
+### Removed
+
+- Gestures can no longer be reordered by dragging them. The order never changed which gesture is recognized.
+
+### Fixed
+
+- The ready-made actions for selected files, like "Compress to ZIP", were offered for Files (Nautilus) but not for Nemo. They are now offered for any file manager.
+- Every error message in Gestos was titled "Failed to start Gestos daemon", whatever had gone wrong. Each now shows only its own message, and a button "Copy Message" copies it, to paste in a bug report.
+- Exporting an action or the configuration in Preferences showed an error on a system with no app to open text files, although the file was saved. It now says where the file was saved, with a button to copy its path.
+- On desktops that don't provide their own window for choosing files, the window that "Export…" and "Import…" in Settings open could close as soon as it opened.
+- The category "Navigation" showed a broken icon when the icon theme didn't have its icon. Other categories whose icon could be missing in the same way now also show another one instead.
 
 ## [9.1.3] - 2026-11-21
 
