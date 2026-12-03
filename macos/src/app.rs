@@ -558,7 +558,7 @@ fn read_front_menus() {
     after(1.0, || {
         let Some(front) = NSWorkspace::sharedWorkspace().frontmostApplication() else { return };
         if let Some(app) = front.bundleIdentifier() {
-            crate::menus::refresh(front.processIdentifier(), app.to_string(), shortcuts_read);
+            crate::menus::refresh(front.processIdentifier(), app.to_string(), false, shortcuts_read);
         }
     });
 }

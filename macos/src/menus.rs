@@ -228,12 +228,13 @@ static READING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static SAVING: Mutex<()> = Mutex::new(());
 
 /// Reads an app's menus again, away from the main thread, unless they were read a moment ago,
-/// and keeps them. `changed` runs, on the main thread, if they're not what was kept.
-pub fn refresh(pid: i32, app: String, changed: fn()) {
+/// and keeps them. `changed` runs, on the main thread, if they're not what was kept. Asked for,
+/// they're read whenever, and `changed` runs once they're read, whatever they are.
+pub fn refresh(pid: i32, app: String, asked: bool, changed: fn()) {
     if pid == std::process::id() as i32 || !crate::windows::is_trusted(false) {
         return;
     }
-    if READ_AT.lock().is_ok_and(|read_at| {
+    if !asked && READ_AT.lock().is_ok_and(|read_at| {
         read_at.as_ref().and_then(|read_at| read_at.get(&app)).is_some_and(|at| at.elapsed() < READ_AGAIN_AFTER)
     }) {
         return;
@@ -250,6 +251,9 @@ pub fn refresh(pid: i32, app: String, changed: fn()) {
         }
         // An app just opened may not have made its menus yet, so it can be read again at once.
         if sections.is_empty() {
+            if asked {
+                crate::app::on_main(Box::new(changed));
+            }
             return;
         }
         if let Ok(mut read_at) = READ_AT.lock() {
@@ -258,6 +262,9 @@ pub fn refresh(pid: i32, app: String, changed: fn()) {
         let Ok(_saving) = SAVING.lock() else { return };
         let mut kept = load();
         if kept.get(&app) == Some(&sections) {
+            if asked {
+                crate::app::on_main(Box::new(changed));
+            }
             return;
         }
         kept.insert(app, sections);
@@ -275,12 +282,12 @@ pub fn refresh(pid: i32, app: String, changed: fn()) {
     });
 }
 
-/// Reads an app's menus again if it's running, as its page is shown.
-pub fn refresh_app(app: &str, changed: fn()) {
+/// Reads an app's menus again if it's running, as its page is shown, or as asked.
+pub fn refresh_app(app: &str, asked: bool, changed: fn()) {
     let id = objc2_foundation::NSString::from_str(app);
     let running = objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(&id);
     if let Some(first) = running.iter().next() {
-        refresh(first.processIdentifier(), app.to_string(), changed);
+        refresh(first.processIdentifier(), app.to_string(), asked, changed);
     }
 }
 

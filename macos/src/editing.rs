@@ -305,8 +305,8 @@ pub struct Page {
     pub empty: Option<(String, Option<String>)>,
     /// What a search that found no gestures says, above the actions it found.
     pub no_match: Option<String>,
-    /// A note under the page's heading, like how to list an app's shortcuts.
-    pub note: Option<String>,
+    /// On an app's page, whether the shortcuts in its menus were ever read.
+    pub menus_read: Option<bool>,
 }
 
 impl Page {
@@ -501,6 +501,7 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
     let mut page = Page { title: Some(name.clone()), app: Some(app.to_string()), ..Page::default() };
     let mut inside: Vec<Gesture> = gestures_inside(gestures, app).cloned().collect();
     let custom = options.iter().find(|o| catalog::is_custom_shortcut(o));
+    page.menus_read = Some(menus.is_some());
     match menus {
         Some(menus) => {
             for menu in menus {
@@ -527,7 +528,7 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
                 }
             }
         }
-        None => page.note = Some(format!("Gestos lists the shortcuts in the menus of {name} while the app is open.")),
+        None => {}
     }
     let mut rows: Vec<Row> = options
         .iter()
@@ -976,7 +977,7 @@ mod tests {
         assert!(page.sections[0].rows[0].gesture.is_some());
         // It's on its shortcut's row, not again among the other gestures inside the app.
         assert!(page.sections.iter().skip(1).all(|s| s.rows.iter().all(|r| r.gesture.is_none())));
-        assert!(app_page_with("com.apple.Safari", &[], &options, None).note.is_some());
+        assert_eq!(app_page_with("com.apple.Safari", &[], &options, None).menus_read, Some(false));
     }
 
     #[test]

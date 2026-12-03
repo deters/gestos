@@ -73,7 +73,8 @@ struct PageContent: Decodable {
     var sections: [PageSection]
     var empty: [String?]?
     var noMatch: String?
-    var note: String?
+    /// On an app's page, whether the shortcuts in its menus were ever read.
+    var menusRead: Bool?
 }
 
 struct SavedAt: Decodable {
@@ -504,17 +505,11 @@ struct PageView: View {
                             if route != nil {
                                 PageHeading(content: content)
                             }
-                            if let note = content.note {
-                                VStack(spacing: 10) {
-                                    Text(note)
-                                        .foregroundStyle(.secondary)
-                                        .multilineTextAlignment(.center)
-                                    if case .app(let app) = route {
-                                        OpenAppButton(app: app, name: content.title ?? "")
-                                    }
+                            if let menusRead = content.menusRead, case .app(let app) = route {
+                                Boxed {
+                                    MenusRow(app: app, name: content.title ?? "", read: menusRead)
                                 }
-                                .frame(maxWidth: .infinity)
-                                .padding(.bottom, 18)
+                                .padding(.bottom, 24)
                             }
                             if let noMatch = content.noMatch {
                                 Text(noMatch)
@@ -549,7 +544,7 @@ struct PageView: View {
                 load(scroller)
                 // Its menus are read again if it's running, and the page follows once they are.
                 if case .app(let app) = route {
-                    app.withCString { gestos_read_app_shortcuts($0) }
+                    app.withCString { gestos_read_app_shortcuts($0, false) }
                 }
             }
         }
@@ -591,30 +586,72 @@ struct PageView: View {
     }
 }
 
-/// Opens an app whose menus were never read, behind the Gestures window, so its page lists their
-/// shortcuts once it's made them. It's read again a little later too, for apps slow to make them.
-struct OpenAppButton: View {
+/// Reads the shortcuts in an app's menus again, which change as the app does. An app that isn't
+/// running is opened first, behind the Gestures window, as its menus only exist while it runs, and
+/// read once it's made them, and again a little later, for apps slow to make them.
+struct MenusRow: View {
     let app: String
     let name: String
-    @State private var opening = false
+    /// Whether they were ever read.
+    let read: Bool
+    @ObservedObject private var model = GesturesWindowModel.shared
+    @State private var reading = false
+
+    private var running: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: app).isEmpty
+    }
+
+    private var subtitle: String {
+        switch (running, read) {
+        case (true, _): return "From the menus of \(name), which is open"
+        case (false, true): return "Opens \(name), as its menus only exist while it's open"
+        case (false, false): return "Opens \(name), to list the shortcuts in its menus here"
+        }
+    }
 
     var body: some View {
-        Button(opening ? "Opening \(name)…" : "Open \(name)") {
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) else { return }
-            opening = true
+        Button(action: readMenus) {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.clockwise")
+                    .frame(width: 16)
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(read ? "Read Shortcuts from Menus Again" : "Read Shortcuts from Menus")
+                    Text(subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if reading {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(reading)
+        // The page shows what was read, which ends the reading.
+        .onChange(of: model.revision) { _, _ in reading = false }
+    }
+
+    private func readMenus() {
+        reading = true
+        let read = { app.withCString { gestos_read_app_shortcuts($0, true) } }
+        if running {
+            read()
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = false
             NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in
                 for delay in [1.5, 4.0, 8.0] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                        app.withCString { gestos_read_app_shortcuts($0) }
-                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: read)
                 }
-                // Back to a button, if the app made no menus with shortcuts to show.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 10) { opening = false }
             }
         }
-        .disabled(opening)
+        // Back to a row to choose, if nothing was read meanwhile.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { reading = false }
     }
 }
 
