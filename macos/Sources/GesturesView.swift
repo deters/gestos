@@ -117,21 +117,45 @@ func call<T: Decodable, I: Encodable>(_ function: (UnsafePointer<CChar>?) -> Uns
 
 // MARK: - Apps
 
-/// The installed apps, by bundle ID and name, as the Applications folders have them.
+/// The installed apps, by bundle ID and name, as the Applications folders have them, and the
+/// folders in them, where browsers keep the web apps they install, like "Chrome Apps".
 enum InstalledApps {
     static func find() -> [(String, String)] {
-        let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+        let folders = ["/Applications", "/System/Applications",
                        (NSHomeDirectory() as NSString).appendingPathComponent("Applications")]
         var found: [String: String] = [:]
+        // A name two apps have, like Calendar and the Calendar web app, is told apart by the
+        // folder of the one in a folder of its own.
+        var names: [String: Int] = [:]
+        func add(_ url: URL, from folder: String?) {
+            guard let id = Bundle(url: url)?.bundleIdentifier, found[id] == nil,
+                  id != Bundle.main.bundleIdentifier else { return }
+            var name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            if let folder { name += "\u{0}" + folder }
+            found[id] = name
+            names[name.components(separatedBy: "\u{0}")[0], default: 0] += 1
+        }
+        func contents(_ folder: URL) -> [URL] {
+            (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        }
         for folder in folders {
-            let urls = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? []
-            for url in urls where url.pathExtension == "app" {
-                guard let id = Bundle(url: url)?.bundleIdentifier, found[id] == nil,
-                      id != Bundle.main.bundleIdentifier else { continue }
-                found[id] = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            for url in contents(URL(fileURLWithPath: folder)) {
+                if url.pathExtension == "app" {
+                    add(url, from: nil)
+                } else if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                    let inside = FileManager.default.displayName(atPath: url.path)
+                    for app in contents(url) where app.pathExtension == "app" {
+                        add(app, from: inside)
+                    }
+                }
             }
         }
-        return found.map { ($0.key, $0.value) }.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
+        return found.map { id, name in
+            let parts = name.components(separatedBy: "\u{0}")
+            let shown = parts.count > 1 && names[parts[0], default: 0] > 1 ? "\(parts[0]) (\(parts[1]))" : parts[0]
+            return (id, shown)
+        }
+        .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
     }
 
     /// Tells Rust which apps there are, for the Apps category.
