@@ -115,11 +115,11 @@ struct SettingsView: View {
                     .fixedSize()
                 }
                 RowDivider()
-                SettingsRow(title: "Draw With Fingers", subtitle: "Draw gestures on the trackpad, as with the mouse button") {
-                    Picker("Draw With Fingers", selection: setting(\.trackpadFingers)) {
+                SettingsRow(title: "Touchpad Gestures") {
+                    Picker("Touchpad Gestures", selection: setting(\.trackpadFingers)) {
                         Text("Off").tag(0)
-                        Text("Three").tag(3)
-                        Text("Four").tag(4)
+                        Text("Three Fingers").tag(3)
+                        Text("Four Fingers").tag(4)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
@@ -476,7 +476,6 @@ struct TrackpadNote: View {
         VStack(alignment: .leading, spacing: 8) {
             Label {
                 Text("macOS also uses \(count) fingers for \(conflicts.map(\.what).formatted(.list(type: .and))). "
-                     + "They'd run as well as a gesture drawn with \(count) fingers. "
                      + "Set them to \(other) fingers, or turn them off.")
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
