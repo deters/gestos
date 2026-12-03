@@ -149,8 +149,8 @@ enum Fingers {
     Idle,
     /// `last` is where the fingers' middle was on the trackpad last.
     Drawing { recognizer: GestureRecognizer, start: (f64, f64), screen: (f64, f64), device: usize, last: (f64, f64) },
-    /// The trackpad was pressed down while they drew: they move the window under the pointer, by
-    /// how far they've gone from `from` on the trackpad.
+    /// Four fingers move the window under the pointer, by how far they've gone from `from` on the
+    /// trackpad.
     Moving { from: (f64, f64), device: usize },
     /// Some lifted, or one more landed: nothing starts until they've all lifted.
     Lifting,
@@ -209,11 +209,12 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
         )
     });
     let device = device as usize;
-    if let Ok(mut touch) = LAST_TOUCH.lock() {
-        *touch = middle.map(|middle| Touch { count: touching.len(), middle, device });
-    }
     let Ok(mut state) = STATE.lock() else { return 0 };
     match &mut *state {
+        // Four fingers, one more than draw gestures, move the window under the pointer.
+        Fingers::Idle if moves_windows(touching.len(), wanted) => {
+            start_moving(&mut state, middle.expect("touching"), device);
+        }
         Fingers::Idle if touching.len() == wanted && !crate::mouse::paused_here() => {
             let middle = middle.expect("touching");
             let screen = pointer();
@@ -225,22 +226,24 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
             DRAWING.store(true, Ordering::Relaxed);
             crate::app::hand_over(Drawing::Started(screen.0, screen.1, true));
         }
-        Fingers::Moving { from, device: moved_on } if *moved_on == device => match middle {
-            Some(middle) => {
+        Fingers::Moving { from, device: moved_on } if *moved_on == device => {
+            if moves_windows(touching.len(), wanted) {
                 // Only once the main thread has placed the window where they were last.
                 if !MOVE_PENDING.swap(true, Ordering::Relaxed) {
-                    let (dx, dy) = on_screen(middle, *from, (0.0, 0.0), aspect_of(device));
+                    let (dx, dy) = on_screen(middle.expect("touching"), *from, (0.0, 0.0), aspect_of(device));
                     crate::app::hand_over(Drawing::MovedBy(dx, dy));
                 }
-            }
-            // All lifted, with the trackpad still pressed: the window stays where it got to.
-            None => {
-                *state = Fingers::Idle;
-                DRAWING.store(false, Ordering::Relaxed);
-                LIFTED_AT.store(now_millis().max(1), Ordering::Relaxed);
+            } else {
+                // A finger lifted: the window stays where it got to, and nothing more starts
+                // until they've all lifted.
+                *state = if touching.is_empty() { Fingers::Idle } else { Fingers::Lifting };
+                if touching.is_empty() {
+                    DRAWING.store(false, Ordering::Relaxed);
+                    LIFTED_AT.store(now_millis().max(1), Ordering::Relaxed);
+                }
                 crate::app::hand_over(Drawing::MoveEnded);
             }
-        },
+        }
         Fingers::Drawing { recognizer, start, screen, device: drawn_on, last } if *drawn_on == device => {
             if let Some(middle) = middle {
                 *last = middle;
@@ -252,6 +255,10 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
                 if recognizer.sync().is_some() {
                     crate::app::hand_over(Drawing::Moved(x, y));
                 }
+            } else if moves_windows(touching.len(), wanted) {
+                // A fourth finger landed: they move the window under the pointer instead.
+                crate::app::hand_over(Drawing::Cancelled);
+                start_moving(&mut state, middle.expect("touching"), device);
             } else if touching.len() > wanted {
                 // One more finger landed: it isn't this gesture.
                 *state = Fingers::Lifting;
@@ -280,15 +287,22 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
     0
 }
 
-/// The fingers on a trackpad in its last frame: how many, where their middle was, and which
-/// trackpad, whatever Gestos was doing with them.
-struct Touch {
-    count: usize,
-    middle: (f64, f64),
-    device: usize,
+/// How many fingers move windows: four, while three draw gestures. While four draw them, none do.
+pub const MOVING_FINGERS: usize = 4;
+
+/// Whether this many fingers move the window under the pointer, while gestures are drawn with
+/// `wanted`, and aren't disabled in the app in front.
+fn moves_windows(touching: usize, wanted: usize) -> bool {
+    wanted == 3 && touching == MOVING_FINGERS && !crate::mouse::paused_here()
 }
 
-static LAST_TOUCH: Mutex<Option<Touch>> = Mutex::new(None);
+/// The fingers start moving the window under the pointer, from where their middle is.
+fn start_moving(state: &mut Fingers, from: (f64, f64), device: usize) {
+    *state = Fingers::Moving { from, device };
+    DRAWING.store(true, Ordering::Relaxed);
+    MOVE_PENDING.store(false, Ordering::Relaxed);
+    crate::app::hand_over(Drawing::MoveStarted);
+}
 
 /// Whether a window's move waits for the main thread to place it, so moves don't pile up.
 static MOVE_PENDING: AtomicBool = AtomicBool::new(false);
@@ -296,44 +310,6 @@ static MOVE_PENDING: AtomicBool = AtomicBool::new(false);
 /// The window was placed where the fingers had moved it, so the next move can go.
 pub fn moved() {
     MOVE_PENDING.store(false, Ordering::Relaxed);
-}
-
-/// The trackpad was pressed down with at least as many fingers as draw gestures on it: they move
-/// the window under the pointer instead, whether they'd started drawing yet or not, or rest with
-/// one more beside them. Says whether they do, which takes the click.
-pub fn start_moving() -> bool {
-    let wanted = FINGERS.load(Ordering::Relaxed) as usize;
-    if wanted == 0 || crate::mouse::paused_here() {
-        return false;
-    }
-    let Ok(mut state) = STATE.lock() else { return false };
-    let (from, device) = match &*state {
-        Fingers::Drawing { device, last, .. } => (*last, *device),
-        Fingers::Moving { .. } => return false,
-        _ => {
-            let Ok(touch) = LAST_TOUCH.lock() else { return false };
-            match touch.as_ref() {
-                Some(touch) if touch.count >= wanted => (touch.middle, touch.device),
-                _ => return false,
-            }
-        }
-    };
-    *state = Fingers::Moving { from, device };
-    DRAWING.store(true, Ordering::Relaxed);
-    MOVE_PENDING.store(false, Ordering::Relaxed);
-    crate::app::hand_over(Drawing::Cancelled);
-    crate::app::hand_over(Drawing::MoveStarted);
-    true
-}
-
-/// The trackpad was let go: the window stays where it got to, and nothing more starts until the
-/// fingers lift.
-pub fn end_moving() {
-    let Ok(mut state) = STATE.lock() else { return };
-    if matches!(*state, Fingers::Moving { .. }) {
-        *state = Fingers::Lifting;
-        crate::app::hand_over(Drawing::MoveEnded);
-    }
 }
 
 /// Starts reading every trackpad there is. Returns how many there are.

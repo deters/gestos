@@ -13,6 +13,8 @@ struct SettingsView: View {
     @State private var confirming: Confirmation?
     /// What macOS does itself with the fingers that draw, which runs as well.
     @State private var trackpadConflicts: [TrackpadConflict] = []
+    /// What macOS does itself with four fingers, which move windows while three draw gestures.
+    @State private var movingConflicts: [TrackpadConflict] = []
     @State private var failure: String?
     @State private var contentHeight: CGFloat = 600
     /// The apps gestures are disabled in while they're in front.
@@ -127,8 +129,8 @@ struct SettingsView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                if model.settings.trackpadFingers != 0 && !trackpadConflicts.isEmpty {
-                    TrackpadNote(fingers: model.settings.trackpadFingers, conflicts: trackpadConflicts)
+                if model.settings.trackpadFingers != 0 && !(trackpadConflicts.isEmpty && movingConflicts.isEmpty) {
+                    TrackpadNote(fingers: model.settings.trackpadFingers, conflicts: trackpadConflicts, moving: movingConflicts)
                         .padding(.horizontal, 12)
                         .padding(.bottom, 12)
                 }
@@ -262,6 +264,9 @@ struct SettingsView: View {
     private func readTrackpad() {
         let fingers = UInt8(clamping: model.settings.trackpadFingers)
         trackpadConflicts = (try? answer(gestos_trackpad_conflicts(fingers), as: [TrackpadConflict].self).get()) ?? []
+        movingConflicts = fingers == 3
+            ? (try? answer(gestos_trackpad_conflicts(4), as: [TrackpadConflict].self).get()) ?? []
+            : []
     }
 
     private func setting<T>(_ field: WritableKeyPath<GestosSettings, T>) -> Binding<T> {
@@ -480,25 +485,42 @@ struct TrackpadConflict: Decodable, Hashable {
 struct TrackpadNote: View {
     let fingers: Int
     let conflicts: [TrackpadConflict]
+    /// macOS's own with four fingers, which move windows while three draw gestures.
+    var moving: [TrackpadConflict] = []
 
-    private var other: String { fingers == 3 ? "four" : "three" }
-    private var count: String { fingers == 3 ? "three" : "four" }
+    private func list(_ conflicts: [TrackpadConflict]) -> String {
+        conflicts.map(\.what).formatted(.list(type: .and))
+    }
+
+    /// With four fingers drawing, three are free to move macOS's gestures to. With three, four
+    /// move windows, so neither is.
+    private var text: String {
+        if fingers == 4 {
+            return "macOS also uses four fingers for \(list(conflicts)). Set them to three fingers, or turn them off."
+        }
+        switch (conflicts.isEmpty, moving.isEmpty) {
+        case (false, true): return "macOS also uses three fingers for \(list(conflicts)). Turn them off."
+        case (true, false): return "macOS also uses four fingers for \(list(moving)). Turn them off."
+        default: return "macOS also uses three fingers for \(list(conflicts)), and four for \(list(moving)). Turn them off."
+        }
+    }
+
+    private var all: [TrackpadConflict] { conflicts + moving }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label {
-                Text("macOS also uses \(count) fingers for \(conflicts.map(\.what).formatted(.list(type: .and))). "
-                     + "Set them to \(other) fingers, or turn them off.")
+                Text(text)
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
             }
             HStack {
-                if conflicts.contains(where: { $0.settings == "trackpad" }) {
+                if all.contains(where: { $0.settings == "trackpad" }) {
                     Button("Open Trackpad Settings…") {
                         open("x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
                     }
                 }
-                if conflicts.contains(where: { $0.settings == "accessibility" }) {
+                if all.contains(where: { $0.settings == "accessibility" }) {
                     Button("Open Accessibility Settings…") {
                         open("x-apple.systempreferences:com.apple.preference.universalaccess?Mouse")
                     }

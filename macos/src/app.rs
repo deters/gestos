@@ -54,8 +54,8 @@ struct State {
     notice: Option<extern "C" fn(*const std::ffi::c_char)>,
     /// Shows the gestures a drawing is close to, given as JSON, to choose one.
     choose: Option<extern "C" fn(*const std::ffi::c_char)>,
-    /// The window the trackpad moves while it's pressed down: it, where it was, and where the
-    /// pointer was, all from the top left of the main screen.
+    /// The window four fingers move on the trackpad: it, where it was, and where the pointer was,
+    /// all from the top left of the main screen.
     moving: Option<(Win, (f64, f64), (f64, f64))>,
     /// The gestures offered to choose from, and the app they'd run in.
     choosing: Option<(Vec<crate::config::Gesture>, Option<String>)>,
@@ -850,7 +850,7 @@ extern "C" fn on_window_event(observer: *const c_void, element: *const c_void, n
 fn on_window_change(state: &mut State, name: &str, element: &Win) {
     // The left button may have been let go of where Gestos didn't see it, as after dragging one
     // of its own windows by its title bar.
-    // The trackpad's click that moves a window goes nowhere, so macOS doesn't see it held.
+    // Four fingers moving a window press no button, so macOS doesn't see one held.
     if state.moving.is_none()
         && state.tiler.mouse_down
         && NSEvent::pressedMouseButtons() & 1 == 0

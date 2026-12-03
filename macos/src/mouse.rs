@@ -29,7 +29,6 @@ const HEAD_INSERT: u32 = 0;
 const TAP_DEFAULT: u32 = 0;
 const LEFT_MOUSE_DOWN: u32 = 1;
 const LEFT_MOUSE_UP: u32 = 2;
-const LEFT_MOUSE_DRAGGED: u32 = 6;
 const RIGHT_MOUSE_DOWN: u32 = 3;
 const RIGHT_MOUSE_UP: u32 = 4;
 const RIGHT_MOUSE_DRAGGED: u32 = 7;
@@ -105,8 +104,8 @@ pub enum Drawing {
     Cancelled,
     /// The left button was clicked while the right one drew, for the overview.
     Chord,
-    /// The trackpad was pressed down while fingers drew on it: the window under the pointer moves
-    /// with them, by how far they've gone since, until it's let go.
+    /// Four fingers on the trackpad move the window under the pointer, by how far they've gone,
+    /// until one lifts.
     MoveStarted,
     MovedBy(f64, f64),
     MoveEnded,
@@ -130,8 +129,7 @@ static CHORD_TAKEN: AtomicBool = AtomicBool::new(false);
 /// apart from the right one's, as either can come up first, and a release reaching the overview
 /// would click in it, which closes it.
 static CHORD_LEFT_UP_TAKEN: AtomicBool = AtomicBool::new(false);
-/// Whether the trackpad's click moves a window, so it goes nowhere until it's let go.
-static MOVE_CLICK: AtomicBool = AtomicBool::new(false);
+
 /// Whether drawing with the mouse is held back: mouse gestures are off, or gestures are disabled in
 /// the app in front. The button then does what it does without Gestos.
 static HELD_BACK: AtomicBool = AtomicBool::new(false);
@@ -226,19 +224,6 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
     let button = mac_button(DRAW_BUTTON.load(Ordering::Relaxed));
     // The left button, clicked while the right one draws, shows the overview, as on Linux. Both
     // buttons' releases go nowhere, whichever comes first.
-    // The trackpad pressed down while fingers draw on it moves a window instead, and its click
-    // goes nowhere.
-    if kind == LEFT_MOUSE_DOWN && crate::trackpad::start_moving() {
-        MOVE_CLICK.store(true, Ordering::Relaxed);
-        return ptr::null_mut();
-    }
-    if kind == LEFT_MOUSE_DRAGGED {
-        return if MOVE_CLICK.load(Ordering::Relaxed) { ptr::null_mut() } else { event };
-    }
-    if kind == LEFT_MOUSE_UP && MOVE_CLICK.swap(false, Ordering::Relaxed) {
-        crate::trackpad::end_moving();
-        return ptr::null_mut();
-    }
     if kind == LEFT_MOUSE_DOWN || kind == LEFT_MOUSE_UP {
         if kind == LEFT_MOUSE_DOWN && tap.is_some() && button == 1 && OVERVIEW_CLICK.load(Ordering::Relaxed) {
             *tap = None;
@@ -347,7 +332,7 @@ pub fn start() -> Result<(), String> {
         .spawn(move || {
             // Every button that can draw, the left one, for the overview, and scrolling, for the
             // fingers drawing on the trackpad. Mouse events only.
-            let events = [LEFT_MOUSE_DOWN, LEFT_MOUSE_UP, LEFT_MOUSE_DRAGGED, RIGHT_MOUSE_DOWN, RIGHT_MOUSE_UP, RIGHT_MOUSE_DRAGGED,
+            let events = [LEFT_MOUSE_DOWN, LEFT_MOUSE_UP, RIGHT_MOUSE_DOWN, RIGHT_MOUSE_UP, RIGHT_MOUSE_DRAGGED,
                 OTHER_MOUSE_DOWN, OTHER_MOUSE_UP, OTHER_MOUSE_DRAGGED, SCROLL_WHEEL]
                 .iter()
                 .fold(0u64, |mask, kind| mask | (1u64 << kind));
