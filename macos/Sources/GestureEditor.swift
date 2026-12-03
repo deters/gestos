@@ -236,7 +236,7 @@ struct GestureEditor: View {
             Button {
                 redrawing = true
             } label: {
-                DrawingThumbnail(points: draft.points, held: draft.held, apps: draft.apps, lineWidth: 3)
+                DrawingThumbnail(points: draft.points, held: draft.held, apps: draft.apps)
                     .padding(12)
                     .frame(maxWidth: .infinity)
                     .aspectRatio(2, contentMode: .fit)

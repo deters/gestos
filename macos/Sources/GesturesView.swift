@@ -810,7 +810,7 @@ struct GestureRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                GestureShape(points: gesture.points, lineWidth: 1.5, color: .primary)
+                GestureShape(points: gesture.points, inRow: true)
                     .frame(width: 80)
                     .padding(.vertical, 4)
             }
@@ -875,34 +875,100 @@ struct OptionRow: View {
     }
 }
 
-/// A gesture's path, fitted in its frame, with a dot where it starts.
+/// A gesture's path, as the Linux app draws it (`draw_gesture_path` in components.rs): in curves
+/// through its points, with its sharp corners kept, scaled to fit its frame and centered, with an
+/// arrowhead at its end, pointing the way it was drawn. In a row it's thinner and fills more of its
+/// room, in the text's colour; elsewhere it's larger, in the accent colour.
 struct GestureShape: View {
     let points: [[Double]]
-    var lineWidth: CGFloat = 2
-    var color: Color = .accentColor
+    var inRow = false
 
     var body: some View {
         Canvas { context, size in
-            let fitted = fit(points, in: size)
-            guard let first = fitted.first else { return }
-            var path = Path()
-            path.move(to: first)
-            for point in fitted.dropFirst() { path.addLine(to: point) }
-            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-            let dot = lineWidth * 2.5
-            context.fill(Path(ellipseIn: CGRect(x: first.x - dot / 2, y: first.y - dot / 2, width: dot, height: dot)), with: .color(color))
+            let path = points.map { CGPoint(x: $0[0], y: $0[1]) }
+            guard path.count >= 2 else { return }
+            let xs = path.map(\.x), ys = path.map(\.y)
+            let (minX, maxX, minY, maxY) = (xs.min()!, xs.max()!, ys.min()!, ys.max()!)
+            let largest = max(maxX - minX, maxY - minY)
+            let fill = inRow ? 0.8 : 0.62
+            let scale = largest > 1 ? min(size.width, size.height) * fill / largest : 1
+            let middle = CGPoint(x: (minX + maxX) / 2, y: (minY + maxY) / 2)
+            let place = { (p: CGPoint) in
+                CGPoint(x: size.width / 2 + (p.x - middle.x) * scale, y: size.height / 2 + (p.y - middle.y) * scale)
+            }
+            let thin: CGFloat = inRow ? 0.5 : 1
+            let ink = inRow ? Color.primary.opacity(0.7) : Color.accentColor.opacity(0.9)
+            let tipInk = inRow ? Color.primary.opacity(0.7) : Color.accentColor
+
+            var line = Path()
+            line.move(to: place(path[0]))
+            for curve in smoothCurves(path) {
+                line.addCurve(to: place(curve.to), control1: place(curve.control1), control2: place(curve.control2))
+            }
+            context.stroke(line, with: .color(ink), style: StrokeStyle(lineWidth: 4 * thin, lineCap: .round, lineJoin: .round))
+
+            // The arrowhead, along the last piece drawn, or a dot where that has no length.
+            let end = place(path[path.count - 1]), before = place(path[path.count - 2])
+            let (dx, dy) = (end.x - before.x, end.y - before.y)
+            if (dx * dx + dy * dy).squareRoot() > 0.001 {
+                let angle = atan2(dy, dx)
+                let (length, halfWidth) = (12 * thin, 5 * thin)
+                let across = angle + .pi / 2
+                var arrow = Path()
+                arrow.move(to: CGPoint(x: end.x + length * cos(angle), y: end.y + length * sin(angle)))
+                arrow.addLine(to: CGPoint(x: end.x + halfWidth * cos(across), y: end.y + halfWidth * sin(across)))
+                arrow.addLine(to: CGPoint(x: end.x - halfWidth * cos(across), y: end.y - halfWidth * sin(across)))
+                arrow.closeSubpath()
+                context.fill(arrow, with: .color(tipInk))
+            } else {
+                let radius = 5 * thin
+                context.fill(Path(ellipseIn: CGRect(x: end.x - radius, y: end.y - radius, width: radius * 2, height: radius * 2)),
+                             with: .color(tipInk))
+            }
         }
         .accessibilityHidden(true)
     }
+}
 
-    private func fit(_ points: [[Double]], in size: CGSize) -> [CGPoint] {
-        let xs = points.compactMap(\.first), ys = points.compactMap(\.last)
-        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return [] }
-        let margin = lineWidth * 2
-        let width = max(maxX - minX, 1), height = max(maxY - minY, 1)
-        let scale = min((size.width - margin * 2) / width, (size.height - margin * 2) / height)
-        let offsetX = (size.width - width * scale) / 2, offsetY = (size.height - height * scale) / 2
-        return points.map { p in CGPoint(x: (p[0] - minX) * scale + offsetX, y: (p[1] - minY) * scale + offsetY) }
+/// One curve of a path, from where the last one ended.
+struct PathCurve {
+    var control1: CGPoint
+    var control2: CGPoint
+    var to: CGPoint
+}
+
+/// A drawn path made into curves, as a hand would have drawn it, keeping its sharp turns as
+/// corners, as the Linux app shows it (`smooth` in src/smooth.rs, which this follows). Points too
+/// close to the one before are left out, as their direction is only jitter.
+func smoothCurves(_ points: [CGPoint]) -> [PathCurve] {
+    let cornerDegrees = 50.0
+    var kept: [CGPoint] = []
+    for point in points {
+        if let last = kept.last, hypot(point.x - last.x, point.y - last.y) <= 0.5 { continue }
+        kept.append(point)
+    }
+    func turnDegrees(_ before: CGPoint, _ at: CGPoint, _ after: CGPoint) -> Double {
+        let incoming = atan2(at.y - before.y, at.x - before.x)
+        let outgoing = atan2(after.y - at.y, after.x - at.x)
+        var turn = (outgoing - incoming) * 180 / .pi
+        turn = turn.truncatingRemainder(dividingBy: 360)
+        if turn < 0 { turn += 360 }
+        return min(turn, 360 - turn)
+    }
+    func isCorner(_ i: Int) -> Bool {
+        i == 0 || i + 1 >= kept.count || turnDegrees(kept[i - 1], kept[i], kept[i + 1]) >= cornerDegrees
+    }
+    guard kept.count >= 2 else { return [] }
+    return (0..<(kept.count - 1)).map { i in
+        let (from, to) = (kept[i], kept[i + 1])
+        // Where the curve heads at each end: along the line through its neighbors, or at a corner
+        // or an end, straight along this piece, so the corner stays sharp.
+        let before = isCorner(i) ? from : kept[i - 1]
+        let after = isCorner(i + 1) ? to : kept[i + 2]
+        return PathCurve(
+            control1: CGPoint(x: from.x + (to.x - before.x) / 6, y: from.y + (to.y - before.y) / 6),
+            control2: CGPoint(x: to.x - (after.x - from.x) / 6, y: to.y - (after.y - from.y) / 6),
+            to: to)
     }
 }
 
@@ -912,13 +978,12 @@ struct DrawingThumbnail: View {
     let points: [[Double]]
     let held: HeldKeys
     let apps: [String]
-    var lineWidth: CGFloat = 2
 
     var body: some View {
         // As on Linux: in the top-left corner, with the path drawn below them, so they don't hide
         // it.
         ZStack(alignment: .topLeading) {
-            GestureShape(points: points, lineWidth: lineWidth)
+            GestureShape(points: points)
                 .padding(.top, apps.isEmpty ? (held.label.isEmpty ? 0 : 16) : 20)
             HStack(spacing: 2) {
                 if !held.label.isEmpty {

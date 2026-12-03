@@ -147,7 +147,7 @@ private struct ChooserRow: View {
     var body: some View {
         Button(action: choose) {
             HStack(spacing: 12) {
-                GestureShape(points: entry.points, lineWidth: 2, color: .primary)
+                GestureShape(points: entry.points)
                     .frame(width: 72, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.name).font(.headline)
