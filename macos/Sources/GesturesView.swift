@@ -505,11 +505,16 @@ struct PageView: View {
                                 PageHeading(content: content)
                             }
                             if let note = content.note {
-                                Text(note)
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity)
-                                    .multilineTextAlignment(.center)
-                                    .padding(.bottom, 18)
+                                VStack(spacing: 10) {
+                                    Text(note)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                    if case .app(let app) = route {
+                                        OpenAppButton(app: app, name: content.title ?? "")
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.bottom, 18)
                             }
                             if let noMatch = content.noMatch {
                                 Text(noMatch)
@@ -583,6 +588,33 @@ struct PageView: View {
         } else {
             model.create(from: option)
         }
+    }
+}
+
+/// Opens an app whose menus were never read, behind the Gestures window, so its page lists their
+/// shortcuts once it's made them. It's read again a little later too, for apps slow to make them.
+struct OpenAppButton: View {
+    let app: String
+    let name: String
+    @State private var opening = false
+
+    var body: some View {
+        Button(opening ? "Opening \(name)…" : "Open \(name)") {
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) else { return }
+            opening = true
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in
+                for delay in [1.5, 4.0, 8.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        app.withCString { gestos_read_app_shortcuts($0) }
+                    }
+                }
+                // Back to a button, if the app made no menus with shortcuts to show.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 10) { opening = false }
+            }
+        }
+        .disabled(opening)
     }
 }
 

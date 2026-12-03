@@ -220,8 +220,10 @@ pub fn read(pid: i32) -> Vec<Section> {
     sections
 }
 
-/// When each app's menus were read last, so they aren't read again too soon.
+/// When each app's menus were read last, so they aren't read again too soon, and the apps being
+/// read, so one isn't read twice at once.
 static READ_AT: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+static READING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 /// Keeps two readings from writing the file at once.
 static SAVING: Mutex<()> = Mutex::new(());
 
@@ -231,18 +233,27 @@ pub fn refresh(pid: i32, app: String, changed: fn()) {
     if pid == std::process::id() as i32 || !crate::windows::is_trusted(false) {
         return;
     }
-    {
-        let Ok(mut read_at) = READ_AT.lock() else { return };
-        let read_at = read_at.get_or_insert_with(HashMap::new);
-        if read_at.get(&app).is_some_and(|at| at.elapsed() < READ_AGAIN_AFTER) {
-            return;
-        }
-        read_at.insert(app.clone(), Instant::now());
+    if READ_AT.lock().is_ok_and(|read_at| {
+        read_at.as_ref().and_then(|read_at| read_at.get(&app)).is_some_and(|at| at.elapsed() < READ_AGAIN_AFTER)
+    }) {
+        return;
     }
+    let Ok(mut reading) = READING.lock() else { return };
+    if !reading.get_or_insert_with(HashSet::new).insert(app.clone()) {
+        return;
+    }
+    drop(reading);
     std::thread::spawn(move || {
         let sections = read(pid);
+        if let Ok(mut reading) = READING.lock() {
+            reading.get_or_insert_with(HashSet::new).remove(&app);
+        }
+        // An app just opened may not have made its menus yet, so it can be read again at once.
         if sections.is_empty() {
             return;
+        }
+        if let Ok(mut read_at) = READ_AT.lock() {
+            read_at.get_or_insert_with(HashMap::new).insert(app.clone(), Instant::now());
         }
         let Ok(_saving) = SAVING.lock() else { return };
         let mut kept = load();

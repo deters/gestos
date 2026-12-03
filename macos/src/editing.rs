@@ -527,7 +527,7 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
                 }
             }
         }
-        None => page.note = Some(format!("Open {name} once to list the shortcuts in its menus here.")),
+        None => page.note = Some(format!("Gestos lists the shortcuts in the menus of {name} while the app is open.")),
     }
     let mut rows: Vec<Row> = options
         .iter()
