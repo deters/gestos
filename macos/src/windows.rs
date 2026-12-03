@@ -396,10 +396,23 @@ pub fn window_at(x: f64, y: f64) -> Option<Win> {
         let f = window.frame;
         x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height
     })?;
+    // A sheet stays fixed to its window, which is the one that moves.
     if found.pid == std::process::id() as i32 {
-        return own_window(found.id);
+        let mtm = objc2_foundation::MainThreadMarker::new()?;
+        let window = objc2_app_kit::NSApplication::sharedApplication(mtm)
+            .windows()
+            .iter()
+            .find(|window| window.windowNumber() as WindowId == found.id)?;
+        return Some(Win::Own(window.sheetParent().unwrap_or(window)));
     }
-    Element::app(found.pid).windows().into_iter().find(|window| window.window_id() == Some(found.id)).map(Win::Ax)
+    let app = Element::app(found.pid);
+    if let Some(window) = app.windows().into_iter().find(|window| window.window_id() == Some(found.id)) {
+        return Some(Win::Ax(window));
+    }
+    // A sheet isn't among its app's windows: it's a child of the one it's on.
+    app.windows().into_iter().find(|window| {
+        window.elements("AXChildren").iter().any(|child| child.string("AXRole") == "AXSheet" && child.window_id() == Some(found.id))
+    }).map(Win::Ax)
 }
 
 /// The text selected where the keyboard is, in any app, as Accessibility knows it, or nothing.
