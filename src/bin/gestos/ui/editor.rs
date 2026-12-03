@@ -202,7 +202,7 @@ fn show_action_parameter(
     match &opt.action_type {
         ActionType::Keypress(_) => label.set_text("Keys to Send"),
         ActionType::Execute(_) => {
-            label.set_text("Command to Execute");
+            label.set_text("Command");
             entry.set_placeholder_text(Some("e.g. firefox"));
         }
         ActionType::Click(_) => {

@@ -91,7 +91,7 @@ struct SettingsView: View {
             Heading("Gestures")
             Boxed {
                 SettingsRow(title: "Start When I Log In",
-                            subtitle: loginItem.needsApproval ? "Allow Gestos in Login Items in System Settings" : "Start gestures automatically") {
+                            subtitle: loginItem.needsApproval ? "Allow Gestos in Login Items in System Settings" : nil) {
                     if loginItem.needsApproval {
                         Button("Open Login Items Settings…") { SMAppService.openSystemSettingsLoginItems() }
                     }
@@ -104,8 +104,8 @@ struct SettingsView: View {
                         .padding(.bottom, 8)
                 }
                 RowDivider()
-                SettingsRow(title: "Draw With", subtitle: "The mouse button that draws gestures") {
-                    Picker("Draw With", selection: setting(\.drawButton)) {
+                SettingsRow(title: "Mouse Gestures") {
+                    Picker("Mouse Gestures", selection: setting(\.drawButton)) {
                         ForEach(drawButtons, id: \.1) { name, number in
                             Text(name).tag(number)
                         }
@@ -132,12 +132,12 @@ struct SettingsView: View {
                 }
                 RowDivider()
                 // It's the right button that's held, so it only works while the right one draws.
-                SettingsRow(title: "Show Overview With Both Buttons", subtitle: "Hold right, then click left") {
-                    RowSwitch(label: "Show Overview With Both Buttons", isOn: setting(\.overviewClick))
+                SettingsRow(title: "Mission Control With Both Buttons", subtitle: "Hold right, then click left") {
+                    RowSwitch(label: "Mission Control With Both Buttons", isOn: setting(\.overviewClick))
                 }
                 .disabled(model.settings.drawButton != 3)
                 RowDivider()
-                SettingsRow(title: "Show Gesture Path", subtitle: "Draw each gesture on screen as you draw it") {
+                SettingsRow(title: "Show Gesture Path") {
                     RowSwitch(label: "Show Gesture Path", isOn: setting(\.showPath))
                 }
                 RowDivider()
@@ -211,11 +211,11 @@ struct SettingsView: View {
                     RowSwitch(label: "Tile Automatically", isOn: setting(\.tileAutomatically))
                 }
                 RowDivider()
-                SettingsRow(title: "Window Gap", subtitle: "Space around tiled windows") {
+                SettingsRow(title: "Window Gap") {
                     Stepper("\(model.settings.windowGap)", value: gap, in: 0...100)
                 }
                 RowDivider()
-                SettingsRow(title: "Keyboard Shortcut", subtitle: "Switches tiling on and off") {
+                SettingsRow(title: "Tiling Shortcut") {
                     ShortcutRecorder()
                 }
             }
@@ -226,15 +226,15 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             Heading("Your Gestures")
             Boxed {
-                SettingsRow(title: "Export Configuration", subtitle: "Save your gestures to a YAML file") {
+                SettingsRow(title: "Export Gestures") {
                     Button("Export…", action: export)
                 }
                 RowDivider()
-                SettingsRow(title: "Import Configuration", subtitle: "Load gestures from a YAML file") {
+                SettingsRow(title: "Import Gestures") {
                     Button("Import…", action: chooseImport)
                 }
                 RowDivider()
-                SettingsRow(title: "Remove All Gestures", subtitle: "Delete every gesture and start over") {
+                SettingsRow(title: "Remove All Gestures") {
                     Button("Remove All…") { confirming = .removeAll }
                 }
             }
@@ -282,7 +282,7 @@ struct SettingsView: View {
 
     private func export() {
         let panel = NSSavePanel()
-        panel.title = "Export Configuration"
+        panel.title = "Export Gestures"
         panel.allowedContentTypes = [.yaml]
         panel.nameFieldStringValue = taken(gestos_export_name()) ?? "Gestos.yaml"
         panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -294,7 +294,7 @@ struct SettingsView: View {
 
     private func chooseImport() {
         let panel = NSOpenPanel()
-        panel.title = "Import Configuration"
+        panel.title = "Import Gestures"
         panel.allowedContentTypes = [.yaml]
         panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         guard panel.runModal() == .OK, let url = panel.url else { return }

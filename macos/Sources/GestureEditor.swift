@@ -209,7 +209,7 @@ struct GestureEditor: View {
                 }
             case "command":
                 Boxed {
-                    SettingsRow(title: "Command to Execute") {
+                    SettingsRow(title: "Command") {
                         Text(draft.detail.isEmpty ? "None" : draft.detail)
                             .font(.body.monospaced())
                             .foregroundStyle(draft.detail.isEmpty ? .tertiary : .secondary)

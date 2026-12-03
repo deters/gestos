@@ -654,10 +654,8 @@ struct MenusRow: View {
         return read ? "Read Shortcuts from Menus Again" : "Read Shortcuts from Menus"
     }
 
-    private var subtitle: String {
-        running
-            ? "From the menus of \(name), which is open"
-            : "\(name) opens behind this window, as its menus only exist while it's open"
+    private var subtitle: String? {
+        running ? nil : "Opens behind this window"
     }
 
     var body: some View {
@@ -668,9 +666,11 @@ struct MenusRow: View {
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                    Text(subtitle)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if reading {

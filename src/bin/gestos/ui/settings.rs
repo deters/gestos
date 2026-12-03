@@ -53,7 +53,7 @@ fn extension_settings_usable(status: &ExtensionStatus) -> bool {
 fn append_autostart_row(list: &adw::PreferencesGroup) {
     let manual_autostart =
         gestos::config::manual_autostart_for(gestos::config::get_environment_suffix());
-    let description = "Start gestures automatically";
+    let description = "";
     let (row, row_box, subtitle) = settings_row("Start When I Log In", description);
     match manual_autostart {
         Some((desktop, config_file, line)) => {
@@ -95,7 +95,7 @@ fn append_button_row(
     right_only: Vec<gtk::Widget>,
 ) {
     let (row, row_box, subtitle) =
-        settings_row("Draw With", "The mouse button that draws gestures");
+        settings_row("Mouse Gestures", "");
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     buttons.add_css_class("linked");
     buttons.set_valign(gtk::Align::Center);
@@ -176,8 +176,7 @@ fn middle_click_paste_row() -> Option<adw::ActionRow> {
     gio::SettingsSchemaSource::default()?.lookup(SCHEMA, true).filter(|schema| schema.has_key(KEY))?;
     let settings = gio::Settings::new(SCHEMA);
     let title = "Allow Middle Click Paste";
-    let description = "Paste the selected text with a middle click";
-    let (row, row_box, _) = settings_row(title, description);
+    let (row, row_box, _) = settings_row(title, "");
     let switch = settings_switch(title);
     settings.bind(KEY, &switch, "active").build();
     // The binding needs the settings for as long as the switch is there.
@@ -250,7 +249,7 @@ fn hide_gestures_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
 /// On X11 and KDE, Gestos draws gestures' paths itself, as its configuration says.
 fn daemon_path_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
     let title = "Show Gesture Path";
-    let description = "Draw each gesture on screen as you draw it";
+    let description = "";
     let (row, row_box, subtitle) = settings_row(title, description);
     let switch = settings_switch(title);
     switch.set_active(state_rc.borrow().config.show_path);
@@ -958,7 +957,7 @@ pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
     // On GNOME the extension draws it, with its own setting; on X11 and KDE, Gestos does.
     if on_gnome {
         let (path_row, path_box, _) =
-            settings_row("Show Gesture Path", "Draw each gesture on screen as you draw it");
+            settings_row("Show Gesture Path", "");
         let path = settings_switch("Show Gesture Path");
         if let Some(settings) = &extension_settings {
             settings.bind("show-gesture-path", &path, "active").build();
@@ -980,7 +979,7 @@ pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
         let (auto_row, auto_box, _) =
             settings_row("Tile Automatically", "Tile every workspace, also new ones");
         let auto = settings_switch("Tile Automatically");
-        let (gap_row, gap_box, _) = settings_row("Window Gap", "Space around tiled windows");
+        let (gap_row, gap_box, _) = settings_row("Window Gap", "");
         let gap = gtk::SpinButton::with_range(0.0, 100.0, 1.0);
         gap.set_valign(gtk::Align::Center);
         gap.update_property(&[gtk::accessible::Property::Label("Window Gap")]);
@@ -1008,13 +1007,13 @@ pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
     let config_list = append_section(&page, "Your Gestures");
 
     let (export_row, export_box, _) =
-        settings_row("Export Configuration", "Save your gestures to a YAML file");
+        settings_row("Export Gestures", "");
     let export_btn = gtk::Button::with_mnemonic("_Export…");
     export_btn.set_valign(gtk::Align::Center);
     let parent_clone = dialog.clone();
     export_btn.connect_clicked(move |_| {
         let chooser = gtk::FileChooserNative::new(
-            Some("Export Configuration"),
+            Some("Export Gestures"),
             Some(&parent_clone),
             gtk::FileChooserAction::Save,
             Some("_Export"),
@@ -1087,14 +1086,14 @@ pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
         message
     }
     let (import_row, import_box, _) =
-        settings_row("Import Configuration", "Load gestures from a YAML file");
+        settings_row("Import Gestures", "");
     let import_btn = gtk::Button::with_mnemonic("_Import…");
     import_btn.set_valign(gtk::Align::Center);
     let parent_clone = dialog.clone();
     let state_rc_clone = Rc::clone(state_rc);
     import_btn.connect_clicked(move |_| {
         let chooser = gtk::FileChooserNative::new(
-            Some("Import Configuration"),
+            Some("Import Gestures"),
             Some(&parent_clone),
             gtk::FileChooserAction::Open,
             Some("_Import"),
@@ -1162,7 +1161,7 @@ pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
     config_list.add(&import_row);
 
     let (reset_row, reset_box, _) =
-        settings_row("Remove All Gestures", "Delete every gesture and start over");
+        settings_row("Remove All Gestures", "");
     let reset_btn = gtk::Button::with_mnemonic("_Remove All…");
     reset_btn.set_valign(gtk::Align::Center);
     reset_btn.add_css_class("destructive-action");

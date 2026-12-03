@@ -23,6 +23,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Renamed "Draw With" in Preferences to "Mouse Gestures", "Export Configuration" and "Import Configuration" to "Export Gestures" and "Import Gestures", and "Command to Execute" in the gesture editor to "Command".
+- Rows in Preferences no longer have a second line that only repeats their name, like the one under "Window Gap".
 - Renamed the page "Actions" in Preferences to "Custom Actions".
 - A category's page and an app's page now list each action once, with its gesture's drawing at the end of its row. Before, the gestures were listed apart, above the actions without one.
 - The "Apps" category now only has the actions that open each app, each with its gesture's drawing. What works inside an app moved to "Actions inside Apps".
