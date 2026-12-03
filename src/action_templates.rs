@@ -131,10 +131,14 @@ fn template_dirs() -> Vec<PathBuf> {
     gio::glib::system_data_dirs().into_iter().map(|dir| dir.join("gestos").join("action-templates")).collect()
 }
 
-/// On macOS, none are installed yet.
+/// On macOS, those in the app, in Gestos.app/Contents/Resources.
 #[cfg(not(target_os = "linux"))]
 fn template_dirs() -> Vec<PathBuf> {
-    Vec::new()
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources").join("action-templates")))
+        .into_iter()
+        .collect()
 }
 
 /// Whether a program is in the PATH.
@@ -434,6 +438,14 @@ pub fn app_categories(categories: &str, mime_types: &[impl AsRef<str>]) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Linux templates, in the repository's action-templates, also when the Mac app's crate,
+    /// in macos/, which has its own, runs these tests.
+    fn linux_templates() -> PathBuf {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = if root.ends_with("macos") { root.parent().unwrap() } else { root };
+        root.join("action-templates")
+    }
     use std::os::unix::fs::PermissionsExt;
 
     const PDF: &str = r#"gestos-action-template: 1
@@ -645,7 +657,7 @@ steps:
 
     /// An installed template's command, by its file name.
     fn installed_command(id: &str) -> String {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("action-templates").join(format!("{id}.yaml"));
+        let path = linux_templates().join(format!("{id}.yaml"));
         let template = parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         template
             .steps
@@ -871,7 +883,7 @@ steps:
 
     #[test]
     fn the_templates_gestos_installs_are_all_read() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("action-templates");
+        let dir = linux_templates();
         let installed = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).count();
         let mut read = 0;
         for entry in std::fs::read_dir(&dir).unwrap().filter_map(Result::ok) {

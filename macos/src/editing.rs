@@ -569,6 +569,25 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
         }
         None => {}
     }
+    // The action templates for this app, like Finder's for the selected files, first, as on Linux,
+    // each with its gesture's drawing if it has one.
+    let templates: Vec<Row> = crate::action_templates::load()
+        .into_iter()
+        .filter(|template| template.is_for(app, ""))
+        .flat_map(|template| {
+            let action = ActionType::Template(template.id.clone());
+            let its = take_gestures(&mut inside, |g| g.actions.first() == Some(&action));
+            if its.is_empty() {
+                let option = catalog::ActionOption { action, name: template.name.clone(), category: Category::Advanced };
+                vec![Row::option(OptionShown { apps: vec![app.to_string()], ..option_shown(&option, gestures, "") })]
+            } else {
+                its.iter().map(|g| Row::gesture(g, options, false)).collect()
+            }
+        })
+        .collect();
+    if !templates.is_empty() {
+        page.sections.insert(0, Section { heading: None, rows: templates, apart: false, minor: false });
+    }
     let read = page.menus_read == Some(true);
     let mut rows: Vec<Row> = options
         .iter()

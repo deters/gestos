@@ -43,6 +43,9 @@ for arch in $archs; do
 done
 # shellcheck disable=SC2086
 lipo -create $binaries -output "$built/Contents/MacOS/gestos"
+# The action templates, which Gestos reads from its Resources.
+mkdir -p "$built/Contents/Resources/action-templates"
+cp action-templates/*.yaml "$built/Contents/Resources/action-templates/"
 # The bundle's version is numbers only.
 short=$(echo "$version" | sed 's/ .*//')
 sed -e "s/@VERSION@/$short/g" Info.plist > "$built/Contents/Info.plist"

@@ -242,6 +242,11 @@ pub fn options() -> Vec<ActionOption> {
         option(Execute(Default::default()), "Run Command in Shell", Advanced),
         option(Abort, "Abort Gesture", Other),
     ]);
+    // The action templates that come with Gestos and the user's own, under Advanced, as on Linux.
+    // Those for some apps are on those apps' pages instead.
+    for template in crate::action_templates::load().into_iter().filter(|template| template.apps.is_empty()) {
+        options.push(option(Template(template.id.clone()), &template.name, Advanced));
+    }
     if let Ok(apps) = APPS.read() {
         for (id, name) in apps.iter() {
             options.push(option(Keyboard(vec![KeyStep::Open(id.clone())]), name, Apps));
@@ -524,6 +529,21 @@ pub fn works_here(action: &ActionType) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_mac_template_can_be_read() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("action-templates");
+        let mut count = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let template = crate::action_templates::from_text(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            // Those for files are Finder's, as Linux's are the file manager's.
+            assert!(template.apps.is_empty() || template.apps == ["com.apple.finder"], "{}", template.id);
+            count += 1;
+        }
+        assert!(count >= 10);
+    }
 
     fn gesture(action: ActionType) -> Gesture {
         Gesture {
