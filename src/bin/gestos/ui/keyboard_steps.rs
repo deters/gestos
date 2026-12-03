@@ -44,6 +44,7 @@ fn step_name(step: &KeyStep) -> &'static str {
         KeyStep::Run(_) => "Command",
         KeyStep::Copy(_) => "Copy",
         KeyStep::Show(_) => "Result",
+        KeyStep::AppleScript(_) => "AppleScript",
     }
 }
 
@@ -58,6 +59,7 @@ pub fn step_icon(step: &KeyStep) -> &'static str {
         KeyStep::Run(_) => RUN_ICON,
         KeyStep::Copy(_) => COPY_ICON,
         KeyStep::Show(_) => SHOW_ICON,
+        KeyStep::AppleScript(_) => RUN_ICON,
     }
 }
 
@@ -328,6 +330,15 @@ impl StepsEditor {
                 });
                 content.append(&spin);
                 content.append(&gtk::Label::new(Some("ms")));
+            }
+            // Made on macOS, where it runs. Here it's shown, to be kept or removed.
+            KeyStep::AppleScript(script) => {
+                let first = script.lines().next().unwrap_or_default();
+                let label = gtk::Label::new(Some(&format!("{first} (only on macOS)")));
+                label.set_xalign(0.0);
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                label.add_css_class("dim-label");
+                content.append(&label);
             }
             KeyStep::Show(seconds) => {
                 let spin = gtk::SpinButton::with_range(1.0, f64::from(MAX_SHOW_SECONDS), 1.0);

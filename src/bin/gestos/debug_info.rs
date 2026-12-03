@@ -324,6 +324,7 @@ fn action_summary(action: &ActionType) -> String {
                     KeyStep::Run(_) => "run (left out)".to_string(),
                     KeyStep::Copy(kind) => format!("copy {kind:?}").to_lowercase(),
                     KeyStep::Show(seconds) => format!("show {seconds}"),
+                    KeyStep::AppleScript(_) => "applescript (left out)".to_string(),
                 })
                 .collect();
             format!("keyboard [{}]", steps.join("; "))

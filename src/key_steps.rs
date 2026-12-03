@@ -26,6 +26,9 @@ pub enum KeyStep {
     /// What the command before it printed, shown on the screen for this many seconds. What a
     /// command prints is only shown with this step after it.
     Show(u32),
+    /// An AppleScript, run on macOS, finished before the steps after it. Its result is kept, as
+    /// what a command prints, for a step that shows it or types it.
+    AppleScript(String),
 }
 
 /// What a copy step copies for the command after it: the selected files, as a file manager copies
@@ -109,6 +112,7 @@ fn parse_step(step: &str) -> Option<KeyStep> {
             let seconds = rest.parse::<u32>().ok()?;
             Some(KeyStep::Show(seconds.clamp(1, MAX_SHOW_SECONDS)))
         }
+        "applescript" => unquote(rest).map(KeyStep::AppleScript),
         _ => None,
     }
 }
@@ -160,6 +164,7 @@ pub fn format_steps(steps: &[KeyStep]) -> String {
             KeyStep::Copy(CopyKind::Files) => "copy files".to_string(),
             KeyStep::Copy(CopyKind::Text) => "copy text".to_string(),
             KeyStep::Show(seconds) => format!("show {seconds}"),
+            KeyStep::AppleScript(script) => format!("applescript {}", quote(script)),
         })
         .collect::<Vec<_>>()
         .join("; ")
@@ -178,6 +183,7 @@ pub fn describe_steps(steps: &[KeyStep]) -> String {
             KeyStep::Copy(CopyKind::Files) => "copy the selected files".to_string(),
             KeyStep::Copy(CopyKind::Text) => "copy the selected text".to_string(),
             KeyStep::Show(seconds) => format!("show the result for {seconds} s"),
+            KeyStep::AppleScript(_) => "run an AppleScript".to_string(),
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -367,6 +373,14 @@ mod tests {
         assert_eq!(text, "open org.mozilla.firefox; press Control+T");
         assert_eq!(parse_steps(&text), steps);
         assert_eq!(parse_steps("open "), []);
+    }
+
+    #[test]
+    fn an_applescript_step_survives_saving() {
+        let steps = vec![KeyStep::AppleScript("tell application \"Finder\"\n\tactivate; beep\nend tell".to_string())];
+        let text = format_steps(&steps);
+        assert_eq!(text, r#"applescript "tell application \"Finder\"\n\tactivate; beep\nend tell""#);
+        assert_eq!(parse_steps(&text), steps);
     }
 
     #[test]

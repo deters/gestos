@@ -215,6 +215,11 @@ impl InputClient {
                         show(text, *seconds);
                     }
                 }
+                // Only macOS runs AppleScript, so the steps after it, which may count on it, stop.
+                KeyStep::AppleScript(_) => {
+                    eprintln!("gestos: An AppleScript step only works on macOS.");
+                    return;
+                }
             }
         }
     }

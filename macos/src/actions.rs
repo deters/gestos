@@ -582,6 +582,8 @@ fn run_steps(steps: &[KeyStep], context: &Context) -> Result<(), String> {
                 let after_copy = std::mem::replace(&mut just_copied, CopyWait::Nothing);
                 printed = Some(run_command(command, context, after_copy)?);
             }
+            // Its result is kept as what a command prints, for a step that shows it or types it.
+            KeyStep::AppleScript(script) => printed = Some(run_applescript(script)?),
             // A command that printed nothing has nothing to show.
             KeyStep::Show(seconds) => {
                 if let Some(text) = printed.as_deref().and_then(|text| {
@@ -597,9 +599,49 @@ fn run_steps(steps: &[KeyStep], context: &Context) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs an AppleScript with the system's own AppleScript, on the main thread, where it must run,
+/// and waits for it. Gives its result as text, or what went wrong. The first time a script tells
+/// an app what to do, macOS asks whether Gestos may control that app.
+fn run_applescript(script: &str) -> Result<String, String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let script = script.to_string();
+    crate::app::on_main(Box::new(move || {
+        let _ = sender.send(applescript_now(&script));
+    }));
+    receiver.recv().map_err(|_| "The AppleScript didn't run".to_string())?
+}
+
+fn applescript_now(script: &str) -> Result<String, String> {
+    use objc2::runtime::AnyObject;
+    use objc2::AllocAnyThread;
+    use objc2_foundation::{NSAppleEventDescriptor, NSAppleScript, NSAppleScriptErrorMessage, NSDictionary};
+    let source = NSString::from_str(script);
+    let compiled = NSAppleScript::initWithSource(NSAppleScript::alloc(), &source)
+        .ok_or_else(|| "The AppleScript couldn't be read".to_string())?;
+    let mut error: *mut NSDictionary<NSString, AnyObject> = ptr::null_mut();
+    // Sent directly, as the binding takes a result for granted, which a script that fails lacks.
+    let result: Option<Retained<NSAppleEventDescriptor>> =
+        unsafe { msg_send![&*compiled, executeAndReturnError: &mut error] };
+    if let Some(result) = result {
+        return Ok(result.stringValue().map(|text| text.to_string()).unwrap_or_default());
+    }
+    let message = unsafe { error.as_ref() }
+        .and_then(|error| error.objectForKey(unsafe { NSAppleScriptErrorMessage }))
+        .and_then(|message| message.downcast::<NSString>().ok())
+        .map(|message| message.to_string());
+    Err(message.unwrap_or_else(|| "The AppleScript failed".to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_applescript_gives_its_result_or_what_went_wrong() {
+        assert_eq!(applescript_now("return \"Hi\" & \" there\"").unwrap(), "Hi there");
+        assert!(!applescript_now("error \"It broke\"").unwrap_err().is_empty());
+        assert!(applescript_now("this is not applescript").is_err());
+    }
 
     #[test]
     fn leaves_out_only_actions_macos_lacks() {

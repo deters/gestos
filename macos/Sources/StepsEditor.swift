@@ -14,6 +14,7 @@ enum Step: Codable, Equatable {
     case run(text: String, variables: Bool)
     case copy(String)
     case show(UInt32)
+    case appleScript(String)
 
     private struct Key: CodingKey {
         var stringValue: String
@@ -44,6 +45,7 @@ enum Step: Codable, Equatable {
             let text = try container.decode(Text.self, forKey: key)
             self = .run(text: text.text, variables: text.variables)
         case "Copy": self = .copy(try container.decode(String.self, forKey: key))
+        case "AppleScript": self = .appleScript(try container.decode(String.self, forKey: key))
         default: self = .show(try container.decode(UInt32.self, forKey: key))
         }
     }
@@ -58,6 +60,7 @@ enum Step: Codable, Equatable {
         case .run(let text, let variables): try container.encode(Text(text: text, variables: variables), forKey: Key("Run"))
         case .copy(let kind): try container.encode(kind, forKey: Key("Copy"))
         case .show(let seconds): try container.encode(seconds, forKey: Key("Show"))
+        case .appleScript(let script): try container.encode(script, forKey: Key("AppleScript"))
         }
     }
 
@@ -71,6 +74,7 @@ enum Step: Codable, Equatable {
         case .run: return "Command"
         case .copy: return "Copy"
         case .show: return "Result"
+        case .appleScript: return "AppleScript"
         }
     }
 
@@ -83,6 +87,7 @@ enum Step: Codable, Equatable {
         case .run: return "terminal"
         case .copy: return "doc.on.doc"
         case .show: return "text.bubble"
+        case .appleScript: return "applescript"
         }
     }
 }
@@ -108,6 +113,8 @@ struct StepsEditor: View {
     /// it has a command, as on Linux.
     @State private var editingCommand: Int?
 
+    /// The AppleScript step being written, -1 for a new one, which is only added once it has one.
+    @State private var editingScript: Int?
     /// The step whose app is being picked, -1 for a new one, which is only added once one is.
     @State private var pickingApp: Int?
 
@@ -116,9 +123,9 @@ struct StepsEditor: View {
         // "Steps", and a button for each kind of step, as on Linux: a "+" and a word, so it's
         // clear they add a step, and which. Those that open a window say so with "…" in their
         // help. An app comes first, so that the steps after it go to it.
-        HStack(spacing: 2) {
+        VStack(alignment: .leading, spacing: 6) {
             Text("Steps")
-            Spacer(minLength: 8)
+            WrappingRow(spacing: 10) {
             addButton("App", help: "Open an App…") { pickingApp = -1 }
             // A new shortcut is recorded first, and added once it's set.
             addButton("Shortcut", help: "Press a Shortcut…") { recording = -1 }
@@ -127,7 +134,11 @@ struct StepsEditor: View {
             addButton("Copy", help: "Copy the Selection") { change(steps) { $0.append(.copy("Files")) } }
             addButton("Pause", help: "Add a Pause") { change(steps) { $0.append(.wait(200)) } }
             addButton("Result", help: "Show the Result of the Command") { change(steps) { $0.append(.show(5)) } }
+            // Only on macOS, where AppleScript is, so last.
+            addButton("AppleScript", help: "Run an AppleScript") { editingScript = -1 }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(minHeight: 44)
@@ -148,6 +159,22 @@ struct StepsEditor: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(minHeight: 44)
+        }
+        .sheet(isPresented: Binding(get: { editingScript != nil }, set: { if !$0 { editingScript = nil } })) {
+            let steps = Steps.read(text)
+            let index = editingScript ?? -1
+            let current: String = {
+                if steps.indices.contains(index), case .appleScript(let script) = steps[index] { return script }
+                return ""
+            }()
+            AppleScriptSheet(script: current) { script in
+                change(Steps.read(text)) { steps in
+                    if steps.indices.contains(index) { steps[index] = .appleScript(script) } else { steps.append(.appleScript(script)) }
+                }
+                editingScript = nil
+            } cancel: {
+                editingScript = nil
+            }
         }
         .sheet(isPresented: Binding(get: { pickingApp != nil }, set: { if !$0 { pickingApp = nil } })) {
             AppPickerSheet { app in
@@ -243,6 +270,16 @@ struct StepsEditor: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+        // Written in a window of its own, as a command is, and shown here on one line.
+        case .appleScript(let script):
+            HStack(spacing: 6) {
+                Text(script.components(separatedBy: .newlines).first ?? "")
+                    .font(.body.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Button("Edit Script…") { editingScript = index }
+                    .buttonStyle(.borderless)
+            }
         case .show(let seconds):
             Stepper("\(seconds) s", value: Binding(get: { Int(seconds) }, set: { new in change(steps) { $0[index] = .show(UInt32(max(1, min(60, new)))) } }), in: 1...60)
         }
@@ -283,6 +320,94 @@ func chooseApp() -> String? {
     panel.prompt = "Choose"
     guard panel.runModal() == .OK, let url = panel.url else { return nil }
     return Bundle(url: url)?.bundleIdentifier
+}
+
+/// Views in a row, going on to the next line when there's no more room, as the buttons that add a
+/// step do in the narrow column.
+struct WrappingRow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+        for (i, row) in rows.enumerated() {
+            var rowWidth: CGFloat = 0
+            var rowHeight: CGFloat = 0
+            for size in row {
+                rowWidth += size.width
+                rowHeight = max(rowHeight, size.height)
+            }
+            rowWidth += spacing * CGFloat(max(row.count - 1, 0))
+            width = max(width, rowWidth)
+            height += rowHeight + (i > 0 ? spacing / 2 : 0)
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        var index = 0
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            let height = row.map(\.height).max() ?? 0
+            for size in row {
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+                index += 1
+            }
+            y += height + spacing / 2
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [[CGSize]] {
+        var rows: [[CGSize]] = [[]]
+        var used: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if !rows[rows.count - 1].isEmpty && used + spacing + size.width > width {
+                rows.append([])
+                used = 0
+            }
+            used += (rows[rows.count - 1].isEmpty ? 0 : spacing) + size.width
+            rows[rows.count - 1].append(size)
+        }
+        return rows
+    }
+}
+
+/// "Edit AppleScript": the script an AppleScript step runs. Its result goes to the steps after it,
+/// as what a command prints does.
+struct AppleScriptSheet: View {
+    @State var script: String
+    let set: (String) -> Void
+    let cancel: () -> Void
+    @StateObject private var inserter = VariableInserter()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Edit AppleScript").font(.headline).frame(maxWidth: .infinity)
+            ScriptTextView(text: $script, monospaced: true, inserter: inserter)
+                .frame(minHeight: 140)
+                .overlay(alignment: .topLeading) {
+                    if script.isEmpty {
+                        Text("e.g. tell application \"Music\" to play").foregroundStyle(.tertiary).font(.body.monospaced())
+                            .padding(.horizontal, 9).padding(.vertical, 7).allowsHitTesting(false)
+                    }
+                }
+                .accessibilityLabel("AppleScript")
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Set") { set(script) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
 }
 
 /// Keys as keycaps, like ⌘ L, or a dimmed "None" before any are recorded, as on Linux.
