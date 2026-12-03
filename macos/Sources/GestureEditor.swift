@@ -43,6 +43,13 @@ struct Draft: Encodable, Equatable {
         try? call(gestos_option_info, self, as: OptionInfo.self).get()
     }
 
+    /// Whether it's one of the user's own, with a name, keys, a command or steps to fill in, which
+    /// the editor is for. Any other only has its drawing, which is drawn again or deleted.
+    var isCustom: Bool {
+        guard let info else { return true }
+        return info.ownName || info.detail != nil
+    }
+
     /// What the windows it's made in are titled: the name it has, or else the one its action
     /// gives it.
     var title: String {

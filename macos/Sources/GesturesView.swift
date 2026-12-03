@@ -258,8 +258,22 @@ final class GesturesWindowModel: ObservableObject {
         }
     }
 
+    /// Opens one of the user's own gestures in the editor. Any other only has its drawing, so
+    /// "Draw Gesture" opens, with it, to draw a new one or delete it.
     func edit(_ gesture: Shown) {
-        flow = .editor(Draft.existing(gesture))
+        let draft = Draft.existing(gesture)
+        flow = draft.isCustom ? .editor(draft) : .redraw(draft)
+    }
+
+    /// Saves a gesture drawn again in "Draw Gesture".
+    func redrawn(_ draft: Draft) {
+        switch call(gestos_save_gesture, draft, as: SavedAt.self) {
+        case .success(let at):
+            saved(at, madeOnMainPage: false)
+        case .failure(let problem):
+            flow = nil
+            self.problem = problem
+        }
     }
 
     /// Deletes a gesture at once, offering to bring it back.
@@ -311,12 +325,15 @@ final class GesturesWindowModel: ObservableObject {
 enum Flow: Identifiable {
     case shortcut(Draft)
     case draw(Draft)
+    /// A gesture with only its drawing, drawn again.
+    case redraw(Draft)
     case editor(Draft)
 
     var id: String {
         switch self {
         case .shortcut: return "shortcut"
         case .draw: return "draw"
+        case .redraw: return "redraw"
         case .editor: return "editor"
         }
     }
@@ -555,6 +572,19 @@ struct FlowSheet: View {
                 draft.points = drawing.points
                 draft.held = drawing.held
                 model.drawn(draft)
+            } cancel: {
+                model.flow = nil
+            }
+        case .redraw(let draft):
+            DrawSheet(name: draft.title, apps: draft.apps, initial: Drawing(points: draft.points, held: draft.held),
+                      except: draft.id, delete: {
+                model.flow = nil
+                if let id = draft.id { model.delete(id) }
+            }) { drawing in
+                var draft = draft
+                draft.points = drawing.points
+                draft.held = drawing.held
+                model.redrawn(draft)
             } cancel: {
                 model.flow = nil
             }
@@ -834,6 +864,9 @@ struct GestureRow: View {
         }
         .buttonStyle(.plain)
         .background(selected ? Color.accentColor.opacity(0.12) : .clear)
+        .contextMenu {
+            Button("Delete Gesture", role: .destructive) { model.delete(gesture.id) }
+        }
         .accessibilityLabel(gesture.title)
         .accessibilityHint("Edit the gesture")
     }

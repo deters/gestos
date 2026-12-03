@@ -52,10 +52,18 @@ struct ModifierKeycaps: View {
 struct DrawSheet: View {
     let name: String
     let apps: [String]
+    /// The drawing a gesture has, drawn again.
+    var initial: Drawing? = nil
+    /// The gesture drawn again, which a drawing isn't compared with.
+    var except: String? = nil
+    /// Deletes the gesture drawn again.
+    var delete: (() -> Void)? = nil
     let drawn: (Drawing) -> Void
     let cancel: () -> Void
 
     @State private var held = HeldKeys()
+    @State private var drawnHere = false
+    @State private var similar: String?
     @State private var monitor: Any?
     /// The drawing made last, which "Set" keeps.
     @State private var drawing: Drawing?
@@ -77,6 +85,10 @@ struct DrawSheet: View {
             }
             .frame(height: 150)
             Text(drawing == nil ? drawHint : "Draw again to replace it.")
+            if let similar {
+                Label("Very similar to “\(similar)”", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            }
             // The keys held now, or else those the drawing was made with.
             ModifierKeycaps(held: held != HeldKeys() ? held : drawing?.held ?? held)
             Text("Hold the keys the gesture needs while you draw it.")
@@ -93,6 +105,12 @@ struct DrawSheet: View {
                 .font(.callout)
             }
             HStack {
+                if let delete {
+                    Button("Delete Gesture", role: .destructive) {
+                        stop()
+                        delete()
+                    }
+                }
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
@@ -102,7 +120,7 @@ struct DrawSheet: View {
                     drawn(drawing)
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(drawing == nil)
+                .disabled(drawing == nil || !drawnHere)
             }
             .padding(.top, 6)
         }
@@ -123,8 +141,12 @@ struct DrawSheet: View {
 
     private func start() {
         // Each drawing replaces the one before, and the next is waited for.
+        if drawing == nil { drawing = initial }
         DrawingInbox.handler = { drawn in
             drawing = drawn
+            drawnHere = true
+            let compared = Similar(points: drawn.points, except: except, held: drawn.held, apps: apps)
+            similar = encoded(compared).withCString { taken(gestos_similar_gesture($0)) }
             gestos_record_drawing(true)
         }
         gestos_record_drawing(true)
