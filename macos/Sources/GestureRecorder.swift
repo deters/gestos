@@ -63,10 +63,10 @@ struct DrawSheet: View {
             if !name.isEmpty {
                 Text(name).foregroundStyle(.secondary)
             }
-            Image(systemName: "computermouse")
-                .font(.system(size: 44))
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 6)
+            // A mouse shows how, with the button it's drawn with, as gestures aren't drawn here
+            // but anywhere, as on Linux.
+            GestureDemo(button: GestosModel.shared.settings.drawButton)
+                .frame(height: 150)
             Text(drawHint)
             ModifierKeycaps(held: held)
             Text("Hold the keys the gesture needs while you draw it.")
