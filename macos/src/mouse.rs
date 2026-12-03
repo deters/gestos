@@ -77,6 +77,7 @@ extern "C" {
     fn CGEventCreateMouseEvent(source: *const c_void, kind: u32, at: CGPoint, button: u32) -> CGEventRef;
     fn CGEventSetFlags(event: CGEventRef, flags: u64);
     fn CGEventPost(tap: u32, event: CGEventRef);
+    fn CGPreflightPostEventAccess() -> bool;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -85,6 +86,8 @@ extern "C" {
     fn CFRunLoopGetCurrent() -> *const c_void;
     fn CFRunLoopAddSource(run_loop: *const c_void, source: *const c_void, mode: *const c_void);
     fn CFRunLoopRun();
+    fn CFRunLoopStop(run_loop: *const c_void);
+    fn CFMachPortInvalidate(port: CFMachPortRef);
     fn CFRelease(cf: *const c_void);
     static kCFRunLoopCommonModes: *const c_void;
 }
@@ -183,12 +186,10 @@ fn send_click(button: i64, at: CGPoint, flags: u64) {
 }
 
 extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mut c_void) -> CGEventRef {
+    // The main thread decides whether to switch it on again, as that takes asking macOS, which
+    // the tap mustn't wait for.
     if kind == TAP_DISABLED_BY_TIMEOUT || kind == TAP_DISABLED_BY_USER_INPUT {
-        let port = PORT.load(Ordering::Relaxed);
-        if !port.is_null() {
-            eprintln!("gestos: macOS switched the mouse tap off; switching it on again.");
-            unsafe { CGEventTapEnable(port, true) };
-        }
+        crate::app::on_main(Box::new(crate::app::tap_switched_off));
         return event;
     }
     if unsafe { CGEventGetIntegerValueField(event, SOURCE_USER_DATA) } == OWN_EVENT {
@@ -267,6 +268,42 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
     }
 }
 
+/// The tap thread's run loop, which stopping the tap ends.
+static RUN_LOOP: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+
+/// Whether macOS lets Gestos send events, which the tap needs: it holds the button back and sends
+/// clicks on. Without it, every event waits on macOS asking, and the mouse and the keyboard stop
+/// answering. macOS can refuse it while Accessibility still says yes, as after Gestos is moved.
+pub fn may_send_events() -> bool {
+    unsafe { CGPreflightPostEventAccess() }
+}
+
+/// Switches the tap on again, after macOS switched it off.
+pub fn enable() {
+    let port = PORT.load(Ordering::Relaxed);
+    if !port.is_null() {
+        unsafe { CGEventTapEnable(port, true) };
+    }
+}
+
+/// Removes the tap, so the mouse works as without Gestos.
+pub fn stop() {
+    let port = PORT.swap(ptr::null_mut(), Ordering::Relaxed);
+    if !port.is_null() {
+        unsafe {
+            CGEventTapEnable(port, false);
+            CFMachPortInvalidate(port);
+        }
+    }
+    let run_loop = RUN_LOOP.swap(ptr::null_mut(), Ordering::Relaxed);
+    if !run_loop.is_null() {
+        unsafe { CFRunLoopStop(run_loop) };
+    }
+    if let Ok(mut tap) = TAP.lock() {
+        *tap = None;
+    }
+}
+
 /// Starts the tap on a thread of its own. It fails without the Accessibility permission.
 pub fn start() -> Result<(), String> {
     let (ready, started) = std::sync::mpsc::channel();
@@ -287,6 +324,7 @@ pub fn start() -> Result<(), String> {
             PORT.store(port, Ordering::Relaxed);
             unsafe {
                 let source = CFMachPortCreateRunLoopSource(ptr::null(), port, 0);
+                RUN_LOOP.store(CFRunLoopGetCurrent() as *mut c_void, Ordering::Relaxed);
                 CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopCommonModes);
                 CGEventTapEnable(port, true);
             }

@@ -37,6 +37,10 @@ struct State {
     trail: Trail,
     /// Whether the right button is caught, which needs the Accessibility permission.
     tapping: bool,
+    /// When macOS switched the tap off lately, and until when it's left off, when macOS keeps
+    /// switching it off.
+    tap_offs: Vec<std::time::Instant>,
+    tap_resting_until: Option<std::time::Instant>,
     /// Whether the shortcut is let go of while a new one is typed.
     shortcut_paused: bool,
     changed: Option<extern "C" fn()>,
@@ -161,6 +165,8 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
             gestures: Gestures::new(),
             trail: Trail::new(mtm),
             tapping: false,
+            tap_offs: Vec::new(),
+            tap_resting_until: None,
             drag_pending: false,
             changed,
             drawn,
@@ -207,6 +213,10 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
                     set_automatic(state, &settings::load());
                 }
                 notify(state);
+            }
+            // Without leave to send events, the tap holds up every event, so it's removed.
+            if state.tapping && !crate::mouse::may_send_events() {
+                stop_tapping(state, "macOS no longer lets Gestos send clicks and keys");
             }
             start_tapping(state);
             sync_observers(state);
@@ -371,7 +381,10 @@ pub fn pause_shortcut(paused: bool) {
 
 /// Catches the right button, once Gestos may.
 fn start_tapping(state: &mut State) {
-    if state.tapping || !state.trusted {
+    if state.tapping || !state.trusted || !crate::mouse::may_send_events() {
+        return;
+    }
+    if state.tap_resting_until.is_some_and(|until| std::time::Instant::now() < until) {
         return;
     }
     match crate::mouse::start() {
@@ -381,6 +394,46 @@ fn start_tapping(state: &mut State) {
         }
         Err(e) => eprintln!("gestos: {e}"),
     }
+}
+
+/// Removes the tap, so the mouse works as without Gestos, and says why. It's started again once
+/// Gestos may, by the check every two seconds.
+fn stop_tapping(state: &mut State, why: &str) {
+    crate::mouse::stop();
+    state.tapping = false;
+    state.trail.hide();
+    println!("gestos: {why}, so the mouse works as without Gestos until it's fixed.");
+    notify(state);
+}
+
+/// How many times macOS may switch the tap off in a while before it's left off for a moment, as
+/// something keeps it from answering in time.
+const TAP_OFFS: usize = 3;
+const TAP_OFFS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+const TAP_REST: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// macOS switched the tap off: it took too long to answer, or Gestos may no longer send events.
+/// It's switched on again, unless Gestos may not, or it keeps happening, as switching it back on
+/// each time holds up every event.
+pub fn tap_switched_off() {
+    with_state(|state| {
+        if !state.tapping {
+            return;
+        }
+        if !crate::mouse::may_send_events() {
+            return stop_tapping(state, "macOS switched the mouse tap off, and no longer lets Gestos send clicks and keys");
+        }
+        let now = std::time::Instant::now();
+        state.tap_offs.retain(|at| now.duration_since(*at) < TAP_OFFS_WITHIN);
+        state.tap_offs.push(now);
+        if state.tap_offs.len() >= TAP_OFFS {
+            state.tap_offs.clear();
+            state.tap_resting_until = Some(now + TAP_REST);
+            return stop_tapping(state, "macOS keeps switching the mouse tap off; it's left off for 30 seconds");
+        }
+        eprintln!("gestos: macOS switched the mouse tap off; switching it on again.");
+        crate::mouse::enable();
+    });
 }
 
 type Work = Box<dyn FnOnce() + Send>;

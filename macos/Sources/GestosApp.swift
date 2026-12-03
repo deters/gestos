@@ -75,6 +75,19 @@ final class AppWindow {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // One Gestos at a time, as two would both take the mouse and both tile. Opening another
+        // copy shows the one running, and quits before starting anything, so the running one
+        // keeps its tiles.
+        if let id = Bundle.main.bundleIdentifier,
+           let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+               .first(where: { $0 != NSRunningApplication.current }) {
+            print("gestos: Gestos is already running, as process \(running.processIdentifier); showing it instead.")
+            guard let url = running.bundleURL else { exit(0) }
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in
+                exit(0)
+            }
+            return
+        }
         // Rust says when what's shown changed, like tiling switched on with the shortcut, or an
         // app's shortcuts read from its menus.
         gestos_start({
