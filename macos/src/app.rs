@@ -26,6 +26,10 @@ use std::ptr::NonNull;
 const ACCESSIBILITY_SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
 struct State {
+    /// Whether the screen is locked, or another user's session is in front, when gestures don't
+    /// start: they can run commands and press keys, which nobody at a locked screen should be able
+    /// to do with this user's rights.
+    locked: bool,
     hotkey: Option<Hotkey>,
     trusted: bool,
     gestures: Gestures,
@@ -346,6 +350,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
             changed,
             drawn,
             recording: false,
+            locked: windows::screen_is_locked(),
             stopped: false,
             notice: None,
             choose: None,
@@ -381,6 +386,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
     });
     // The screens' room for windows, as screens and the Dock change, for tiling.
     keep_areas_fresh();
+    watch_lock();
     start_watchdog();
     // Apps that weren't ready to be watched yet are tried again, and the permission is checked
     // until it's given.
@@ -756,12 +762,21 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
         // Both buttons show the overview, which is Mission Control on the Mac.
         Drawing::Chord => {
             state.trail.hide();
+            if windows::screen_is_locked() {
+                println!("gestos: Ignoring a click because the screen is locked.");
+                return;
+            }
             println!("gestos: Both buttons were pressed: Mission Control.");
             let context = crate::actions::Context { gesture: "Show Overview".to_string(), app: None };
             crate::actions::run(vec![crate::config::ActionType::ShowOverview], context);
         }
         Drawing::Finished(points, modifiers) => {
             state.trail.hide();
+            // Asked now, as the screen may have locked while it was drawn.
+            if windows::screen_is_locked() {
+                println!("gestos: Ignoring a gesture because the screen is locked.");
+                return;
+            }
             // The draw window takes it, as the Linux editor does, rather than running it.
             if state.recording {
                 state.recording = false;
@@ -845,7 +860,7 @@ fn front_app() -> Option<String> {
 /// are disabled in the app in front, so they work as without Gestos.
 fn hold_back(state: &mut State) {
     let app = front_app();
-    let paused = state.gestures.is_paused(app.as_deref());
+    let paused = state.gestures.is_paused(app.as_deref()) || state.locked;
     crate::mouse::hold_back(state.stopped || paused, paused);
 }
 
@@ -1176,6 +1191,32 @@ fn on_window_change(tiles: &mut Tiles, name: &str, element: &Win) {
     }
 }
 
+/// Gestures stop while the screen is locked, and start again once it's unlocked, as macOS says.
+fn watch_lock() {
+    let center = objc2_foundation::NSDistributedNotificationCenter::defaultCenter();
+    for (name, locked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
+        let block = RcBlock::new(move |_note: NonNull<NSNotification>| set_locked(locked));
+        let name = NSString::from_str(name);
+        let token = unsafe { center.addObserverForName_object_queue_usingBlock(Some(&name), None, None, &block) };
+        // Kept for as long as Gestos runs.
+        std::mem::forget(token);
+    }
+}
+
+fn set_locked(locked: bool) {
+    with_state(|state| {
+        if state.locked == locked {
+            return;
+        }
+        state.locked = locked;
+        println!("gestos: {}", if locked { "The screen is locked; gestures wait until it's unlocked." } else { "The screen is unlocked; gestures work again." });
+        if locked {
+            state.trail.hide();
+        }
+        hold_back(state);
+    });
+}
+
 /// Apps starting and quitting, and Spaces changing.
 fn watch_workspace() -> Vec<Retained<AnyObject>> {
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
@@ -1207,6 +1248,11 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
                 let trackpads = crate::trackpad::start();
                 println!("gestos: The Mac woke; trackpads that can draw gestures: {trackpads}.");
             });
+        });
+        // Another user's session coming to the front, and back.
+        observe(objc2_app_kit::NSWorkspaceSessionDidResignActiveNotification, || set_locked(true));
+        observe(objc2_app_kit::NSWorkspaceSessionDidBecomeActiveNotification, || {
+            set_locked(windows::screen_is_locked())
         });
         observe(NSWorkspaceActiveSpaceDidChangeNotification, || {
             // A tiled Space gets the windows that came meanwhile, and one shown for the first time

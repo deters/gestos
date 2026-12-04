@@ -122,6 +122,28 @@ extern "C" {
     fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect) -> u8;
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
+}
+
+/// Whether the screen is locked, or another user's session is in front of this one's. When macOS
+/// can't tell, it isn't, as on Linux: gestures keep working rather than stop for good.
+pub fn screen_is_locked() -> bool {
+    let session = unsafe { CGSessionCopyCurrentDictionary() };
+    if session.is_null() {
+        return false;
+    }
+    let session = Owned(session as CFTypeRef);
+    let flag = |name: &str| {
+        let key = CfString::new(name);
+        let value = unsafe { CFDictionaryGetValue(session.0 as CFDictionaryRef, key.0 as CFTypeRef) };
+        (!value.is_null() && unsafe { CFGetTypeID(value) == CFBooleanGetTypeID() })
+            .then(|| unsafe { CFBooleanGetValue(value) != 0 })
+    };
+    flag("CGSSessionScreenIsLocked") == Some(true) || flag("kCGSSessionOnConsoleKey") == Some(false)
+}
+
 /// A CoreFoundation string made from Rust's, released when dropped.
 struct CfString(CFStringRef);
 
