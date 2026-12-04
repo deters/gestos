@@ -986,7 +986,7 @@ mod tests {
         let titles = titles(&page);
         assert!(titles.contains(&"gesture Close Window".to_string()));
         assert!(!titles.contains(&"Close Window".to_string()));
-        assert!(titles.contains(&"Minimize Window".to_string()));
+        assert!(titles.contains(&"Minimize".to_string()));
     }
 
     #[test]

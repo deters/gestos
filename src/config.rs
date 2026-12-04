@@ -705,14 +705,15 @@ pub fn parse_points(expr: &str) -> Vec<Point2D> {
     points
 }
 
-/// The name of one of macOS's own actions, by its key, as the Mac app offers it.
+/// The name of one of macOS's own actions, by its key, as the Mac app offers it: as macOS names
+/// the command, as Window ▸ Move & Resize has Center and the halves.
 pub fn mac_action_name(key: &str) -> Option<&'static str> {
     Some(match key {
-        "center-window" => "Center Window",
-        "left-half" => "Move Window to Left Half",
-        "right-half" => "Move Window to Right Half",
-        "top-half" => "Move Window to Top Half",
-        "bottom-half" => "Move Window to Bottom Half",
+        "center-window" => "Center",
+        "left-half" => "Left Half",
+        "right-half" => "Right Half",
+        "top-half" => "Top Half",
+        "bottom-half" => "Bottom Half",
         "next-display" => "Move Window to Next Display",
         "sleep" => "Sleep",
         "sleep-display" => "Turn Off Display",
@@ -1382,7 +1383,7 @@ mod tests {
         assert_eq!(mac, ActionType::Mac("left-half".to_string()));
         assert_eq!(mac.to_string(), "mac left-half");
         assert_eq!(mac.only_on_desktop(), Some("macos"));
-        assert_eq!(mac.get_description(), "Move Window to Left Half");
+        assert_eq!(mac.get_description(), "Left Half");
         assert_eq!(ActionType::Kill.only_on_desktop(), None);
         assert_eq!(ActionType::Execute("true".into()).only_on_desktop(), None);
     }
