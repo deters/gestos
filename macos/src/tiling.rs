@@ -35,6 +35,10 @@ impl Remembered {
 /// How long after Gestos moves or resizes a window the changes it's told about are taken as its
 /// own, and not the user's.
 const OWN_CHANGE_TIME: Duration = Duration::from_millis(600);
+/// How long after Gestos minimizes a window for room, or shows it again, macOS's word that it was
+/// minimized or shown is taken as Gestos's own doing, and not the user's: macOS tells late, after
+/// its animation, and may tell of one while Gestos already did the other.
+const OWN_MINIMIZE_TIME: Duration = Duration::from_secs(2);
 /// How many times a window that keeps leaving its tile is put back, within the time below, as the
 /// extension has it.
 const MAX_TILE_RETURNS: usize = 3;
@@ -110,6 +114,8 @@ pub struct Tiler {
     sizes: Sizes,
     /// What was tiled before Gestos started again, until it's tiled again.
     restoring: Option<Remembered>,
+    /// When Gestos last minimized each window for room, or showed it again.
+    minimized_here: HashMap<WindowId, Instant>,
     /// Windows being closed through Gestos, which don't join again for a while.
     closing: HashMap<WindowId, Instant>,
     /// The tiled windows, the one touched last first.
@@ -142,6 +148,7 @@ impl Tiler {
             gap: 0.0,
             sizes: Sizes::load(),
             restoring: Remembered::load(),
+            minimized_here: HashMap::new(),
             closing: HashMap::new(),
             order: Vec::new(),
             windows: HashMap::new(),
@@ -539,6 +546,7 @@ impl Tiler {
                 let (_, apart) = self.apart.remove(index);
                 println!("gestos: Window {id} comes back, as there's room.");
                 apart.element.set_minimized(false);
+                self.minimized_here.insert(id, Instant::now());
                 let fixed = apart.element.is_fixed_size();
                 self.order.push(id);
                 self.windows.insert(
@@ -572,6 +580,7 @@ impl Tiler {
                 println!("gestos: Window {id} is minimized, as there's no room for it.");
                 window.element.set_frame(window.original);
                 window.element.set_minimized(true);
+                self.minimized_here.insert(id, Instant::now());
                 self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::ForRoom, minimum: window.minimum }));
             }
             None => {}
@@ -601,6 +610,11 @@ impl Tiler {
                 .map(|(id, _)| *id)
                 .or_else(|| self.apart.iter().find(|(_, a)| a.element == *element).map(|(id, _)| *id))
         })
+    }
+
+    /// Whether Gestos minimized a window for room, or showed it again, a moment ago.
+    fn is_own_minimizing(&self, id: WindowId) -> bool {
+        self.minimized_here.get(&id).is_some_and(|at| at.elapsed() < OWN_MINIMIZE_TIME)
     }
 
     fn is_own_change(&self, id: WindowId) -> bool {
@@ -634,7 +648,7 @@ impl Tiler {
         let Some(id) = self.id_of(element) else { return false };
         // macOS tells late: one Gestos minimized for room and has shown again since isn't
         // minimized anymore, and that isn't the user minimizing it.
-        if !element.is_minimized() {
+        if self.is_own_minimizing(id) || !element.is_minimized() {
             return false;
         }
         let Some(window) = self.leave(id) else { return false };
@@ -651,7 +665,7 @@ impl Tiler {
             return false;
         }
         // Told late about one Gestos showed for a moment, and minimized for room again since.
-        if element.is_minimized() {
+        if self.is_own_minimizing(id) || element.is_minimized() {
             return false;
         }
         let Some(index) = self.apart.iter().position(|(apart, _)| *apart == id) else { return false };
