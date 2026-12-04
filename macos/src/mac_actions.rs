@@ -61,16 +61,19 @@ pub fn run(key: &str) -> Result<(), String> {
 }
 
 /// Moves and sizes the window in front, from where it is, its screen's room, and every screen's.
-fn place(to: impl FnOnce(Rect, Rect, &[Rect]) -> Rect) -> Result<(), String> {
-    let window = windows::focused_window().ok_or("No window has focus")?;
-    let frame = window.frame().ok_or("The window has no place on the screen")?;
+fn place(to: impl FnOnce(Rect, Rect, &[Rect]) -> Rect + Send) -> Result<(), String> {
+    // Read here, as the main thread reads them from the screens, which it may be doing then.
     let areas = crate::app::screen_areas();
-    let area = crate::tiling::area_of(frame, &areas).ok_or("There's no screen")?;
-    if window.set_frame(to(frame, area, &areas)) {
-        Ok(())
-    } else {
-        Err("The window can't be moved".to_string())
-    }
+    windows::with_focused_window(|window| {
+        let frame = window.frame().ok_or("The window has no place on the screen")?;
+        let area = crate::tiling::area_of(frame, &areas).ok_or("There's no screen")?;
+        if window.set_frame(to(frame, area, &areas)) {
+            Ok(())
+        } else {
+            Err("The window can't be moved".to_string())
+        }
+    })
+    .unwrap_or_else(|| Err("No window has focus".to_string()))
 }
 
 /// The same place and size on the next screen, in proportion, as far as that screen holds it.

@@ -451,6 +451,10 @@ pub fn front_app_not_responding() -> Option<i32> {
     let system = Element(unsafe { AXUIElementCreateSystemWide() });
     unsafe { AXUIElementSetMessagingTimeout(system.0, 1.0) };
     let app = system.child("AXFocusedApplication")?;
+    // Gestos answers, as it's the one asking, and its windows are only read on the main thread.
+    if app.pid() == std::process::id() as i32 {
+        return None;
+    }
     unsafe { AXUIElementSetMessagingTimeout(app.0, 1.0) };
     let name = CfString::new("AXFocusedWindow");
     let mut value: CFTypeRef = ptr::null();
@@ -459,6 +463,20 @@ pub fn front_app_not_responding() -> Option<i32> {
         unsafe { CFRelease(value) };
     }
     (error == AX_CANNOT_COMPLETE).then(|| app.pid())
+}
+
+/// Does something with the window that has focus. When it's one of Gestos's own, all of it is done
+/// on the main thread: AppKit answers Accessibility's requests to Gestos's own windows on the
+/// thread asking, and stops Gestos when that isn't the main thread. Another app's are asked from
+/// here, so one that doesn't answer doesn't hold up the main thread.
+pub fn with_focused_window<R: Send>(act: impl FnOnce(&Element) -> R + Send) -> Option<R> {
+    let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication();
+    let own = front.is_some_and(|app| app.processIdentifier() == std::process::id() as i32);
+    if own {
+        on_main_sync(|| focused_window().map(|window| act(&window))).flatten()
+    } else {
+        focused_window().map(|window| act(&window))
+    }
 }
 
 /// The window on top under a point, from the top left of the main screen, as the window server

@@ -430,12 +430,11 @@ pub struct Context {
     pub app: Option<String>,
 }
 
-fn with_focused_window(what: &str, act: impl FnOnce(&windows::Element) -> bool) -> Result<(), String> {
-    let window = windows::focused_window().ok_or("No window has focus")?;
-    if act(&window) {
-        Ok(())
-    } else {
-        Err(format!("The window can't {what}"))
+fn with_focused_window(what: &str, act: impl FnOnce(&windows::Element) -> bool + Send) -> Result<(), String> {
+    match windows::with_focused_window(act) {
+        None => Err("No window has focus".to_string()),
+        Some(true) => Ok(()),
+        Some(false) => Err(format!("The window can't {what}")),
     }
 }
 
@@ -450,7 +449,7 @@ const RESIZE_TIMEOUT: Duration = Duration::from_millis(500);
 /// A tiled window gets its own size back first, and its app a moment to take it, so the app
 /// saves that size and not the tile's, as GNOME does before closing or maximizing a window.
 fn give_back_size(why: crate::tiling::Before) {
-    let Some(id) = windows::focused_window().and_then(|window| window.window_id()) else { return };
+    let Some(id) = windows::with_focused_window(|window| window.window_id()).flatten() else { return };
     if crate::app::give_back_size(id, why) {
         std::thread::sleep(RESIZE_TIMEOUT);
     }
