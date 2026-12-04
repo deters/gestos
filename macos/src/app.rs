@@ -583,6 +583,8 @@ fn set_automatic(state: &mut State, settings: &settings::Settings) {
         with_tiles(|tiles| {
             sync_observers(tiles);
             tiles.tiler.set_automatic(automatic, gap, &screen_areas());
+            // The Spaces tiled before Gestos started again, as after an update, once.
+            tiles.tiler.restore(gap, &screen_areas());
             after_arrange(tiles);
         });
         tell_changed();

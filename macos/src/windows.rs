@@ -144,6 +144,23 @@ pub fn screen_is_locked() -> bool {
     flag("CGSSessionScreenIsLocked") == Some(true) || flag("kCGSSessionOnConsoleKey") == Some(false)
 }
 
+/// This login session's own ID, which a Space's number belongs to: macOS numbers them again in
+/// the next one.
+pub fn session_id() -> Option<String> {
+    let session = unsafe { CGSessionCopyCurrentDictionary() };
+    if session.is_null() {
+        return None;
+    }
+    let session = Owned(session as CFTypeRef);
+    let key = CfString::new("CGSSessionUniqueSessionUUID");
+    let value = unsafe { CFDictionaryGetValue(session.0 as CFDictionaryRef, key.0 as CFTypeRef) };
+    if value.is_null() || unsafe { CFGetTypeID(value) != CFStringGetTypeID() } {
+        return None;
+    }
+    let id = cf_string_text(value);
+    (!id.is_empty()).then_some(id)
+}
+
 /// A CoreFoundation string made from Rust's, released when dropped.
 struct CfString(CFStringRef);
 

@@ -8,6 +8,30 @@ use crate::windows::{self, Element, SpaceId, Win, WindowId};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+/// Which Spaces are tiled, and which tiling automatically leaves alone, kept for when Gestos starts
+/// again, as after an update, for as long as the login session lasts: its Spaces are numbered
+/// again in the next one.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Remembered {
+    session: String,
+    tiled: Vec<SpaceId>,
+    kept_untiled: Vec<SpaceId>,
+}
+
+impl Remembered {
+    fn path() -> std::path::PathBuf {
+        crate::settings::path().with_file_name("tiled-spaces.json")
+    }
+
+    /// What was kept in this login session, if anything.
+    fn load() -> Option<Self> {
+        let session = windows::session_id()?;
+        let text = std::fs::read_to_string(Self::path()).ok()?;
+        let remembered: Remembered = serde_json::from_str(&text).ok()?;
+        (remembered.session == session).then_some(remembered)
+    }
+}
+
 /// How long after Gestos moves or resizes a window the changes it's told about are taken as its
 /// own, and not the user's.
 const OWN_CHANGE_TIME: Duration = Duration::from_millis(600);
@@ -78,6 +102,8 @@ pub struct Tiler {
     gap: f64,
     /// The sizes given to windows, for apps that save them.
     sizes: Sizes,
+    /// What was tiled before Gestos started again, until it's tiled again.
+    restoring: Option<Remembered>,
     /// Windows being closed through Gestos, which don't join again for a while.
     closing: HashMap<WindowId, Instant>,
     /// The tiled windows, the one touched last first.
@@ -109,6 +135,7 @@ impl Tiler {
             automatic: false,
             gap: 0.0,
             sizes: Sizes::load(),
+            restoring: Remembered::load(),
             closing: HashMap::new(),
             order: Vec::new(),
             windows: HashMap::new(),
@@ -159,6 +186,48 @@ impl Tiler {
             self.kept_untiled.remove(&space);
             self.tile(space, gap, areas);
         }
+        self.remember();
+    }
+
+    /// Keeps which Spaces are tiled, for when Gestos starts again in this login session. Not as
+    /// Gestos quits, which puts every window back but keeps the Spaces tiled.
+    fn remember(&self) {
+        let Some(session) = windows::session_id() else { return };
+        let remembered = Remembered {
+            session,
+            tiled: self.tiled.iter().copied().collect(),
+            kept_untiled: self.kept_untiled.iter().copied().collect(),
+        };
+        let path = Remembered::path();
+        if let Ok(text) = serde_json::to_string(&remembered) {
+            if let Err(e) = std::fs::write(&path, text) {
+                eprintln!("gestos: Couldn't keep which Spaces are tiled in {}: {e}", path.display());
+            }
+        }
+    }
+
+    /// Tiles the Spaces that were tiled before Gestos started again, and leaves alone the ones
+    /// tiling automatically left alone. Only once, after tiling first starts. Returns whether the
+    /// Space in front changed.
+    pub fn restore(&mut self, gap: f64, areas: &[Rect]) -> bool {
+        let Some(remembered) = self.restoring.take() else { return false };
+        self.kept_untiled = remembered.kept_untiled.into_iter().collect();
+        let space = windows::active_space();
+        for tiled in remembered.tiled {
+            if !self.kept_untiled.contains(&tiled) && !self.tiled.contains(&tiled) {
+                if tiled == space {
+                    self.tile(space, gap, areas);
+                } else {
+                    // Its windows join once it's shown.
+                    self.tiled.insert(tiled);
+                }
+            }
+        }
+        if self.kept_untiled.contains(&space) && self.tiled.contains(&space) {
+            self.untile(space, areas);
+        }
+        self.remember();
+        true
     }
 
     /// Tiles a Space's windows, the frontmost one keeping its size. A Space with no windows is
@@ -189,6 +258,7 @@ impl Tiler {
         } else {
             self.stop(areas);
         }
+        self.remember();
     }
 
     /// Another Space is in front: one tiled gets the windows that came meanwhile, and one not yet
