@@ -73,11 +73,7 @@ struct Tiles {
     drag_pending: bool,
     /// The window four fingers move on the trackpad: it, where it was, and where the pointer was,
     /// all from the top left of the main screen.
-    /// The window four fingers move: where it and the pointer were when they landed, and how far
-    /// they've moved it.
-    moving: Option<(Win, (f64, f64), (f64, f64), (f64, f64))>,
-    /// Where the pointer goes once the fingers that moved a window have all lifted.
-    pointer_to: Option<(f64, f64)>,
+    moving: Option<(Win, (f64, f64), (f64, f64))>,
     /// While the trackpad moves a window: its app, if Gestos turned its enhanced interface off for
     /// the move, to turn it on again; how many steps it took and how long they took altogether.
     moving_app: Option<windows::Element>,
@@ -161,7 +157,6 @@ fn start_tiling_thread() -> Result<(), String> {
                     check_pending: false,
                     drag_pending: false,
                     moving: None,
-                    pointer_to: None,
                     moving_app: None,
                     moving_steps: (0, std::time::Duration::ZERO),
                 })
@@ -724,7 +719,7 @@ pub fn hand_over(drawing: Drawing) {
     match drawing {
         // Moving a window goes straight to the tiling thread, which moves it, not by the main
         // thread, which may be busy: every step waits for the one before.
-        Drawing::MoveStarted | Drawing::MovedBy(..) | Drawing::MoveEnded | Drawing::FingersLifted => on_moving(drawing),
+        Drawing::MoveStarted | Drawing::MovedBy(..) | Drawing::MoveEnded => on_moving(drawing),
         _ => on_main(Box::new(move || with_state(|state| on_drawing(state, drawing)))),
     }
 }
@@ -737,23 +732,20 @@ fn on_moving(drawing: Drawing) {
         }
         Drawing::MovedBy(dx, dy) => on_tiles(move || {
             with_tiles(|tiles| {
-                // The pointer follows only once the fingers have lifted: moving it is a
-                // synthesized event, which macOS refuses during a trackpad gesture, and after
-                // which it takes no clicks until it gives up waiting for the gesture to end.
-                if let Some((window, (x, y), _, moved)) = &mut tiles.moving {
-                    *moved = (dx, dy);
+                if let Some((window, (x, y), (px, py))) = &tiles.moving {
                     let started = std::time::Instant::now();
-                    window.move_to(*x + dx, *y + dy);
+                    window.move_to(x + dx, y + dy);
                     tiles.moving_steps.0 += 1;
                     tiles.moving_steps.1 += started.elapsed();
+                    // The pointer comes along, so the window is still under it when it's let go.
+                    unsafe { CGWarpMouseCursorPosition(CGPointValue { x: px + dx, y: py + dy }) };
                 }
             });
             crate::trackpad::moved();
         }),
         Drawing::MoveEnded => on_tiles(|| {
             with_tiles(|tiles| {
-                if let Some((window, _, (px, py), (dx, dy))) = tiles.moving.take() {
-                    tiles.pointer_to = Some((px + dx, py + dy));
+                if let Some((window, ..)) = tiles.moving.take() {
                     let (steps, took) = std::mem::take(&mut tiles.moving_steps);
                     let each = if steps > 0 { took.as_millis() / steps as u128 } else { 0 };
                     println!(
@@ -770,16 +762,6 @@ fn on_moving(drawing: Drawing) {
             });
             crate::trackpad::moved();
         }),
-        // A moment after, as macOS still ends the gesture.
-        Drawing::FingersLifted => on_tiles(|| {
-            after(0.2, || {
-                with_tiles(|tiles| {
-                    if let Some((x, y)) = tiles.pointer_to.take() {
-                        unsafe { CGWarpMouseCursorPosition(CGPointValue { x, y }) };
-                    }
-                });
-            });
-        }),
         _ => {}
     }
 }
@@ -793,7 +775,7 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
         }
         Drawing::Moved(x, y) => state.trail.add(x, y),
         Drawing::Cancelled => state.trail.hide(),
-        Drawing::MoveStarted | Drawing::MovedBy(..) | Drawing::MoveEnded | Drawing::FingersLifted => {}
+        Drawing::MoveStarted | Drawing::MovedBy(..) | Drawing::MoveEnded => {}
         // Both buttons show the overview, which is Mission Control on the Mac.
         Drawing::Chord => {
             state.trail.hide();
@@ -848,7 +830,6 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
     }
 }
 
-
 #[repr(C)]
 struct CGPointValue {
     x: f64,
@@ -883,7 +864,7 @@ fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
     }
     tiles.moving_steps = (0, std::time::Duration::ZERO);
     tiles.tiler.mouse_pressed(pointer_x);
-    tiles.moving = Some((window, (frame.x, frame.y), (px, py), (0.0, 0.0)));
+    tiles.moving = Some((window, (frame.x, frame.y), (px, py)));
 }
 
 /// The app in front, by its bundle ID.

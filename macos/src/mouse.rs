@@ -109,8 +109,6 @@ pub enum Drawing {
     MoveStarted,
     MovedBy(f64, f64),
     MoveEnded,
-    /// Every finger lifted from the trackpad, after they moved a window.
-    FingersLifted,
 }
 
 struct Tap {
