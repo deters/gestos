@@ -83,46 +83,73 @@ impl ActionOption {
     }
 }
 
-/// The shortcuts most apps share, as the Linux app lists GNOME's, with the Mac's keys. Each is
-/// named with its keys, as "Copy (⌘C)".
+/// The standard shortcuts apps share, from Apple's Human Interface Guidelines, as the Linux app
+/// takes GNOME's: https://developer.apple.com/design/human-interface-guidelines/keyboards
+/// Each is named as macOS menus name it, and shown with its keys, as "Copy (⌘C)". Left out are
+/// the system's own, which aren't app actions: Spotlight, switching apps, moving focus, screen
+/// zoom and contrast, screenshots, Look Up, which is an action of its own, logging out, input
+/// sources, and moving the selection with the arrow keys. So is Get Info, whose ⌘I is also
+/// Italic, as the Linux app leaves out Duplicate.
 const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
-    ("Close", "Super+W"),
-    ("Quit", "Super+Q"),
-    ("Help", "Shift+Super+slash"),
+    // The app and its windows
     ("Settings", "Super+comma"),
+    ("Help", "Shift+Super+slash"),
+    ("Hide", "Super+H"),
+    ("Hide Others", "Alt+Super+H"),
+    ("Quit", "Super+Q"),
+    ("Close", "Super+W"),
+    ("Close File", "Shift+Super+W"),
+    ("Close All", "Alt+Super+W"),
+    ("Minimize", "Super+M"),
+    ("Minimize All", "Alt+Super+M"),
+    ("Next Window", "Super+grave"),
+    ("Previous Window", "Shift+Super+grave"),
+    ("Enter Full Screen", "Control+Super+F"),
+    ("Show Toolbar", "Alt+Super+T"),
+    ("Show Inspector", "Alt+Super+I"),
+    ("Cancel", "Super+period"),
+    // Documents
     ("New", "Super+N"),
     ("Open", "Super+O"),
     ("Save", "Super+S"),
-    ("Save As", "Shift+Super+S"),
+    ("Duplicate", "Shift+Super+S"),
     ("Print", "Super+P"),
+    ("Page Setup", "Shift+Super+P"),
+    // Editing
     ("Undo", "Super+Z"),
     ("Redo", "Shift+Super+Z"),
     ("Cut", "Super+X"),
     ("Copy", "Super+C"),
     ("Paste", "Super+V"),
+    ("Paste As", "Shift+Super+V"),
     ("Paste and Match Style", "Alt+Shift+Super+V"),
+    ("Copy Style", "Alt+Super+C"),
+    ("Paste Style", "Alt+Super+V"),
     ("Select All", "Super+A"),
+    ("Deselect All", "Shift+Super+A"),
+    ("Emoji & Symbols", "Control+Super+space"),
+    // Finding
     ("Find", "Super+F"),
     ("Find Next", "Super+G"),
     ("Find Previous", "Shift+Super+G"),
-    ("Zoom In", "Super+equal"),
-    ("Zoom Out", "Super+minus"),
-    ("Actual Size", "Super+0"),
-    ("Reload", "Super+R"),
+    ("Use Selection for Find", "Super+E"),
+    ("Jump to Selection", "Super+J"),
+    ("Jump to Search Field", "Alt+Super+F"),
+    ("Show Spelling and Grammar", "Shift+Super+semicolon"),
+    ("Check Document Now", "Super+semicolon"),
+    // Formatting
     ("Bold", "Super+B"),
     ("Italic", "Super+I"),
     ("Underline", "Super+U"),
-    ("Add Bookmark", "Super+D"),
-    ("New Tab", "Super+T"),
-    ("Next Tab", "Control+Tab"),
-    ("Previous Tab", "Shift+Control+Tab"),
-    ("Back", "Super+bracketleft"),
-    ("Forward", "Super+bracketright"),
-    ("Enter Location", "Super+L"),
-    ("Previous Page", "Page_Up"),
-    ("Next Page", "Page_Down"),
-    ("First Page", "Super+Up"),
-    ("Last Page", "Super+Down"),
+    ("Show Fonts", "Super+T"),
+    ("Show Colors", "Shift+Super+C"),
+    ("Bigger", "Shift+Super+equal"),
+    ("Smaller", "Super+minus"),
+    ("Align Left", "Shift+Super+bracketleft"),
+    ("Center", "Shift+Super+backslash"),
+    ("Align Right", "Shift+Super+bracketright"),
+    ("Copy Ruler", "Control+Super+C"),
+    ("Paste Ruler", "Control+Super+V"),
 ];
 
 /// A shortcut's name with its keys as macOS writes them: "Copy (⌘C)".
@@ -570,8 +597,8 @@ mod tests {
 
     #[test]
     fn searching_puts_the_open_ended_actions_last() {
-        let found = find_suggestions(&options(), &[], "new tab");
-        assert_eq!(found[0].name, "New Tab (⌘T)");
+        let found = find_suggestions(&options(), &[], "hide others");
+        assert_eq!(found[0].name, "Hide Others (⌥⌘H)");
         let last: Vec<&str> = found.iter().rev().take(3).map(|o| o.name.as_str()).collect();
         assert!(last.contains(&"Run Command in Shell"));
         assert!(last.contains(&"Advanced Action"));
