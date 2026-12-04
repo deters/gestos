@@ -22,8 +22,9 @@ sign() { codesign --force --sign "$identity" --identifier io.github.deters.Gesto
 sign || { sleep 1; sign; }
 codesign --verify --strict "$built"
 
-# A Gestos running from the app quits before the app is replaced, and is waited for.
-running=$(pgrep -f "$PWD/$app/Contents/MacOS/gestos" || true)
+# A Gestos running from the app quits before the app is replaced, and is waited for. So does one
+# opened from the compiled one, as Spotlight can find that too.
+running=$(pgrep -f "$PWD/target/(staging/)?Gestos.app/Contents/MacOS/gestos" || true)
 if [ -n "$running" ]; then
     osascript -e 'quit app id "io.github.deters.Gestos"' >/dev/null 2>&1 || true
     tries=0
@@ -35,7 +36,7 @@ if [ -n "$running" ]; then
         fi
         sleep 0.1
     done
-    echo "Quit the Gestos running from $app."
+    echo "Quit the Gestos that was running."
 fi
 rm -rf "$app"
 mv "$built" "$app"
