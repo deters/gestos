@@ -241,11 +241,11 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
                 // A finger lifted: the window stays where it got to, and nothing more starts
                 // until they've all lifted.
                 *state = if touching.is_empty() { Fingers::Idle } else { Fingers::Lifting };
-                if touching.is_empty() {
-                    DRAWING.store(false, Ordering::Relaxed);
-                    LIFTED_AT.store(now_millis().max(1), Ordering::Relaxed);
-                }
                 crate::app::hand_over(Drawing::MoveEnded);
+                MOVED.store(true, Ordering::Relaxed);
+                if touching.is_empty() {
+                    all_lifted();
+                }
             }
         }
         Fingers::Drawing { recognizer, start, screen, device: drawn_on, last } if *drawn_on == device => {
@@ -283,12 +283,22 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
         }
         Fingers::Lifting if touching.is_empty() => {
             *state = Fingers::Idle;
-            DRAWING.store(false, Ordering::Relaxed);
-            LIFTED_AT.store(now_millis().max(1), Ordering::Relaxed);
+            all_lifted();
         }
         _ => {}
     }
     0
+}
+
+/// Whether the fingers lifting now moved a window.
+static MOVED: AtomicBool = AtomicBool::new(false);
+
+fn all_lifted() {
+    DRAWING.store(false, Ordering::Relaxed);
+    LIFTED_AT.store(now_millis().max(1), Ordering::Relaxed);
+    if MOVED.swap(false, Ordering::Relaxed) {
+        crate::app::hand_over(Drawing::FingersLifted);
+    }
 }
 
 /// How many fingers move windows: four, while three draw gestures. While four draw them, none do.
