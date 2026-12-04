@@ -1267,6 +1267,26 @@ fn read_trackpads_again(why: &'static str, wait: f64) {
     });
 }
 
+/// Asks whether to force an app that doesn't answer to quit, as GNOME does when a window it was
+/// asked to close doesn't. Waiting is the default, as forcing it loses what isn't saved.
+pub fn offer_force_quit(pid: i32) {
+    let Some(app) = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else { return };
+    let name = app.localizedName().map(|name| name.to_string()).unwrap_or_else(|| "The app".to_string());
+    let mtm = mtm();
+    let alert = objc2_app_kit::NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&format!("\u{201c}{name}\u{201d} isn't responding")));
+    alert.setInformativeText(&NSString::from_str(
+        "Its window can't be closed until it responds. You can wait for it, or force it to quit and lose any changes that aren't saved.",
+    ));
+    alert.addButtonWithTitle(&NSString::from_str("Wait"));
+    alert.addButtonWithTitle(&NSString::from_str("Force Quit")).setHasDestructiveAction(true);
+    objc2_app_kit::NSApplication::sharedApplication(mtm).activate();
+    if alert.runModal() == objc2_app_kit::NSAlertSecondButtonReturn {
+        println!("gestos: Forcing {name} to quit.");
+        app.forceTerminate();
+    }
+}
+
 /// Apps starting and quitting, and Spaces changing.
 fn watch_workspace() -> Vec<Retained<AnyObject>> {
     let center = NSWorkspace::sharedWorkspace().notificationCenter();

@@ -442,6 +442,25 @@ pub fn focused_window() -> Option<Element> {
     system.child("AXFocusedApplication")?.child("AXFocusedWindow")
 }
 
+/// Accessibility's error for an app that didn't answer in time.
+const AX_CANNOT_COMPLETE: AXError = -25204;
+
+/// The app in front, by its process ID, if it doesn't answer: asked for its focused window, it
+/// didn't in time, as an app that hangs.
+pub fn front_app_not_responding() -> Option<i32> {
+    let system = Element(unsafe { AXUIElementCreateSystemWide() });
+    unsafe { AXUIElementSetMessagingTimeout(system.0, 1.0) };
+    let app = system.child("AXFocusedApplication")?;
+    unsafe { AXUIElementSetMessagingTimeout(app.0, 1.0) };
+    let name = CfString::new("AXFocusedWindow");
+    let mut value: CFTypeRef = ptr::null();
+    let error = unsafe { AXUIElementCopyAttributeValue(app.0, name.0, &mut value) };
+    if !value.is_null() {
+        unsafe { CFRelease(value) };
+    }
+    (error == AX_CANNOT_COMPLETE).then(|| app.pid())
+}
+
 /// The window on top under a point, from the top left of the main screen, as the window server
 /// has them, in front or not: one of Gestos's own, or another app's, as Accessibility has it.
 pub fn window_at(x: f64, y: f64) -> Option<Win> {

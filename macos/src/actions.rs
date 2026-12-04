@@ -494,6 +494,13 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
         }
         ActionType::Iconify => with_focused_window("be minimized", |w| w.set_minimized(true)),
         ActionType::Kill => {
+            // An app that doesn't answer can't close its window, so it's offered to force it to
+            // quit, as GNOME does.
+            if let Some(pid) = windows::front_app_not_responding() {
+                println!("gestos: The app in front isn't responding; offering to force it to quit.");
+                crate::app::on_main(Box::new(move || crate::app::offer_force_quit(pid)));
+                return Ok(());
+            }
             give_back_size(crate::tiling::Before::Close);
             let closed = press_window_button("AXCloseButton", "be closed");
             crate::app::rejoin_later();
