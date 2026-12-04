@@ -21,7 +21,8 @@ chown -R builder:abuild /tmp/distfiles
 
 # Run abuild as builder user
 su builder -c "abuild-keygen -i -a -n"
-su builder -c "export SRCDEST=/tmp/distfiles && export CARGO_HOME=$PWD/.cargo && export OVERRIDE_CARGO_TARGET_DIR=$PWD/target-alpine && cd packaging && abuild checksum && abuild -r"
+# Where the packages go is set, as abuild 3.18 stopped putting them in ~/packages by default.
+su builder -c "export SRCDEST=/tmp/distfiles && export REPODEST=/home/builder/packages && export CARGO_HOME=$PWD/.cargo && export OVERRIDE_CARGO_TARGET_DIR=$PWD/target-alpine && cd packaging && abuild checksum && abuild -r"
 
 ARCH=$(apk --print-arch)
 mkdir -p apk
