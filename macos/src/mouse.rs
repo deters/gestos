@@ -324,6 +324,11 @@ pub fn may_send_events() -> bool {
     unsafe { CGPreflightPostEventAccess() }
 }
 
+/// Whether the tap is there, if maybe switched off for a moment by macOS.
+pub fn is_on() -> bool {
+    !PORT.load(Ordering::Relaxed).is_null()
+}
+
 /// Switches the tap on again, after macOS switched it off.
 pub fn enable() {
     let port = PORT.load(Ordering::Relaxed);

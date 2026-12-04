@@ -200,6 +200,20 @@ fn start_watchdog() {
                 crate::mouse::set_main_stalled(false);
                 println!("gestos: The main thread answers again.");
             }
+            // macOS can take Gestos's permission to send events away while it runs, as when its
+            // app is replaced. Changing events then makes macOS refuse them, and a trackpad
+            // gesture under way never ends, so the Mac takes no clicks until it gives up. The tap
+            // is removed at once, here, as the main thread may be waiting on something.
+            if crate::mouse::is_on() && !crate::mouse::may_send_events() {
+                crate::mouse::stop();
+                on_main(Box::new(|| {
+                    with_state(|state| {
+                        if state.tapping {
+                            stop_tapping(state, "macOS no longer lets Gestos send clicks and keys");
+                        }
+                    })
+                }));
+            }
             let tiles_late = now().saturating_sub(TILES_SEEN.load(Ordering::Relaxed));
             if tiles_late > stall && !tiles_stalled {
                 tiles_stalled = true;
