@@ -358,6 +358,16 @@ impl Element {
         self.flag("AXMinimized")
     }
 
+    /// Whether an app animates and checks every change Accessibility makes to its windows, as
+    /// Chrome and Electron apps do once they see an assistive app. It makes moving them slow.
+    pub fn enhanced_interface(&self) -> bool {
+        self.flag("AXEnhancedUserInterface")
+    }
+
+    pub fn set_enhanced_interface(&self, on: bool) -> bool {
+        self.set_attribute("AXEnhancedUserInterface", unsafe { if on { kCFBooleanTrue } else { kCFBooleanFalse } })
+    }
+
     pub fn set_minimized(&self, minimized: bool) -> bool {
         self.set_attribute("AXMinimized", unsafe { if minimized { kCFBooleanTrue } else { kCFBooleanFalse } })
     }

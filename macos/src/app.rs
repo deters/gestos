@@ -70,6 +70,10 @@ struct Tiles {
     /// The window four fingers move on the trackpad: it, where it was, and where the pointer was,
     /// all from the top left of the main screen.
     moving: Option<(Win, (f64, f64), (f64, f64))>,
+    /// While the trackpad moves a window: its app, if Gestos turned its enhanced interface off for
+    /// the move, to turn it on again; how many steps it took and how long they took altogether.
+    moving_app: Option<windows::Element>,
+    moving_steps: (u32, std::time::Duration),
 }
 
 thread_local! {
@@ -149,6 +153,8 @@ fn start_tiling_thread() -> Result<(), String> {
                     check_pending: false,
                     drag_pending: false,
                     moving: None,
+                    moving_app: None,
+                    moving_steps: (0, std::time::Duration::ZERO),
                 })
             });
             TILE_LOOP.store(unsafe { CFRunLoopGetCurrent() } as *mut c_void, std::sync::atomic::Ordering::Release);
@@ -655,7 +661,54 @@ pub fn on_main(work: Work) {
 
 /// What the mouse tap saw, handed to the main thread, as it must answer at once.
 pub fn hand_over(drawing: Drawing) {
-    on_main(Box::new(move || with_state(|state| on_drawing(state, drawing))));
+    match drawing {
+        // Moving a window goes straight to the tiling thread, which moves it, not by the main
+        // thread, which may be busy: every step waits for the one before.
+        Drawing::MoveStarted | Drawing::MovedBy(..) | Drawing::MoveEnded => on_moving(drawing),
+        _ => on_main(Box::new(move || with_state(|state| on_drawing(state, drawing)))),
+    }
+}
+
+fn on_moving(drawing: Drawing) {
+    match drawing {
+        Drawing::MoveStarted => {
+            let pointer_x = crate::trackpad::pointer().0;
+            on_tiles(move || with_tiles(|tiles| start_moving(tiles, pointer_x)));
+        }
+        Drawing::MovedBy(dx, dy) => on_tiles(move || {
+            with_tiles(|tiles| {
+                if let Some((window, (x, y), (px, py))) = &tiles.moving {
+                    let started = std::time::Instant::now();
+                    window.move_to(x + dx, y + dy);
+                    tiles.moving_steps.0 += 1;
+                    tiles.moving_steps.1 += started.elapsed();
+                    // The pointer comes along, so the window is still under it when it's let go.
+                    unsafe { CGWarpMouseCursorPosition(CGPointValue { x: px + dx, y: py + dy }) };
+                }
+            });
+            crate::trackpad::moved();
+        }),
+        Drawing::MoveEnded => on_tiles(|| {
+            with_tiles(|tiles| {
+                if let Some((window, ..)) = tiles.moving.take() {
+                    let (steps, took) = std::mem::take(&mut tiles.moving_steps);
+                    let each = if steps > 0 { took.as_millis() / steps as u128 } else { 0 };
+                    println!(
+                        "gestos: Window {} was moved with the trackpad, in {steps} steps of {each} ms.",
+                        window.window_id().unwrap_or(0)
+                    );
+                }
+                if let Some(app) = tiles.moving_app.take() {
+                    app.set_enhanced_interface(true);
+                }
+                if tiles.tiler.mouse_released() {
+                    arrange(tiles);
+                }
+            });
+            crate::trackpad::moved();
+        }),
+        _ => {}
+    }
 }
 
 fn on_drawing(state: &mut State, drawing: Drawing) {
@@ -667,32 +720,7 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
         }
         Drawing::Moved(x, y) => state.trail.add(x, y),
         Drawing::Cancelled => state.trail.hide(),
-        // The window is moved on the tiling thread, which waits for its app.
-        Drawing::MoveStarted => {
-            let pointer_x = NSEvent::mouseLocation().x;
-            on_tiles(move || with_tiles(|tiles| start_moving(tiles, pointer_x)));
-        }
-        Drawing::MovedBy(dx, dy) => on_tiles(move || {
-            with_tiles(|tiles| {
-                if let Some((window, (x, y), (px, py))) = &tiles.moving {
-                    window.move_to(x + dx, y + dy);
-                    // The pointer comes along, so the window is still under it when it's let go.
-                    unsafe { CGWarpMouseCursorPosition(CGPointValue { x: px + dx, y: py + dy }) };
-                }
-            });
-            crate::trackpad::moved();
-        }),
-        Drawing::MoveEnded => on_tiles(|| {
-            with_tiles(|tiles| {
-                if let Some((window, ..)) = tiles.moving.take() {
-                    println!("gestos: Window {} was moved with the trackpad.", window.window_id().unwrap_or(0));
-                }
-                if tiles.tiler.mouse_released() {
-                    arrange(tiles);
-                }
-            });
-            crate::trackpad::moved();
-        }),
+        Drawing::MoveStarted | Drawing::MovedBy(..) | Drawing::MoveEnded => {}
         // Both buttons show the overview, which is Mission Control on the Mac.
         Drawing::Chord => {
             state.trail.hide();
@@ -763,6 +791,14 @@ fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
         return;
     }
     let Some(frame) = window.frame() else { return };
+    // An app that animates every move would trail behind the fingers.
+    if window.ax().is_some() {
+        let app = windows::Element::app(window.pid());
+        if app.enhanced_interface() && app.set_enhanced_interface(false) {
+            tiles.moving_app = Some(app);
+        }
+    }
+    tiles.moving_steps = (0, std::time::Duration::ZERO);
     tiles.tiler.mouse_pressed(pointer_x);
     tiles.moving = Some((window, (frame.x, frame.y), (px, py)));
 }
