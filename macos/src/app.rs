@@ -159,6 +159,51 @@ fn start_tiling_thread() -> Result<(), String> {
     started.recv().map_err(|e| e.to_string())?
 }
 
+/// How long the main thread or tiling may take to answer before the watchdog says so.
+const STALL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Asks the main thread and the tiling thread to answer every second, and says in the log when one
+/// doesn't for a while, and when it does again. While the main thread doesn't, the mouse works as
+/// without Gestos, as nothing would draw or run a gesture.
+fn start_watchdog() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static MAIN_SEEN: AtomicU64 = AtomicU64::new(0);
+    static TILES_SEEN: AtomicU64 = AtomicU64::new(0);
+    let started = std::time::Instant::now();
+    let now = move || started.elapsed().as_millis() as u64;
+    let result = std::thread::Builder::new().name("watchdog".to_string()).spawn(move || {
+        let mut main_stalled = false;
+        let mut tiles_stalled = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            on_main(Box::new(move || MAIN_SEEN.store(now(), Ordering::Relaxed)));
+            on_tiles(move || TILES_SEEN.store(now(), Ordering::Relaxed));
+            let stall = STALL.as_millis() as u64;
+            let main_late = now().saturating_sub(MAIN_SEEN.load(Ordering::Relaxed));
+            if main_late > stall && !main_stalled {
+                main_stalled = true;
+                crate::mouse::set_main_stalled(true);
+                eprintln!("gestos: The main thread hasn't answered for {} seconds, so the mouse works as without Gestos until it does.", main_late / 1000);
+            } else if main_late <= stall && main_stalled {
+                main_stalled = false;
+                crate::mouse::set_main_stalled(false);
+                println!("gestos: The main thread answers again.");
+            }
+            let tiles_late = now().saturating_sub(TILES_SEEN.load(Ordering::Relaxed));
+            if tiles_late > stall && !tiles_stalled {
+                tiles_stalled = true;
+                eprintln!("gestos: Tiling hasn't answered for {} seconds; an app may not be answering it.", tiles_late / 1000);
+            } else if tiles_late <= stall && tiles_stalled {
+                tiles_stalled = false;
+                println!("gestos: Tiling answers again.");
+            }
+        }
+    });
+    if let Err(e) = result {
+        eprintln!("gestos: The watchdog didn't start: {e}");
+    }
+}
+
 /// Tells the windows something changed, from the tiling thread.
 fn tell_changed() {
     on_main(Box::new(|| with_state(|state| notify(state))));
@@ -311,6 +356,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
     });
     // The screens' room for windows, as screens and the Dock change, for tiling.
     keep_areas_fresh();
+    start_watchdog();
     // Apps that weren't ready to be watched yet are tried again, and the permission is checked
     // until it's given.
     every(2.0, || {

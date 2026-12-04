@@ -148,7 +148,15 @@ pub fn paused_here() -> bool {
 }
 
 pub fn held_back() -> bool {
-    HELD_BACK.load(Ordering::Relaxed)
+    HELD_BACK.load(Ordering::Relaxed) || MAIN_STALLED.load(Ordering::Relaxed)
+}
+
+/// Whether the main thread, which draws the trail and runs gestures, stopped answering: then the
+/// button works as without Gestos, rather than drawing what nothing would see.
+static MAIN_STALLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_main_stalled(stalled: bool) {
+    MAIN_STALLED.store(stalled, Ordering::Relaxed);
 }
 
 /// What draws, from the gestures' settings: the button, and whether both buttons show the
