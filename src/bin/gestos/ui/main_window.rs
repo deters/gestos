@@ -629,7 +629,7 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
                 add_gesture_row(state_rc, &page.apart, &mut apart_shown, gesture, select_name);
             }
         }
-        // The apps' own shortcuts are on their pages, which the Apps page leads to, after the
+        // The apps' own shortcuts are on their pages, which the "Launch App" page leads to, after the
         // custom shortcut, as both are for shortcuts this page doesn't list.
         if category == Category::KeyboardShortcuts {
             let row = category_row_named(Category::InsideApps, "Shortcuts in Apps", 0);

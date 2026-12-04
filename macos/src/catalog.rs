@@ -32,7 +32,7 @@ pub enum Category {
 impl Category {
     pub fn name(self) -> &'static str {
         match self {
-            Category::Apps => "Apps",
+            Category::Apps => "Launch App",
             Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::Windows => "Windows",
