@@ -42,10 +42,10 @@ pub fn run(key: &str) -> Result<(), String> {
             Rect::new(area.x + (area.width - width) / 2.0, area.y + (area.height - height) / 2.0, width, height)
         }),
         // Exactly half the screen's room, which tiling takes as snapped, as one snapped by macOS.
-        "left-half" => place(|_, area, _| Rect::new(area.x, area.y, area.width / 2.0, area.height)),
-        "right-half" => place(|_, area, _| Rect::new(area.x + area.width / 2.0, area.y, area.width / 2.0, area.height)),
-        "top-half" => place(|_, area, _| Rect::new(area.x, area.y, area.width, area.height / 2.0)),
-        "bottom-half" => place(|_, area, _| Rect::new(area.x, area.y + area.height / 2.0, area.width, area.height / 2.0)),
+        "left-half" => toggle_half(area_left),
+        "right-half" => toggle_half(area_right),
+        "top-half" => toggle_half(area_top),
+        "bottom-half" => toggle_half(area_bottom),
         "next-display" => place(|frame, area, areas| on_next_display(frame, area, areas)),
         "screenshot-options" => open("/System/Applications/Utilities/Screenshot.app"),
         "screen-saver" => open("/System/Library/CoreServices/ScreenSaverEngine.app"),
@@ -60,6 +60,64 @@ pub fn run(key: &str) -> Result<(), String> {
     }
 }
 
+/// Where each window was before an action put it on a half of the screen, to go back to.
+static BEFORE_HALF: std::sync::Mutex<Vec<(windows::WindowId, Rect)>> = std::sync::Mutex::new(Vec::new());
+
+/// Puts the window in front on a half of its screen, or, when it's there already, back where it
+/// was before, as GNOME's tiling to a side toggles.
+fn toggle_half(half: fn(Rect) -> Rect) -> Result<(), String> {
+    place(move |frame, area, _| half_or_back(frame, area, half))
+}
+
+fn half_or_back(frame: Rect, area: Rect, half: fn(Rect) -> Rect) -> Rect {
+    let target = half(area);
+    let Some(id) = current_window() else { return target };
+    let Ok(mut before) = BEFORE_HALF.lock() else { return target };
+    if is_at(frame, target) {
+        if let Some(index) = before.iter().position(|(window, _)| *window == id) {
+            return before.remove(index).1;
+        }
+        return target;
+    }
+    // Only on a half of its own, not from another half, so it goes back to where the user had it.
+    if ![area_left(area), area_right(area), area_top(area), area_bottom(area)].iter().any(|h| is_at(frame, *h)) {
+        before.retain(|(window, _)| *window != id);
+        before.push((id, frame));
+    }
+    target
+}
+
+fn area_left(area: Rect) -> Rect {
+    Rect::new(area.x, area.y, area.width / 2.0, area.height)
+}
+
+fn area_right(area: Rect) -> Rect {
+    Rect::new(area.x + area.width / 2.0, area.y, area.width / 2.0, area.height)
+}
+
+fn area_top(area: Rect) -> Rect {
+    Rect::new(area.x, area.y, area.width, area.height / 2.0)
+}
+
+fn area_bottom(area: Rect) -> Rect {
+    Rect::new(area.x, area.y + area.height / 2.0, area.width, area.height / 2.0)
+}
+
+/// Whether a window is where a rectangle is, as far as its app rounds its size.
+fn is_at(frame: Rect, rect: Rect) -> bool {
+    let near = |a: f64, b: f64| (a - b).abs() <= 2.0;
+    near(frame.x, rect.x) && near(frame.y, rect.y) && near(frame.width, rect.width) && near(frame.height, rect.height)
+}
+
+std::thread_local! {
+    /// The window `place` is placing, for what it places it by.
+    static PLACING: std::cell::Cell<Option<windows::WindowId>> = const { std::cell::Cell::new(None) };
+}
+
+fn current_window() -> Option<windows::WindowId> {
+    PLACING.with(|placing| placing.get())
+}
+
 /// Moves and sizes the window in front, from where it is, its screen's room, and every screen's.
 fn place(to: impl FnOnce(Rect, Rect, &[Rect]) -> Rect + Send) -> Result<(), String> {
     // Read here, as the main thread reads them from the screens, which it may be doing then.
@@ -67,7 +125,10 @@ fn place(to: impl FnOnce(Rect, Rect, &[Rect]) -> Rect + Send) -> Result<(), Stri
     windows::with_focused_window(|window| {
         let frame = window.frame().ok_or("The window has no place on the screen")?;
         let area = crate::tiling::area_of(frame, &areas).ok_or("There's no screen")?;
-        if window.set_frame(to(frame, area, &areas)) {
+        PLACING.with(|placing| placing.set(window.window_id()));
+        let placed = to(frame, area, &areas);
+        PLACING.with(|placing| placing.set(None));
+        if window.set_frame(placed) {
             Ok(())
         } else {
             Err("The window can't be moved".to_string())
@@ -220,6 +281,20 @@ mod tests {
         for (key, _) in OFFERED {
             assert!(crate::config::mac_action_name(key).is_some(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_half_goes_back_to_where_the_window_was() {
+        let area = Rect::new(0.0, 25.0, 1440.0, 875.0);
+        let own = Rect::new(100.0, 100.0, 600.0, 400.0);
+        PLACING.with(|placing| placing.set(Some(7)));
+        let left = half_or_back(own, area, area_left);
+        assert_eq!(left, area_left(area));
+        // From one half to another, it still goes back to where it was before the first.
+        let right = half_or_back(left, area, area_right);
+        assert_eq!(right, area_right(area));
+        assert_eq!(half_or_back(right, area, area_right), own);
+        PLACING.with(|placing| placing.set(None));
     }
 
     #[test]
