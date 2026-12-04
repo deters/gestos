@@ -330,6 +330,10 @@ pub fn start() -> Result<(), String> {
     std::thread::Builder::new()
         .name("mouse tap".to_string())
         .spawn(move || {
+            // At the priority of work the user is waiting for, as every click and move waits for
+            // the tap: at the normal one, a busy Mac, as after waking, starves it until macOS
+            // switches it off.
+            unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
             // Every button that can draw, the left one, for the overview, and scrolling, for the
             // fingers drawing on the trackpad. Mouse events only.
             let events = [LEFT_MOUSE_DOWN, LEFT_MOUSE_UP, RIGHT_MOUSE_DOWN, RIGHT_MOUSE_UP, RIGHT_MOUSE_DRAGGED,

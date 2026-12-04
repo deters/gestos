@@ -417,9 +417,10 @@ fn stop_tapping(state: &mut State, why: &str) {
 }
 
 /// How many times macOS may switch the tap off in a while before it's left off for a moment, as
-/// something keeps it from answering in time.
+/// something keeps it from answering in time. A Mac that's busy for a while, as after waking,
+/// switches it off every few seconds, and each time it's on again every click waits for it.
 const TAP_OFFS: usize = 3;
-const TAP_OFFS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+const TAP_OFFS_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
 const TAP_REST: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// macOS switched the tap off: it took too long to answer, or Gestos may no longer send events.
