@@ -323,14 +323,9 @@ impl Tiler {
                 window.element.set_frame(self.restored(window.original, areas));
             }
         }
-        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.apart).into_iter().partition(|(_, a)| a.space == space);
-        self.apart = kept;
-        for (_, apart) in gone {
-            if apart.why == Aside::ForRoom {
-                apart.element.set_minimized(false);
-                apart.element.set_frame(apart.original);
-            }
-        }
+        // Those minimized for lack of room stay minimized, at their own sizes, as on Linux: shown
+        // all at once, they would pile up over the others. Each comes back when the user opens it.
+        self.apart.retain(|(_, apart)| apart.space != space);
         if self.dragged.is_some_and(|id| !self.windows.contains_key(&id)) {
             self.dragged = None;
         }
