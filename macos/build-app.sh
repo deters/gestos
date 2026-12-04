@@ -12,7 +12,10 @@ cd "$(dirname "$0")"
 identity=${1:-Gestos Local Signing}
 version=${2:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}
 archs=${ARCHS:-$(uname -m)}
-built=target/Gestos.app
+app=target/Gestos.app
+# Put together apart, as a Gestos running from the app loses its permissions once the app is
+# replaced: macOS then refuses the events it sends, and a gesture under way never ends.
+built=target/staging/Gestos.app
 
 # Homebrew's Rust is built for macOS 14, so that's the oldest Gestos runs on.
 export MACOSX_DEPLOYMENT_TARGET=14.0
@@ -54,4 +57,22 @@ sed -e "s/@VERSION@/$short/g" Info.plist > "$built/Contents/Info.plist"
 sign() { codesign --force --sign "$identity" --identifier io.github.deters.Gestos --timestamp=none "$built"; }
 sign || { sleep 1; sign; }
 codesign --verify --strict "$built"
-echo "Built $built, version $version, for $archs."
+
+# A Gestos running from the app quits before the app is replaced, and is waited for.
+running=$(pgrep -f "$PWD/$app/Contents/MacOS/gestos" || true)
+if [ -n "$running" ]; then
+    osascript -e 'quit app id "io.github.deters.Gestos"' >/dev/null 2>&1 || true
+    tries=0
+    while kill -0 $running 2>/dev/null; do
+        tries=$((tries + 1))
+        if [ $tries -gt 50 ]; then
+            echo "Gestos didn't quit, so $app wasn't replaced; the new one is in $built." >&2
+            exit 1
+        fi
+        sleep 0.1
+    done
+    echo "Quit the Gestos running from $app."
+fi
+rm -rf "$app"
+mv "$built" "$app"
+echo "Built $app, version $version, for $archs."
