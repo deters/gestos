@@ -91,6 +91,9 @@ enum Aside {
     /// It fills its screen, as a window zoomed or opened maximized does, as GNOME sets maximized
     /// windows aside.
     Maximized,
+    /// Snapped to a side or a corner of its screen, as macOS 15 does: it keeps its place, and the
+    /// others are tiled in the room left, as GNOME does with snapped windows.
+    Snapped,
 }
 
 pub struct Tiler {
@@ -315,6 +318,12 @@ impl Tiler {
                         let space = windows::active_space();
                         self.apart.insert(0, (window.id, Apart { element, space, original: frame, why: Aside::Maximized, minimum: None }));
                         continue;
+                    } else if is_snapped(frame, areas) {
+                        // One snapped stays so, keeping its side, as the user put it there.
+                        println!("gestos: Window {} is snapped, and keeps its place until it isn't.", window.id);
+                        let space = windows::active_space();
+                        self.apart.insert(0, (window.id, Apart { element, space, original: frame, why: Aside::Snapped, minimum: None }));
+                        continue;
                     } else {
                         self.join(window.id, element, frame);
                     }
@@ -473,12 +482,22 @@ impl Tiler {
             );
         }
 
+        // Where the Space's snapped windows are: they keep their side, as on GNOME.
+        let snapped: Vec<Rect> = self
+            .apart
+            .iter()
+            .filter(|(_, a)| a.why == Aside::Snapped && a.space == space && !a.element.is_minimized())
+            .filter_map(|(_, a)| a.element.frame())
+            .collect();
         for area in areas {
             let group: Vec<&(WindowId, Rect, bool)> =
                 entries.iter().filter(|(_, rect, _)| area_of(*rect, areas) == Some(*area)).collect();
             if group.is_empty() {
                 continue;
             }
+            // The others are tiled in the room the snapped ones leave.
+            let taken: Vec<Rect> = snapped.iter().filter(|rect| area_of(**rect, areas) == Some(*area)).copied().collect();
+            let room = if taken.is_empty() { *area } else { self.layout.free_area(*area, &taken) };
             let rects: Vec<Rect> = group.iter().map(|(_, rect, _)| *rect).collect();
             let minimums: Vec<(usize, Size)> = group
                 .iter()
@@ -501,7 +520,7 @@ impl Tiler {
                     self.layout.is_believable_minimum(minimum, area.size()).then_some((i, minimum))
                 })
                 .collect();
-            let placed = self.layout.tile_windows(&rects, *area, self.gap, &minimums);
+            let placed = self.layout.tile_windows(&rects, room, self.gap, &minimums);
             for ((id, _, parked), rect) in group.iter().zip(placed) {
                 self.place(*id, *parked, rect, dragged);
             }
@@ -652,16 +671,26 @@ impl Tiler {
         let tile = self.windows.get(&id).and_then(|w| w.tile);
         let fills = !self.mouse_down
             && frame.is_some_and(|f| fills_area(f, areas) && !tile.is_some_and(|t| self.layout.has_size(f, t.size())));
-        if self.windows.contains_key(&id) && !self.is_own_change(id) && (full || fills) {
+        // Snapped to a side or a corner, as macOS does once the window is let go. One in the tile
+        // Gestos gave it, which can be a half too, isn't.
+        let in_tile = |f: Rect| tile.is_some_and(|t| close(f.x, t.x) && close(f.y, t.y) && self.layout.has_size(f, t.size()));
+        let snapped = !self.mouse_down && frame.is_some_and(|f| is_snapped(f, areas) && !in_tile(f));
+        if self.windows.contains_key(&id) && !self.is_own_change(id) && (full || fills || snapped) {
             let window = self.leave(id).expect("tracked");
-            let why = if full { Aside::FullScreen } else { Aside::Maximized };
+            let why = if full {
+                Aside::FullScreen
+            } else if fills {
+                Aside::Maximized
+            } else {
+                Aside::Snapped
+            };
             println!("gestos: Window {id} is {why:?}, and leaves the tiles until it's back.");
             self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why, minimum: window.minimum }));
             return Change::Arrange;
         }
         if !self.windows.contains_key(&id) {
             let apart = self.apart.iter().find(|(apart, a)| *apart == id && a.why != Aside::ForRoom);
-            if apart.is_some() && !full && !fills && !element.is_minimized() {
+            if apart.is_some() && !full && !fills && !snapped && !element.is_minimized() {
                 return if self.window_shown(element) { Change::Arrange } else { Change::Nothing };
             }
             return Change::Nothing;
@@ -850,6 +879,33 @@ fn fills_area(frame: Rect, areas: &[Rect]) -> bool {
     })
 }
 
+/// How far a snapped window's edges may be from the half or quarter of its screen, for the margins
+/// macOS 15 can leave around tiled windows.
+const SNAP_MARGIN: f64 = 12.0;
+
+/// Whether a window covers half or a quarter of its screen's room, as one snapped to a side or a
+/// corner does. macOS doesn't tell, so it's found by its place and size.
+fn is_snapped(frame: Rect, areas: &[Rect]) -> bool {
+    let Some(area) = area_of(frame, areas) else { return false };
+    let (half_width, half_height) = (area.width / 2.0, area.height / 2.0);
+    let mut spots = Vec::new();
+    for (x, width) in [(area.x, half_width), (area.x + half_width, half_width), (area.x, area.width)] {
+        for (y, height) in [(area.y, half_height), (area.y + half_height, half_height), (area.y, area.height)] {
+            // The whole screen is maximized, not snapped.
+            if width < area.width || height < area.height {
+                spots.push(Rect::new(x, y, width, height));
+            }
+        }
+    }
+    let near = |a: f64, b: f64| (a - b).abs() <= SNAP_MARGIN;
+    spots.iter().any(|spot| {
+        near(frame.x, spot.x)
+            && near(frame.y, spot.y)
+            && near(frame.x + frame.width, spot.x + spot.width)
+            && near(frame.y + frame.height, spot.y + spot.height)
+    })
+}
+
 /// What a window's change calls for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Change {
@@ -864,6 +920,21 @@ pub enum Change {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_a_window_snapped_to_a_side_or_a_corner() {
+        let areas = [Rect::new(0.0, 25.0, 1440.0, 875.0)];
+        // Halves and quarters, without margins and with them.
+        assert!(is_snapped(Rect::new(0.0, 25.0, 720.0, 875.0), &areas));
+        assert!(is_snapped(Rect::new(720.0, 25.0, 720.0, 875.0), &areas));
+        assert!(is_snapped(Rect::new(0.0, 25.0, 1440.0, 437.5), &areas));
+        assert!(is_snapped(Rect::new(720.0, 462.5, 720.0, 437.5), &areas));
+        assert!(is_snapped(Rect::new(8.0, 33.0, 704.0, 859.0), &areas));
+        // The whole screen is maximized, and a window anywhere else is neither.
+        assert!(!is_snapped(Rect::new(0.0, 25.0, 1440.0, 875.0), &areas));
+        assert!(!is_snapped(Rect::new(100.0, 100.0, 720.0, 600.0), &areas));
+        assert!(!is_snapped(Rect::new(0.0, 25.0, 900.0, 875.0), &areas));
+    }
 
     #[test]
     fn tells_a_window_that_fills_its_screen() {

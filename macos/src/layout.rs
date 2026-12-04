@@ -140,6 +140,12 @@ impl Layout {
         })
     }
 
+    /// The biggest part of an area that what's taken doesn't cover, as for windows tiled beside
+    /// snapped ones.
+    pub fn free_area(&self, area: Rect, taken: &[Rect]) -> Rect {
+        self.call("freeArea", &[json(&area), json(&taken)]).unwrap_or(area)
+    }
+
     pub fn keep_inside(&self, rect: Rect, bounds: Rect) -> Rect {
         self.call("keepInside", &[json(&rect), json(&bounds)]).unwrap_or(rect)
     }
@@ -176,6 +182,14 @@ mod tests {
     use super::*;
 
     const TILE_TESTS: &str = include_str!("../../extension/tests/tile.test.js");
+
+    #[test]
+    fn leaves_the_room_beside_a_snapped_window() {
+        let layout = Layout::new().unwrap();
+        let area = Rect::new(0.0, 25.0, 1440.0, 875.0);
+        let room = layout.free_area(area, &[Rect::new(0.0, 25.0, 720.0, 875.0)]);
+        assert_eq!(room, Rect::new(720.0, 25.0, 720.0, 875.0));
+    }
 
     /// The extension's own tests of `tile.js`, run in JavaScriptCore, so the rules behave on macOS
     /// as they do in GNOME Shell.
