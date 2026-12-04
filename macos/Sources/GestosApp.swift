@@ -76,6 +76,36 @@ final class AppWindow {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // A Gestos that restarted as its app was replaced waits for the one before to quit, as
+        // they'd both take the mouse and tile otherwise.
+        if let replaced = Self.replacedProcess {
+            waitUntilQuit(replaced, since: Date())
+            return
+        }
+        start()
+    }
+
+    /// The process this one restarts, after its app was replaced, as the arguments tell it.
+    private static var replacedProcess: pid_t? {
+        let arguments = CommandLine.arguments
+        guard let at = arguments.firstIndex(of: "--replacing"), at + 1 < arguments.count else { return nil }
+        return pid_t(arguments[at + 1])
+    }
+
+    private func waitUntilQuit(_ pid: pid_t, since: Date) {
+        let running = NSRunningApplication(processIdentifier: pid)
+        if running == nil || running?.isTerminated == true {
+            start()
+            return
+        }
+        if Date().timeIntervalSince(since) > 10 {
+            print("gestos: The Gestos this one replaces didn't quit, so it keeps running.")
+            exit(0)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.waitUntilQuit(pid, since: since) }
+    }
+
+    private func start() {
         // One Gestos at a time, as two would both take the mouse and both tile. Opening another
         // copy shows the one running, and quits before starting anything, so the running one
         // keeps its tiles.
@@ -117,10 +147,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GestosModel.shared.refresh()
         // Gestos starts at login while mouse or touchpad gestures are on, as Settings has them.
         GestosModel.shared.followLogin()
-        // Opened by the user, it shows its window; opened at login, it stays in the menu bar.
-        if !launchedAtLogin {
+        // Opened by the user, it shows its window; opened at login, or restarting after an
+        // update, it stays in the menu bar.
+        if !launchedAtLogin && Self.replacedProcess == nil {
             AppWindow.gestures.show()
         }
+        AppUpdates.restartWhenReplaced()
     }
 
     /// Opening Gestos while it runs, as from Finder, shows its gestures.
@@ -281,6 +313,74 @@ struct MenuContent: View {
             toggle.keyboardShortcut(shortcut)
         } else {
             toggle
+        }
+    }
+}
+
+/// Starts over once Gestos's app is replaced, as an update or a build does, as the Linux daemon
+/// does. The version running would otherwise run until it's quit, and macOS may stop honoring
+/// its permissions, refusing the clicks and keys it sends.
+enum AppUpdates {
+    /// How long the program must stay unchanged before the new one is run, as an update writes
+    /// many files.
+    private static let settle: TimeInterval = 3
+    private static var timer: DispatchSourceTimer?
+
+    static func restartWhenReplaced() {
+        guard let program = Bundle.main.executableURL?.path else { return }
+        let started = identity(of: program)
+        var changed: (identity: FileIdentity?, at: Date)?
+        // On a queue of its own, as the main thread may be busy.
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "app updates", qos: .utility))
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler {
+            let now = identity(of: program)
+            guard now != started else { changed = nil; return }
+            if changed?.identity != now {
+                changed = (now, Date())
+                return
+            }
+            // Only once there's a whole program there again to run.
+            guard let since = changed?.at, Date().timeIntervalSince(since) >= settle,
+                  FileManager.default.isExecutableFile(atPath: program) else { return }
+            self.timer?.cancel()
+            DispatchQueue.main.async(execute: restart)
+        }
+        self.timer = timer
+        timer.resume()
+    }
+
+    private struct FileIdentity: Equatable {
+        let file: Int
+        let modified: Date?
+        let size: Int
+    }
+
+    private static func identity(of path: String) -> FileIdentity? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else { return nil }
+        return FileIdentity(file: (attributes[.systemFileNumber] as? Int) ?? 0,
+                            modified: attributes[.modificationDate] as? Date,
+                            size: (attributes[.size] as? Int) ?? 0)
+    }
+
+    /// Opens the new app, which waits for this one to quit, then quits.
+    private static func restart() {
+        print("gestos: Gestos was updated. Restarting...")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.activates = false
+        configuration.arguments = ["--replacing", String(ProcessInfo.processInfo.processIdentifier)]
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
+            DispatchQueue.main.async {
+                if let error {
+                    print("gestos: The new Gestos didn't open, so this one keeps running: \(error.localizedDescription)")
+                    return
+                }
+                // Not asked to quit, as an open sheet can refuse that, and the new one is waiting.
+                // Windows get their sizes back and the mouse is let go as on quitting.
+                gestos_stop()
+                exit(0)
+            }
         }
     }
 }

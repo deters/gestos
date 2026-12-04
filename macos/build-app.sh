@@ -76,3 +76,7 @@ fi
 rm -rf "$app"
 mv "$built" "$app"
 echo "Built $app, version $version, for $archs."
+if [ -n "$running" ]; then
+    open "$app"
+    echo "Opened it again."
+fi
