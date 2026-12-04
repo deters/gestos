@@ -127,7 +127,6 @@ const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Find", "Super+F"),
     ("Find Next", "Super+G"),
     ("Find Previous", "Shift+Super+G"),
-    ("Use Selection for Find", "Super+E"),
     ("Jump to Selection", "Super+J"),
     ("Jump to Search Field", "Alt+Super+F"),
     // Formatting
