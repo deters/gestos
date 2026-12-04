@@ -71,7 +71,7 @@ extern "C" {
         value_callbacks: *const c_void,
     ) -> CFDictionaryRef;
     fn CFNumberGetValue(number: CFTypeRef, kind: i64, value: *mut c_void) -> u8;
-    fn CFRunLoopGetMain() -> *const c_void;
+    fn CFRunLoopGetCurrent() -> *const c_void;
     fn CFRunLoopAddSource(run_loop: *const c_void, source: *const c_void, mode: CFStringRef);
     fn CFRunLoopRemoveSource(run_loop: *const c_void, source: *const c_void, mode: CFStringRef);
     static kCFBooleanTrue: CFTypeRef;
@@ -398,12 +398,16 @@ pub fn window_at(x: f64, y: f64) -> Option<Win> {
     })?;
     // A sheet stays fixed to its window, which is the one that moves.
     if found.pid == std::process::id() as i32 {
-        let mtm = objc2_foundation::MainThreadMarker::new()?;
-        let window = objc2_app_kit::NSApplication::sharedApplication(mtm)
-            .windows()
-            .iter()
-            .find(|window| window.windowNumber() as WindowId == found.id)?;
-        return Some(Win::Own(window.sheetParent().unwrap_or(window)));
+        let id = found.id;
+        return on_main_sync(move || {
+            let mtm = objc2_foundation::MainThreadMarker::new().expect("on the main thread");
+            let window = objc2_app_kit::NSApplication::sharedApplication(mtm)
+                .windows()
+                .iter()
+                .find(|window| window.windowNumber() as WindowId == id)?;
+            Some(OwnWindow(window.sheetParent().unwrap_or(window)))
+        })?
+        .map(Win::Own);
     }
     let app = Element::app(found.pid);
     if let Some(window) = app.windows().into_iter().find(|window| window.window_id() == Some(found.id)) {
@@ -493,6 +497,8 @@ pub fn on_screen() -> Vec<OnScreen> {
 /// Tells about changes to an app's windows, on the main run loop, until dropped.
 pub struct Observer {
     observer: AXObserverRef,
+    /// The run loop it tells on: that of the thread that made it, which tiling runs on.
+    run_loop: *const c_void,
 }
 
 /// What an observer is told about.
@@ -511,7 +517,7 @@ impl Observer {
         if unsafe { AXObserverCreate(pid, callback, &mut observer) } != AX_SUCCESS || observer.is_null() {
             return None;
         }
-        let observer = Observer { observer };
+        let observer = Observer { observer, run_loop: unsafe { CFRunLoopGetCurrent() } };
         let app = Element::app(pid);
         let watched = WINDOW_NOTIFICATIONS
             .iter()
@@ -522,7 +528,7 @@ impl Observer {
             return None;
         }
         unsafe {
-            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer.observer), kCFRunLoopDefaultMode);
+            CFRunLoopAddSource(observer.run_loop, AXObserverGetRunLoopSource(observer.observer), kCFRunLoopDefaultMode);
         }
         Some(observer)
     }
@@ -546,7 +552,7 @@ impl Observer {
 impl Drop for Observer {
     fn drop(&mut self) {
         unsafe {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(self.observer), kCFRunLoopDefaultMode);
+            CFRunLoopRemoveSource(self.run_loop, AXObserverGetRunLoopSource(self.observer), kCFRunLoopDefaultMode);
             CFRelease(self.observer);
         }
     }
@@ -584,21 +590,73 @@ mod tests {
 
 /// A window tiling moves: another app's, through Accessibility, or one of Gestos's own, through
 /// AppKit. Gestos can't ask Accessibility about its own windows: the question would wait for the
-/// main thread, which is the one asking.
+/// main thread, which may be busy.
 #[derive(Clone)]
 pub enum Win {
     Ax(Element),
-    Own(objc2::rc::Retained<objc2_app_kit::NSWindow>),
+    Own(OwnWindow),
 }
 
 impl PartialEq for Win {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Win::Ax(a), Win::Ax(b)) => a == b,
-            (Win::Own(a), Win::Own(b)) => a.windowNumber() == b.windowNumber(),
+            (Win::Own(a), Win::Own(b)) => a.number() == b.number(),
             _ => false,
         }
     }
+}
+
+/// One of Gestos's own windows, which tiling, on a thread of its own, moves too. AppKit lets only
+/// the main thread touch a window, so each use goes there, and waits for it.
+#[derive(Clone)]
+pub struct OwnWindow(objc2::rc::Retained<objc2_app_kit::NSWindow>);
+
+// Only used on the main thread, through `with`.
+unsafe impl Send for OwnWindow {}
+unsafe impl Sync for OwnWindow {}
+
+impl OwnWindow {
+    fn with<R: Send>(&self, use_it: impl FnOnce(&objc2_app_kit::NSWindow, objc2_foundation::MainThreadMarker) -> R + Send) -> Option<R> {
+        on_main_sync(|| use_it(&self.0, objc2_foundation::MainThreadMarker::new().expect("on the main thread")))
+    }
+
+    fn number(&self) -> Option<WindowId> {
+        self.with(|window, _| window.windowNumber() as WindowId)
+    }
+}
+
+/// Set as Gestos quits, when the main thread waits for tiling to put windows back: then tiling
+/// leaves Gestos's own windows alone, as asking the main thread would wait forever.
+pub static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" {
+    static _dispatch_main_q: c_void;
+    fn dispatch_sync_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+}
+
+struct Job<'a, R> {
+    run: Option<Box<dyn FnOnce() -> R + Send + 'a>>,
+    result: Option<R>,
+}
+
+extern "C" fn run_job<R>(context: *mut c_void) {
+    let job = unsafe { &mut *(context as *mut Job<R>) };
+    job.result = job.run.take().map(|run| run());
+}
+
+/// Runs something on the main thread and waits for it, or at once on the main thread. Nothing,
+/// as Gestos quits.
+pub fn on_main_sync<R: Send>(run: impl FnOnce() -> R + Send) -> Option<R> {
+    if objc2_foundation::MainThreadMarker::new().is_some() {
+        return Some(run());
+    }
+    if QUITTING.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let mut job = Job { run: Some(Box::new(run)), result: None };
+    unsafe { dispatch_sync_f(&_dispatch_main_q as *const c_void, &mut job as *mut Job<R> as *mut c_void, run_job::<R>) };
+    job.result
 }
 
 /// The main screen's height, which turns AppKit's frames, from the bottom left, into the top-left
@@ -609,12 +667,15 @@ fn main_height(mtm: objc2_foundation::MainThreadMarker) -> f64 {
 
 /// One of Gestos's own windows, by its window number.
 pub fn own_window(id: WindowId) -> Option<Win> {
-    let mtm = objc2_foundation::MainThreadMarker::new()?;
-    objc2_app_kit::NSApplication::sharedApplication(mtm)
-        .windows()
-        .iter()
-        .find(|window| window.windowNumber() as WindowId == id)
-        .map(Win::Own)
+    on_main_sync(|| {
+        let mtm = objc2_foundation::MainThreadMarker::new().expect("on the main thread");
+        objc2_app_kit::NSApplication::sharedApplication(mtm)
+            .windows()
+            .iter()
+            .find(|window| window.windowNumber() as WindowId == id)
+            .map(OwnWindow)
+    })?
+    .map(Win::Own)
 }
 
 impl Win {
@@ -636,14 +697,14 @@ impl Win {
     pub fn window_id(&self) -> Option<WindowId> {
         match self {
             Win::Ax(element) => element.window_id(),
-            Win::Own(window) => Some(window.windowNumber() as WindowId),
+            Win::Own(window) => window.number(),
         }
     }
 
     pub fn title(&self) -> String {
         match self {
             Win::Ax(element) => element.title(),
-            Win::Own(window) => window.title().to_string(),
+            Win::Own(window) => window.with(|window, _| window.title().to_string()).unwrap_or_default(),
         }
     }
 
@@ -651,28 +712,27 @@ impl Win {
     pub fn frame(&self) -> Option<Rect> {
         match self {
             Win::Ax(element) => element.frame(),
-            Win::Own(window) => {
+            Win::Own(window) => window.with(|window, mtm| {
                 let frame = window.frame();
-                let mtm = objc2_foundation::MainThreadMarker::new()?;
-                Some(flip(Rect::new(frame.origin.x, frame.origin.y, frame.size.width, frame.size.height), main_height(mtm)))
-            }
+                flip(Rect::new(frame.origin.x, frame.origin.y, frame.size.width, frame.size.height), main_height(mtm))
+            }),
         }
     }
 
     pub fn set_frame(&self, rect: Rect) -> bool {
         match self {
             Win::Ax(element) => element.set_frame(rect),
-            Win::Own(window) => {
-                let Some(mtm) = objc2_foundation::MainThreadMarker::new() else { return false };
-                // Flipping is its own opposite.
-                let frame = flip(rect, main_height(mtm));
-                let frame = objc2_foundation::NSRect::new(
-                    objc2_foundation::NSPoint::new(frame.x, frame.y),
-                    objc2_foundation::NSSize::new(frame.width, frame.height),
-                );
-                window.setFrame_display(frame, true);
-                true
-            }
+            Win::Own(window) => window
+                .with(move |window, mtm| {
+                    // Flipping is its own opposite.
+                    let frame = flip(rect, main_height(mtm));
+                    let frame = objc2_foundation::NSRect::new(
+                        objc2_foundation::NSPoint::new(frame.x, frame.y),
+                        objc2_foundation::NSSize::new(frame.width, frame.height),
+                    );
+                    window.setFrame_display(frame, true);
+                })
+                .is_some(),
         }
     }
 
@@ -687,28 +747,31 @@ impl Win {
     pub fn is_minimized(&self) -> bool {
         match self {
             Win::Ax(element) => element.is_minimized(),
-            Win::Own(window) => window.isMiniaturized(),
+            Win::Own(window) => window.with(|window, _| window.isMiniaturized()).unwrap_or(false),
         }
     }
 
     pub fn set_minimized(&self, minimized: bool) -> bool {
         match self {
             Win::Ax(element) => element.set_minimized(minimized),
-            Win::Own(window) => {
-                if minimized {
-                    window.miniaturize(None);
-                } else {
-                    window.deminiaturize(None);
-                }
-                true
-            }
+            Win::Own(window) => window
+                .with(move |window, _| {
+                    if minimized {
+                        window.miniaturize(None);
+                    } else {
+                        window.deminiaturize(None);
+                    }
+                })
+                .is_some(),
         }
     }
 
     pub fn is_full_screen(&self) -> bool {
         match self {
             Win::Ax(element) => element.is_full_screen(),
-            Win::Own(window) => window.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen),
+            Win::Own(window) => window
+                .with(|window, _| window.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen))
+                .unwrap_or(false),
         }
     }
 
@@ -718,17 +781,19 @@ impl Win {
     pub fn is_tileable(&self) -> bool {
         match self {
             Win::Ax(element) => element.is_tileable(),
-            Win::Own(window) => {
-                use objc2_app_kit::NSWindowStyleMask as Style;
-                let style = window.styleMask();
-                window.isVisible()
-                    && !window.isMiniaturized()
-                    && !window.isSheet()
-                    && window.level() == objc2_app_kit::NSNormalWindowLevel
-                    && style.contains(Style::Titled)
-                    && style.contains(Style::Resizable)
-                    && !style.contains(Style::FullScreen)
-            }
+            Win::Own(window) => window
+                .with(|window, _| {
+                    use objc2_app_kit::NSWindowStyleMask as Style;
+                    let style = window.styleMask();
+                    window.isVisible()
+                        && !window.isMiniaturized()
+                        && !window.isSheet()
+                        && window.level() == objc2_app_kit::NSNormalWindowLevel
+                        && style.contains(Style::Titled)
+                        && style.contains(Style::Resizable)
+                        && !style.contains(Style::FullScreen)
+                })
+                .unwrap_or(false),
         }
     }
 }

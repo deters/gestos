@@ -1,5 +1,5 @@
-//! Gestos itself, under the Swift app's windows: the shortcut, gestures, and telling tiling what
-//! happens to windows, all on the main thread.
+//! Gestos itself, under the Swift app's windows: the shortcut and gestures, on the main thread,
+//! and tiling, on a thread of its own, as it waits for other apps, which may be slow to answer.
 
 use crate::gestures::Gestures;
 use crate::hotkey::{self, Hotkey};
@@ -26,13 +26,8 @@ use std::ptr::NonNull;
 const ACCESSIBILITY_SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
 struct State {
-    tiler: Tiler,
-    observers: HashMap<i32, Observer>,
-    watched: HashSet<WindowId>,
     hotkey: Option<Hotkey>,
     trusted: bool,
-    check_pending: bool,
-    drag_pending: bool,
     gestures: Gestures,
     trail: Trail,
     /// Whether the right button is caught, which needs the Accessibility permission.
@@ -54,9 +49,6 @@ struct State {
     notice: Option<extern "C" fn(*const std::ffi::c_char)>,
     /// Shows the gestures a drawing is close to, given as JSON, to choose one.
     choose: Option<extern "C" fn(*const std::ffi::c_char)>,
-    /// The window four fingers move on the trackpad: it, where it was, and where the pointer was,
-    /// all from the top left of the main screen.
-    moving: Option<(Win, (f64, f64), (f64, f64))>,
     /// The gestures offered to choose from, and the app they'd run in.
     choosing: Option<(Vec<crate::config::Gesture>, Option<String>)>,
     // Kept so they stay registered while the app runs.
@@ -65,6 +57,111 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// Tiling, on its own thread: every window it moves is another app's, which it waits for, so a slow
+/// app holds up only tiling, and not gestures or Gestos's windows.
+struct Tiles {
+    tiler: Tiler,
+    observers: HashMap<i32, Observer>,
+    watched: HashSet<WindowId>,
+    check_pending: bool,
+    drag_pending: bool,
+    /// The window four fingers move on the trackpad: it, where it was, and where the pointer was,
+    /// all from the top left of the main screen.
+    moving: Option<(Win, (f64, f64), (f64, f64))>,
+}
+
+thread_local! {
+    static TILES: RefCell<Option<Tiles>> = const { RefCell::new(None) };
+}
+
+/// The tiling thread's run loop, which work for it is put on.
+static TILE_LOOP: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+/// Whether Gestos may move windows, as the main thread last found.
+static TRUSTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the Space in front is tiled, as tiling last found, for the menu and Settings.
+static TILED_HERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Each screen's room for windows, read on the main thread, which AppKit asks for.
+static AREAS: std::sync::Mutex<Vec<Rect>> = std::sync::Mutex::new(Vec::new());
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFRunLoopGetCurrent() -> *const c_void;
+    fn CFRunLoopRun();
+    fn CFRunLoopWakeUp(run_loop: *mut c_void);
+    fn CFRunLoopPerformBlock(run_loop: *mut c_void, mode: *const c_void, block: &block2::Block<dyn Fn()>);
+    static kCFRunLoopDefaultMode: *const c_void;
+}
+
+/// Runs something with tiling's state, on the tiling thread, then notes whether the Space in front
+/// is tiled.
+fn with_tiles(run: impl FnOnce(&mut Tiles)) {
+    TILES.with(|tiles| match tiles.try_borrow_mut() {
+        Ok(mut tiles) => {
+            if let Some(tiles) = tiles.as_mut() {
+                run(tiles);
+                TILED_HERE.store(tiles.tiler.is_tiled_here(), std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        Err(_) => eprintln!("gestos: Skipped a window change that came while another was handled."),
+    });
+}
+
+/// Runs something on the tiling thread, from any other, once it's free.
+fn on_tiles(work: impl FnOnce() + Send + 'static) {
+    let run_loop = TILE_LOOP.load(std::sync::atomic::Ordering::Acquire);
+    if run_loop.is_null() {
+        return;
+    }
+    let work = std::cell::Cell::new(Some(work));
+    let block = RcBlock::new(move || {
+        if let Some(work) = work.take() {
+            objc2::rc::autoreleasepool(|_| work());
+        }
+    });
+    unsafe {
+        CFRunLoopPerformBlock(run_loop, kCFRunLoopDefaultMode, &block);
+        CFRunLoopWakeUp(run_loop);
+    }
+}
+
+/// Starts the tiling thread, with its tiler, and waits until it takes work.
+fn start_tiling_thread() -> Result<(), String> {
+    let (ready, started) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("tiling".to_string())
+        .spawn(move || {
+            // Above the apps' own work, as windows follow the pointer while one is dragged.
+            unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INITIATED, 0) };
+            let tiler = match Tiler::new() {
+                Ok(tiler) => tiler,
+                Err(e) => {
+                    let _ = ready.send(Err(e));
+                    return;
+                }
+            };
+            TILES.with(|tiles| {
+                *tiles.borrow_mut() = Some(Tiles {
+                    tiler,
+                    observers: HashMap::new(),
+                    watched: HashSet::new(),
+                    check_pending: false,
+                    drag_pending: false,
+                    moving: None,
+                })
+            });
+            TILE_LOOP.store(unsafe { CFRunLoopGetCurrent() } as *mut c_void, std::sync::atomic::Ordering::Release);
+            let _ = ready.send(Ok(()));
+            unsafe { CFRunLoopRun() };
+        })
+        .map_err(|e| e.to_string())?;
+    started.recv().map_err(|e| e.to_string())?
+}
+
+/// Tells the windows something changed, from the tiling thread.
+fn tell_changed() {
+    on_main(Box::new(|| with_state(|state| notify(state))));
 }
 
 /// Runs something with the app's state, unless it's in use already, which only a mistake would
@@ -98,6 +195,9 @@ fn every(seconds: f64, run: impl Fn() + 'static) {
 /// Each screen's room for windows, without the menu bar and the Dock, from the top left of the
 /// main screen.
 fn screen_areas() -> Vec<Rect> {
+    if objc2_foundation::MainThreadMarker::new().is_none() {
+        return AREAS.lock().map(|areas| areas.clone()).unwrap_or_default();
+    }
     let screens = NSScreen::screens(mtm());
     let Some(main) = screens.iter().next() else { return Vec::new() };
     let main_height = main.frame().size.height;
@@ -108,6 +208,14 @@ fn screen_areas() -> Vec<Rect> {
             windows::flip(Rect::new(area.origin.x, area.origin.y, area.size.width, area.size.height), main_height)
         })
         .collect()
+}
+
+/// Reads the screens' room for windows again, on the main thread, for tiling to use.
+fn refresh_areas() {
+    let areas = screen_areas();
+    if let Ok(mut kept) = AREAS.lock() {
+        *kept = areas;
+    }
 }
 
 fn open_file(path: &std::path::Path) {
@@ -144,33 +252,27 @@ fn notify(state: &State) {
 /// told through `changed` when what they show changes.
 pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const std::ffi::c_char)>) {
     let mtm = mtm();
-    let tiler = match Tiler::new() {
-        Ok(tiler) => tiler,
-        Err(e) => {
-            eprintln!("gestos: Can't tile: {e}");
-            return;
-        }
-    };
+    refresh_areas();
+    if let Err(e) = start_tiling_thread() {
+        eprintln!("gestos: Can't tile: {e}");
+        return;
+    }
 
     let trusted = windows::is_trusted(true);
+    TRUSTED.store(trusted, std::sync::atomic::Ordering::Relaxed);
     println!("gestos: Started. {}", if trusted { "Gestos may control windows." } else { "Waiting for the Accessibility permission." });
 
     let keep = watch_workspace().into_iter().chain(watch_mouse()).chain(watch_own_windows()).collect();
     STATE.with(|state| {
         *state.borrow_mut() = Some(State {
-            tiler,
-            observers: HashMap::new(),
-            watched: HashSet::new(),
             hotkey: None,
             shortcut_paused: false,
             trusted,
-            check_pending: false,
             gestures: Gestures::new(),
             trail: Trail::new(mtm),
             tapping: false,
             tap_offs: Vec::new(),
             tap_resting_until: None,
-            drag_pending: false,
             changed,
             drawn,
             recording: false,
@@ -178,7 +280,6 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
             notice: None,
             choose: None,
             choosing: None,
-            moving: None,
             _keep: keep,
         })
     });
@@ -200,19 +301,25 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
         crate::trackpad::set_moving(settings.move_windows_with_four_fingers);
         let trackpads = crate::trackpad::start();
         println!("gestos: Trackpads that can draw gestures: {trackpads}.");
-        sync_observers(state);
         if state.trusted {
-            state.tiler.fix_reopened(&screen_areas());
+            on_tiles(|| with_tiles(|tiles| {
+                sync_observers(tiles);
+                tiles.tiler.fix_reopened(&screen_areas());
+            }));
         }
         set_automatic(state, &settings);
     });
+    // The screens' room for windows, as screens and the Dock change, for tiling.
+    keep_areas_fresh();
     // Apps that weren't ready to be watched yet are tried again, and the permission is checked
     // until it's given.
     every(2.0, || {
         with_state(|state| {
+            refresh_areas();
             let trusted = windows::is_trusted(false);
             if trusted != state.trusted {
                 state.trusted = trusted;
+                TRUSTED.store(trusted, std::sync::atomic::Ordering::Relaxed);
                 println!("gestos: {}", if trusted { "Gestos may control windows now." } else { "Gestos may no longer control windows." });
                 if trusted {
                     set_automatic(state, &settings::load());
@@ -224,14 +331,39 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
                 stop_tapping(state, "macOS no longer lets Gestos send clicks and keys");
             }
             start_tapping(state);
-            sync_observers(state);
-        })
+        });
+        on_tiles(|| with_tiles(sync_observers));
     });
+}
+
+/// Reads the screens' room again when they change, as tiling uses it.
+fn keep_areas_fresh() {
+    let block = RcBlock::new(|_note: NonNull<NSNotification>| refresh_areas());
+    let token = unsafe {
+        objc2_foundation::NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(objc2_app_kit::NSApplicationDidChangeScreenParametersNotification),
+            None,
+            None,
+            &block,
+        )
+    };
+    // Kept for as long as Gestos runs.
+    std::mem::forget(token);
 }
 
 /// Ends tiling as Gestos quits, so windows get their sizes back.
 pub fn stop() {
-    with_state(|state| state.tiler.stop(&screen_areas()));
+    refresh_areas();
+    // Tiling leaves Gestos's own windows alone now, as the main thread waits here.
+    windows::QUITTING.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (done, wait) = std::sync::mpsc::channel();
+    on_tiles(move || {
+        with_tiles(|tiles| tiles.tiler.stop(&screen_areas()));
+        let _ = done.send(());
+    });
+    if wait.recv_timeout(std::time::Duration::from_secs(3)).is_err() {
+        eprintln!("gestos: Tiling didn't finish putting windows back in time.");
+    }
     println!("gestos: Quit.");
 }
 
@@ -242,9 +374,7 @@ pub fn is_trusted() -> bool {
 }
 
 pub fn is_tiling() -> bool {
-    let mut on = false;
-    with_state(|state| on = state.tiler.is_tiled_here());
-    on
+    TILED_HERE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The settings as the settings window shows them: the Mac's own, and whether the path is drawn,
@@ -305,10 +435,15 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
         if !state.shortcut_paused {
             register_shortcut(state, &saved.tile_shortcut);
         }
-        if state.tiler.any() && state.tiler.gap() != saved.window_gap as f64 {
-            state.tiler.set_gap(saved.window_gap as f64);
-            arrange(state);
-        }
+        let gap = saved.window_gap as f64;
+        on_tiles(move || {
+            with_tiles(|tiles| {
+                if tiles.tiler.any() && tiles.tiler.gap() != gap {
+                    tiles.tiler.set_gap(gap);
+                    arrange(tiles);
+                }
+            })
+        });
         set_automatic(state, &saved);
         notify(state);
     });
@@ -323,7 +458,7 @@ pub fn report() -> Result<String, String> {
             .frontmostApplication()
             .and_then(|app| app.bundleIdentifier())
             .map(|id| id.to_string());
-        report = Some(crate::housekeeping::ReportState { tapping: state.tapping, tiling: state.tiler.is_tiled_here(), trusted: state.trusted, app });
+        report = Some(crate::housekeeping::ReportState { tapping: state.tapping, tiling: is_tiling(), trusted: state.trusted, app });
     });
     Ok(crate::housekeeping::report(&report.ok_or("Gestos hasn't started")?))
 }
@@ -334,9 +469,15 @@ fn set_automatic(state: &mut State, settings: &settings::Settings) {
     if !state.trusted {
         return;
     }
-    sync_observers(state);
-    state.tiler.set_automatic(settings.tile_automatically, settings.window_gap as f64, &screen_areas());
-    after_arrange(state);
+    let (automatic, gap) = (settings.tile_automatically, settings.window_gap as f64);
+    on_tiles(move || {
+        with_tiles(|tiles| {
+            sync_observers(tiles);
+            tiles.tiler.set_automatic(automatic, gap, &screen_areas());
+            after_arrange(tiles);
+        });
+        tell_changed();
+    });
 }
 
 /// Before Gestos closes a window, makes it full screen or zooms it, a tiled one gets its own size
@@ -344,31 +485,31 @@ fn set_automatic(state: &mut State, settings: &settings::Settings) {
 /// from the thread running a gesture's actions, which waits for it.
 pub fn give_back_size(window: windows::WindowId, why: crate::tiling::Before) -> bool {
     let (done, wait) = std::sync::mpsc::channel();
-    on_main(Box::new(move || {
+    on_tiles(move || {
         let mut given = false;
-        with_state(|state| {
-            given = state.tiler.give_back_size(window, why, &screen_areas());
+        with_tiles(|tiles| {
+            given = tiles.tiler.give_back_size(window, why, &screen_areas());
             if given {
-                arrange(state);
+                arrange(tiles);
             }
         });
         let _ = done.send(given);
-    }));
+    });
     wait.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(false)
 }
 
 /// A window closed through Gestos that's still open a while later, as one asking whether to save
 /// is, joins its tiles again, as GNOME's does.
 pub fn rejoin_later() {
-    on_main(Box::new(|| {
+    on_tiles(|| {
         after(5.2, || {
-            with_state(|state| {
-                if state.tiler.app_opened_windows(&screen_areas()) {
-                    after_arrange(state);
+            with_tiles(|tiles| {
+                if tiles.tiler.app_opened_windows(&screen_areas()) {
+                    after_arrange(tiles);
                 }
             })
         })
-    }));
+    });
 }
 
 /// Hands the next drawing to the draw window, while it's open.
@@ -480,24 +621,32 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
         }
         Drawing::Moved(x, y) => state.trail.add(x, y),
         Drawing::Cancelled => state.trail.hide(),
-        Drawing::MoveStarted => start_moving(state),
-        Drawing::MovedBy(dx, dy) => {
-            if let Some((window, (x, y), (px, py))) = &state.moving {
-                window.move_to(x + dx, y + dy);
-                // The pointer comes along, so the window is still under it when it's let go.
-                unsafe { CGWarpMouseCursorPosition(CGPointValue { x: px + dx, y: py + dy }) };
-            }
-            crate::trackpad::moved();
+        // The window is moved on the tiling thread, which waits for its app.
+        Drawing::MoveStarted => {
+            let pointer_x = NSEvent::mouseLocation().x;
+            on_tiles(move || with_tiles(|tiles| start_moving(tiles, pointer_x)));
         }
-        Drawing::MoveEnded => {
-            if let Some((window, ..)) = state.moving.take() {
-                println!("gestos: Window {} was moved with the trackpad.", window.window_id().unwrap_or(0));
-            }
+        Drawing::MovedBy(dx, dy) => on_tiles(move || {
+            with_tiles(|tiles| {
+                if let Some((window, (x, y), (px, py))) = &tiles.moving {
+                    window.move_to(x + dx, y + dy);
+                    // The pointer comes along, so the window is still under it when it's let go.
+                    unsafe { CGWarpMouseCursorPosition(CGPointValue { x: px + dx, y: py + dy }) };
+                }
+            });
             crate::trackpad::moved();
-            if state.tiler.mouse_released() {
-                arrange(state);
-            }
-        }
+        }),
+        Drawing::MoveEnded => on_tiles(|| {
+            with_tiles(|tiles| {
+                if let Some((window, ..)) = tiles.moving.take() {
+                    println!("gestos: Window {} was moved with the trackpad.", window.window_id().unwrap_or(0));
+                }
+                if tiles.tiler.mouse_released() {
+                    arrange(tiles);
+                }
+            });
+            crate::trackpad::moved();
+        }),
         // Both buttons show the overview, which is Mission Control on the Mac.
         Drawing::Chord => {
             state.trail.hide();
@@ -557,7 +706,7 @@ extern "C" {
 /// Finds the window under the pointer for the trackpad to move. One that's full screen, or that
 /// can't be moved, is left alone. Tiling takes it as one moved with the mouse: the others make
 /// room for it as it goes.
-fn start_moving(state: &mut State) {
+fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
     let (px, py) = crate::trackpad::pointer();
     let Some(window) = windows::window_at(px, py) else {
         println!("gestos: There's no window under the pointer to move.");
@@ -568,8 +717,8 @@ fn start_moving(state: &mut State) {
         return;
     }
     let Some(frame) = window.frame() else { return };
-    state.tiler.mouse_pressed(NSEvent::mouseLocation().x);
-    state.moving = Some((window, (frame.x, frame.y), (px, py)));
+    tiles.tiler.mouse_pressed(pointer_x);
+    tiles.moving = Some((window, (frame.x, frame.y), (px, py)));
 }
 
 /// The app in front, by its bundle ID.
@@ -726,64 +875,70 @@ pub fn toggle() {
         }
         let settings = settings::load();
         register_shortcut(state, &settings.tile_shortcut);
-        sync_observers(state);
-        state.tiler.toggle_here(settings.window_gap as f64, &screen_areas());
-        after_arrange(state);
-        notify(state);
+        let gap = settings.window_gap as f64;
+        on_tiles(move || {
+            with_tiles(|tiles| {
+                sync_observers(tiles);
+                tiles.tiler.toggle_here(gap, &screen_areas());
+                after_arrange(tiles);
+            });
+            tell_changed();
+        });
     });
 }
 
 /// Arranges the tiles, then makes sure it's told when any tiled window closes.
-fn arrange(state: &mut State) {
-    state.tiler.arrange(&screen_areas());
-    after_arrange(state);
+fn arrange(tiles: &mut Tiles) {
+    tiles.tiler.arrange(&screen_areas());
+    after_arrange(tiles);
 }
 
-fn after_arrange(state: &mut State) {
-    for (id, element) in state.tiler.tiled_windows() {
+fn after_arrange(tiles: &mut Tiles) {
+    for (id, element) in tiles.tiler.tiled_windows() {
         let Some(element) = element.ax() else { continue };
-        if state.watched.insert(id) {
-            if let Some(observer) = state.observers.get(&element.pid()) {
+        if tiles.watched.insert(id) {
+            if let Some(observer) = tiles.observers.get(&element.pid()) {
                 observer.watch_window(element);
             }
         }
     }
-    schedule_check(state);
+    schedule_check(tiles);
 }
 
-fn schedule_check(state: &mut State) {
-    if state.check_pending {
+fn schedule_check(tiles: &mut Tiles) {
+    if tiles.check_pending {
         return;
     }
-    state.check_pending = true;
+    tiles.check_pending = true;
     after(0.3, || {
-        with_state(|state| {
-            state.check_pending = false;
-            if state.tiler.check(&screen_areas()) {
-                arrange(state);
+        with_tiles(|tiles| {
+            tiles.check_pending = false;
+            if tiles.tiler.check(&screen_areas()) {
+                arrange(tiles);
             }
         })
     });
 }
 
-fn schedule_drag_layout(state: &mut State) {
-    if state.drag_pending {
+fn schedule_drag_layout(tiles: &mut Tiles) {
+    if tiles.drag_pending {
         return;
     }
-    state.drag_pending = true;
+    tiles.drag_pending = true;
     after(1.0 / 30.0, || {
-        with_state(|state| {
-            state.drag_pending = false;
-            if state.tiler.is_dragging() {
-                state.tiler.arrange(&screen_areas());
+        with_tiles(|tiles| {
+            tiles.drag_pending = false;
+            if tiles.tiler.is_dragging() {
+                tiles.tiler.arrange(&screen_areas());
             }
         })
     });
 }
 
-/// Watches the windows of every app with windows, and stops watching apps that quit.
-fn sync_observers(state: &mut State) {
-    if !state.trusted {
+/// Watches the windows of every app with windows, and stops watching apps that quit. On the
+/// tiling thread, as asking each app what it is waits for macOS.
+fn sync_observers(tiles: &mut Tiles) {
+    if !TRUSTED.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     let running: HashSet<i32> = NSWorkspace::sharedWorkspace()
@@ -793,12 +948,12 @@ fn sync_observers(state: &mut State) {
         .map(|app| app.processIdentifier())
         .filter(|pid| *pid != std::process::id() as i32)
         .collect();
-    state.observers.retain(|pid, _| running.contains(pid));
+    tiles.observers.retain(|pid, _| running.contains(pid));
     let mut started = false;
     for pid in running {
-        if !state.observers.contains_key(&pid) {
+        if !tiles.observers.contains_key(&pid) {
             if let Some(observer) = Observer::new(pid, on_window_event) {
-                state.observers.insert(pid, observer);
+                tiles.observers.insert(pid, observer);
                 started = true;
             }
         }
@@ -828,81 +983,81 @@ pub fn shortcuts_read() {
 
 /// Tiles the windows on screen that aren't yet, in a moment, and again a little later, for apps
 /// that are slow to place theirs. A window its app opened at a size tiling gave one gets its own
-/// back, as a window opening does.
+/// back, as a window opening does. On the tiling thread.
 fn adopt_soon() {
     for delay in [0.3, 1.5] {
         after(delay, || {
-            with_state(|state| {
-                if state.tiler.app_opened_windows(&screen_areas()) {
-                    arrange(state);
+            with_tiles(|tiles| {
+                if tiles.tiler.app_opened_windows(&screen_areas()) {
+                    arrange(tiles);
                 }
             })
         });
     }
 }
 
+/// Accessibility telling about another app's window, on the tiling thread, whose run loop the
+/// observers are on.
 extern "C" fn on_window_event(observer: *const c_void, element: *const c_void, notification: *const c_void, _: *mut c_void) {
     let name = cf_string_text(notification);
     let element = Win::Ax(Element::retained(element));
-    with_state(|state| {
-        if !state.observers.values().any(|o| o.is(observer)) {
+    with_tiles(|tiles| {
+        if !tiles.observers.values().any(|o| o.is(observer)) {
             return;
         }
-        on_window_change(state, &name, &element);
+        on_window_change(tiles, &name, &element);
     });
 }
 
 /// A window opened, closed, was minimized or shown again, or moved or resized: another app's, as
 /// Accessibility tells, or Gestos's own, as AppKit does.
-fn on_window_change(state: &mut State, name: &str, element: &Win) {
+fn on_window_change(tiles: &mut Tiles, name: &str, element: &Win) {
     // The left button may have been let go of where Gestos didn't see it, as after dragging one
     // of its own windows by its title bar.
     // Four fingers moving a window press no button, so macOS doesn't see one held.
-    if state.moving.is_none()
-        && state.tiler.mouse_down
+    if tiles.moving.is_none()
+        && tiles.tiler.mouse_down
         && NSEvent::pressedMouseButtons() & 1 == 0
-        && state.tiler.mouse_released()
+        && tiles.tiler.mouse_released()
     {
-        arrange(state);
+        arrange(tiles);
     }
-    {
-        // A window opening matters everywhere, as its app may have saved a size tiling gave it.
-        // The rest only where something is tiled.
-        if name != "AXWindowCreated" && !state.tiler.any() {
-            return;
+    // A window opening matters everywhere, as its app may have saved a size tiling gave it.
+    // The rest only where something is tiled.
+    if name != "AXWindowCreated" && !tiles.tiler.any() {
+        return;
+    }
+    match name {
+        // Apps place new windows after making them, which would undo their tile.
+        "AXWindowCreated" => after(0.3, || {
+            with_tiles(|tiles| {
+                if tiles.tiler.app_opened_windows(&screen_areas()) {
+                    arrange(tiles);
+                }
+            })
+        }),
+        "AXUIElementDestroyed" => {
+            if tiles.tiler.window_closed(element) {
+                arrange(tiles);
+            }
         }
-        match name {
-            // Apps place new windows after making them, which would undo their tile.
-            "AXWindowCreated" => after(0.3, || {
-                with_state(|state| {
-                    if state.tiler.app_opened_windows(&screen_areas()) {
-                        arrange(state);
-                    }
-                })
-            }),
-            "AXUIElementDestroyed" => {
-                if state.tiler.window_closed(element) {
-                    arrange(state);
-                }
+        "AXWindowMiniaturized" => {
+            if tiles.tiler.window_minimized(element) {
+                arrange(tiles);
             }
-            "AXWindowMiniaturized" => {
-                if state.tiler.window_minimized(element) {
-                    arrange(state);
-                }
-            }
-            "AXWindowDeminiaturized" => {
-                if state.tiler.window_shown(element) {
-                    arrange(state);
-                }
-            }
-            "AXWindowMoved" | "AXWindowResized" => match state.tiler.window_changed(element, &screen_areas()) {
-                Change::Nothing => {}
-                Change::Check => schedule_check(state),
-                Change::Drag => schedule_drag_layout(state),
-                Change::Arrange => arrange(state),
-            },
-            _ => {}
         }
+        "AXWindowDeminiaturized" => {
+            if tiles.tiler.window_shown(element) {
+                arrange(tiles);
+            }
+        }
+        "AXWindowMoved" | "AXWindowResized" => match tiles.tiler.window_changed(element, &screen_areas()) {
+            Change::Nothing => {}
+            Change::Check => schedule_check(tiles),
+            Change::Drag => schedule_drag_layout(tiles),
+            Change::Arrange => arrange(tiles),
+        },
+        _ => {}
     }
 }
 
@@ -919,13 +1074,13 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
     unsafe {
         observe(NSWorkspaceDidLaunchApplicationNotification, || {
             // A new app can't be watched until it's ready.
-            after(1.0, || with_state(sync_observers));
+            on_tiles(|| after(1.0, || with_tiles(sync_observers)));
         });
-        observe(NSWorkspaceDidTerminateApplicationNotification, || with_state(sync_observers));
+        observe(NSWorkspaceDidTerminateApplicationNotification, || on_tiles(|| with_tiles(sync_observers)));
         // An app in front may have windows Gestos wasn't told about, as its first. Its menus
         // are read again, for the shortcuts its page lists.
         observe(objc2_app_kit::NSWorkspaceDidActivateApplicationNotification, || {
-            adopt_soon();
+            on_tiles(adopt_soon);
             read_front_menus();
             // Gestures may be disabled in the app now in front.
             with_state(hold_back);
@@ -933,13 +1088,15 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
         observe(NSWorkspaceActiveSpaceDidChangeNotification, || {
             // A tiled Space gets the windows that came meanwhile, and one shown for the first time
             // is tiled, while tiling is automatic. The menu's tick follows the Space in front.
-            after(0.3, || {
-                with_state(|state| {
+            on_tiles(|| {
+                after(0.3, || {
                     let gap = settings::load().window_gap as f64;
-                    if state.tiler.space_shown(gap, &screen_areas()) {
-                        after_arrange(state);
-                    }
-                    notify(state);
+                    with_tiles(|tiles| {
+                        if tiles.tiler.space_shown(gap, &screen_areas()) {
+                            after_arrange(tiles);
+                        }
+                    });
+                    tell_changed();
                 })
             });
         });
@@ -950,12 +1107,15 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
 /// The left mouse button, to tell when the user drags or resizes a window.
 fn watch_mouse() -> Vec<Retained<AnyObject>> {
     fn on_button(pressed: bool) {
-        with_state(|state| {
-            if pressed {
-                state.tiler.mouse_pressed(NSEvent::mouseLocation().x);
-            } else if state.tiler.mouse_released() {
-                arrange(state);
-            }
+        let pointer_x = NSEvent::mouseLocation().x;
+        on_tiles(move || {
+            with_tiles(|tiles| {
+                if pressed {
+                    tiles.tiler.mouse_pressed(pointer_x);
+                } else if tiles.tiler.mouse_released() {
+                    arrange(tiles);
+                }
+            })
         });
     }
     let mask = NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp;
@@ -989,13 +1149,12 @@ fn watch_own_windows() -> Vec<Retained<AnyObject>> {
             let note = unsafe { note.as_ref() };
             let Some(window) = note.object().and_then(|object| object.downcast::<NSWindow>().ok()) else { return };
             let id = window.windowNumber() as WindowId;
-            on_main(Box::new(move || {
-                with_state(|state| {
-                    if let Some(element) = windows::own_window(id) {
-                        on_window_change(state, change, &element);
-                    }
-                })
-            }));
+            on_tiles(move || {
+                // Found on the main thread, which AppKit's windows belong to.
+                if let Some(element) = windows::own_window(id) {
+                    with_tiles(|tiles| on_window_change(tiles, change, &element));
+                }
+            });
         });
         let token = unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block) };
         let token: Retained<AnyObject> = token.into();
