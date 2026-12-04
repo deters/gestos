@@ -69,7 +69,7 @@ struct Tiles {
     drag_pending: bool,
     /// The window four fingers move on the trackpad: it, where it was, and where the pointer was,
     /// all from the top left of the main screen.
-    moving: Option<(Win, (f64, f64), (f64, f64))>,
+    moving: Option<(Win, (f64, f64))>,
     /// While the trackpad moves a window: its app, if Gestos turned its enhanced interface off for
     /// the move, to turn it on again; how many steps it took and how long they took altogether.
     moving_app: Option<windows::Element>,
@@ -677,13 +677,14 @@ fn on_moving(drawing: Drawing) {
         }
         Drawing::MovedBy(dx, dy) => on_tiles(move || {
             with_tiles(|tiles| {
-                if let Some((window, (x, y), (px, py))) = &tiles.moving {
+                // The pointer stays where it is: moving it along is a synthesized event, which
+                // macOS refuses during a trackpad gesture, and after which it takes no clicks
+                // until it gives up waiting for the gesture to end.
+                if let Some((window, (x, y))) = &tiles.moving {
                     let started = std::time::Instant::now();
                     window.move_to(x + dx, y + dy);
                     tiles.moving_steps.0 += 1;
                     tiles.moving_steps.1 += started.elapsed();
-                    // The pointer comes along, so the window is still under it when it's let go.
-                    unsafe { CGWarpMouseCursorPosition(CGPointValue { x: px + dx, y: py + dy }) };
                 }
             });
             crate::trackpad::moved();
@@ -766,16 +767,6 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
     }
 }
 
-#[repr(C)]
-struct CGPointValue {
-    x: f64,
-    y: f64,
-}
-
-#[link(name = "CoreGraphics", kind = "framework")]
-extern "C" {
-    fn CGWarpMouseCursorPosition(point: CGPointValue) -> i32;
-}
 
 /// Finds the window under the pointer for the trackpad to move. One that's full screen, or that
 /// can't be moved, is left alone. Tiling takes it as one moved with the mouse: the others make
@@ -800,7 +791,7 @@ fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
     }
     tiles.moving_steps = (0, std::time::Duration::ZERO);
     tiles.tiler.mouse_pressed(pointer_x);
-    tiles.moving = Some((window, (frame.x, frame.y), (px, py)));
+    tiles.moving = Some((window, (frame.x, frame.y)));
 }
 
 /// The app in front, by its bundle ID.
