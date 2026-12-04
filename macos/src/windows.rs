@@ -419,15 +419,19 @@ impl Element {
         self.text("AXTitle")
     }
 
-    /// Whether it's an ordinary window that can be moved and resized, rather than a dialog, a
-    /// panel, a window in full screen, or one of a fixed size.
+    /// Whether it's an ordinary window that can be moved, rather than a dialog, a panel, or a
+    /// window in full screen. One of a fixed size is tiled at its size, as on GNOME.
     pub fn is_tileable(&self) -> bool {
         self.text("AXRole") == "AXWindow"
             && self.text("AXSubrole") == "AXStandardWindow"
             && !self.is_minimized()
             && !self.is_full_screen()
             && self.is_settable("AXPosition")
-            && self.is_settable("AXSize")
+    }
+
+    /// Whether its app doesn't let it be resized.
+    pub fn is_fixed_size(&self) -> bool {
+        !self.is_settable("AXSize")
     }
 }
 
@@ -821,6 +825,14 @@ impl Win {
             Win::Own(window) => window
                 .with(|window, _| window.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen))
                 .unwrap_or(false),
+        }
+    }
+
+    /// Whether its app doesn't let it be resized. Gestos's own aren't tiled if so.
+    pub fn is_fixed_size(&self) -> bool {
+        match self {
+            Win::Ax(element) => element.is_fixed_size(),
+            Win::Own(_) => false,
         }
     }
 

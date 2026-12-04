@@ -64,6 +64,9 @@ struct Tiled {
     app: Option<String>,
     /// The size tiling gave it, as remembered for its app.
     entry: Option<u64>,
+    /// Whether its app doesn't let it be resized: it's tiled at its own size, and the others make
+    /// room for it.
+    fixed: bool,
 }
 
 /// A window set apart from tiling for now. It keeps its original size and place, for when it's
@@ -328,7 +331,8 @@ impl Tiler {
         self.order.insert(0, id);
         let space = windows::active_space();
         let app = windows::bundle_id(element.pid());
-        self.windows.insert(id, Tiled { element, space, original, tile: None, minimum: None, asked_at: None, returns: Vec::new(), app, entry: None });
+        let fixed = element.is_fixed_size();
+        self.windows.insert(id, Tiled { element, space, original, tile: None, minimum: None, asked_at: None, returns: Vec::new(), app, entry: None, fixed });
     }
 
     /// How a window was before tiling, if its app opened it again at a size tiling gave one of its
@@ -479,7 +483,16 @@ impl Tiler {
             let minimums: Vec<(usize, Size)> = group
                 .iter()
                 .enumerate()
-                .filter_map(|(i, (id, _, parked))| {
+                .filter_map(|(i, (id, rect, parked))| {
+                    // One of a fixed size keeps its size, as on GNOME.
+                    let fixed = if *parked {
+                        self.apart.iter().find(|(apart, _)| apart == id)?.1.element.is_fixed_size()
+                    } else {
+                        self.windows.get(id)?.fixed
+                    };
+                    if fixed {
+                        return Some((i, rect.size()));
+                    }
                     let minimum = if *parked {
                         self.apart.iter().find(|(apart, _)| apart == id)?.1.minimum?
                     } else {
@@ -502,6 +515,7 @@ impl Tiler {
                 let (_, apart) = self.apart.remove(index);
                 println!("gestos: Window {id} comes back, as there's room.");
                 apart.element.set_minimized(false);
+                let fixed = apart.element.is_fixed_size();
                 self.order.push(id);
                 self.windows.insert(
                     id,
@@ -515,6 +529,7 @@ impl Tiler {
                         asked_at: None,
                         returns: Vec::new(),
                         entry: None,
+                        fixed,
                     },
                 );
                 self.put(id, rect);
