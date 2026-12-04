@@ -85,6 +85,8 @@ impl ActionOption {
 
 /// The standard shortcuts apps share, from Apple's Human Interface Guidelines, as the Linux app
 /// takes GNOME's: https://developer.apple.com/design/human-interface-guidelines/keyboards
+/// After them, ones for going around that the guidelines don't list, as the Linux app has GNOME's,
+/// from Apple's support pages. Zoom Out's ⌘− is Smaller, so it isn't listed twice.
 /// Each is named as macOS menus name it, and shown with its keys, as "Copy (⌘C)". Left out are
 /// the system's own, which aren't app actions: Spotlight, switching apps, moving focus, screen
 /// zoom and contrast, screenshots, Look Up, which is an action of its own, logging out, input
@@ -150,6 +152,23 @@ const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Align Right", "Shift+Super+bracketright"),
     ("Copy Ruler", "Control+Super+C"),
     ("Paste Ruler", "Control+Super+V"),
+    // Going around, as Apple's "Mac keyboard shortcuts" has them for Finder and documents:
+    // https://support.apple.com/en-us/102650
+    ("Back", "Super+bracketleft"),
+    ("Forward", "Super+bracketright"),
+    ("Enclosing Folder", "Super+Up"),
+    ("Home", "Shift+Super+H"),
+    ("Show Sidebar", "Alt+Super+S"),
+    ("Reload Page", "Super+R"),
+    ("Page Up", "Page_Up"),
+    ("Page Down", "Page_Down"),
+    ("Scroll to Beginning", "Home"),
+    ("Scroll to End", "End"),
+    // And as Safari's help has them:
+    // https://support.apple.com/guide/safari/keyboard-and-other-shortcuts-cpsh003/mac
+    ("Open Location", "Super+L"),
+    ("Zoom In", "Super+equal"),
+    ("Show Bookmarks Sidebar", "Control+Super+1"),
 ];
 
 /// A shortcut's name with its keys as macOS writes them: "Copy (⌘C)".
@@ -595,6 +614,17 @@ mod tests {
             is_deleted: false,
             modifiers: Default::default(),
             apps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn every_standard_shortcut_is_keys_gestos_can_press() {
+        for (name, keys) in STANDARD_SHORTCUTS {
+            assert!(crate::keycodes::parse_combo(keys).is_ok(), "{name}: {keys}");
+        }
+        // Two presets with the same keys would be one action shown twice.
+        for (i, (_, keys)) in STANDARD_SHORTCUTS.iter().enumerate() {
+            assert!(!STANDARD_SHORTCUTS[i + 1..].iter().any(|(_, other)| same_keys(keys, other)), "{keys}");
         }
     }
 
