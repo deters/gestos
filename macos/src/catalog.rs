@@ -24,7 +24,6 @@ pub enum Category {
     Launchers,
     System,
     Accessibility,
-    Typing,
     Advanced,
     Other,
 }
@@ -42,7 +41,6 @@ impl Category {
             Category::Launchers => "Launchers",
             Category::System => "System",
             Category::Accessibility => "Accessibility",
-            Category::Typing => "Typing",
             Category::Advanced => "Advanced",
             Category::Other => "Other",
         }
@@ -61,7 +59,6 @@ impl Category {
             Category::Launchers => "arrow.up.forward.app",
             Category::System => "gearshape",
             Category::Accessibility => "accessibility",
-            Category::Typing => "globe",
             Category::Advanced => "terminal",
             Category::Other => "ellipsis.circle",
         }
@@ -285,7 +282,8 @@ pub fn options() -> Vec<ActionOption> {
         option(Logout, "Log Out", System),
         option(Keypress("Super+F5".to_string()), &labelled_shortcut_name("VoiceOver", "Super+F5"), Accessibility),
         option(Keypress("Alt+Super+8".to_string()), &labelled_shortcut_name("Zoom", "Alt+Super+8"), Accessibility),
-        option(Keypress("Control+space".to_string()), &labelled_shortcut_name("Next Input Source", "Control+space"), Typing),
+        // Under System, as Typing would have it alone.
+        option(Keypress("Control+space".to_string()), &labelled_shortcut_name("Next Input Source", "Control+space"), System),
         option(Execute(Default::default()), "Run Command in Shell", Advanced),
         option(Abort, "Abort Gesture", Other),
     ]);
