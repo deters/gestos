@@ -9,7 +9,8 @@ use crate::state::{AppState, EditorActionOption};
 use crate::actions::{action_matches, action_needs_parameter};
 use crate::ui::shortcut_recorder::open_shortcut_recorder;
 use crate::ui::gesture_recorder::{
-    drawing_corner, has_drawing, open_gesture_recorder, similar_gesture, warning_box, Drawing, ModifierKeys,
+    drawing_corner, has_drawing, open_gesture_recorder, open_gesture_recorder_with, similar_gesture, warning_box,
+    Drawing, ModifierKeys, RecorderOptions,
 };
 use crate::ui::keyboard_steps::append_steps_rows;
 use gestos::key_steps::{format_steps, parse_steps, KeyStep};
@@ -217,9 +218,118 @@ pub fn open_gesture_editor(state_rc: &Rc<RefCell<AppState>>, gesture: Gesture) {
     open_editor(state_rc, Some(gesture), None, None, &[], None);
 }
 
+/// Whether a gesture with this action has something the user filled in, as a custom shortcut's
+/// keys, a custom action's steps or a command, which only the editor shows. Any other only has
+/// its drawing.
+fn opens_in_editor(option: &EditorActionOption) -> bool {
+    action_needs_parameter(option)
+}
+
+/// Opens a gesture from its row. One the user filled in opens in its editor. Any other only has its
+/// drawing, so "Draw Gesture" opens with it, to draw it again or delete it, as on macOS.
+pub fn open_gesture(state_rc: &Rc<RefCell<AppState>>, gesture: Gesture) {
+    let option = option_for_gesture(&gesture, &state_rc.borrow().action_options);
+    if option.as_ref().map_or(true, opens_in_editor) {
+        open_gesture_editor(state_rc, gesture);
+        return;
+    }
+    let window = crate::ui::main_window::dialog_parent(&state_rc.borrow());
+    let on_set: Rc<dyn Fn(Drawing)> = {
+        let state_set = Rc::downgrade(state_rc);
+        let id = gesture.id.clone();
+        Rc::new(move |drawing| {
+            if let Some(state_rc) = state_set.upgrade() {
+                set_gesture_drawing(&state_rc, &id, drawing);
+            }
+        })
+    };
+    let on_delete: Rc<dyn Fn()> = {
+        let state_delete = Rc::downgrade(state_rc);
+        let id = gesture.id.clone();
+        Rc::new(move || {
+            if let Some(state_rc) = state_delete.upgrade() {
+                delete_gesture(&state_rc, &id);
+            }
+        })
+    };
+    let options = RecorderOptions {
+        initial: Some(Drawing { points: gesture.points.clone(), modifiers: gesture.modifiers }),
+        own_id: Some(gesture.id.clone()),
+        on_delete: Some(on_delete),
+    };
+    open_gesture_recorder_with(&window, state_rc, &gesture.name, &gesture.apps, options, on_set);
+}
+
+/// A gesture's points as the configuration writes them.
+fn raw_movement(points: &[gestos::protractor::Point2D]) -> String {
+    points.iter().map(|p| format!("{},{}", p.x as i32, p.y as i32)).collect::<Vec<_>>().join(" ")
+}
+
+/// Gives a gesture a new drawing, and the keys held as it was drawn.
+fn set_gesture_drawing(state_rc: &Rc<RefCell<AppState>>, id: &str, drawing: Drawing) {
+    let mut state = state_rc.borrow_mut();
+    let Some(gesture) = state.config.gestures.iter_mut().find(|g| g.id == id) else { return };
+    gesture.raw_movement = raw_movement(&drawing.points);
+    gesture.points = drawing.points;
+    gesture.modifiers = drawing.modifiers;
+    let name = gesture.name.clone();
+    if let Err(e) = state.config.save_to_file() {
+        println!("Failed to save config to file: {}", e);
+    }
+    println!("Gesture drawn again: {}", name);
+    reload_daemon(state.dbus_conn.as_ref(), Some(&crate::ui::main_window::dialog_parent(&state)));
+    drop(state);
+    refresh_gesture_list(state_rc, Some(&name));
+}
+
+/// Saves a new gesture as soon as it's drawn, when there's nothing to fill in, as on macOS: its
+/// action and name come from what it was made from.
+fn save_new_gesture(
+    state_rc: &Rc<RefCell<AppState>>,
+    option: &EditorActionOption,
+    keys: Option<&str>,
+    name: &str,
+    apps: Vec<String>,
+    drawing: Drawing,
+) {
+    let action = match (&option.action_type, keys) {
+        (ActionType::Keypress(_), Some(keys)) => ActionType::Keypress(keys.to_string()),
+        (other, _) => other.clone(),
+    };
+    let mut state = state_rc.borrow_mut();
+    let name = unique_gesture_name(name, &state.config.gestures, None);
+    state.config.gestures.push(Gesture {
+        id: generate_unique_id(),
+        name: name.clone(),
+        raw_movement: raw_movement(&drawing.points),
+        points: drawing.points,
+        actions: vec![action],
+        is_custom: true,
+        is_modified: false,
+        is_deleted: false,
+        modifiers: drawing.modifiers,
+        apps,
+    });
+    state.newly_added_gestures.push(name.clone());
+    if let Err(e) = state.config.save_to_file() {
+        println!("Failed to save configuration to file: {}", e);
+    }
+    println!("Gesture added successfully: {}", name);
+    reload_daemon(state.dbus_conn.as_ref(), Some(&crate::ui::main_window::dialog_parent(&state)));
+    // One made from the main page is shown where it's kept, as the search that found its action
+    // may hide it, as the editor does.
+    let made_on_main_page = state.open_category.is_none();
+    drop(state);
+    if made_on_main_page {
+        crate::ui::main_window::show_new_gesture(state_rc, &name);
+    } else {
+        refresh_gesture_list(state_rc, Some(&name));
+    }
+}
+
 /// Deletes a gesture right away, with a toast to bring it back. The focus moves to the gesture
 /// after it in the list, or before it at the end.
-fn delete_gesture(state_rc: &Rc<RefCell<AppState>>, id: &str) {
+pub fn delete_gesture(state_rc: &Rc<RefCell<AppState>>, id: &str) {
     let mut state = state_rc.borrow_mut();
     let Some(pos) = state.config.gestures.iter().position(|g| g.id == id) else {
         return;
@@ -340,7 +450,7 @@ fn draw_new_gesture(
             && g.actions.first().is_some_and(|its| crate::suggestions::same_action(its, &new_action))
     }).cloned();
     if let Some(gesture) = existing {
-        open_gesture_editor(state_rc, gesture);
+        open_gesture(state_rc, gesture);
         return;
     }
     let window = crate::ui::main_window::dialog_parent(&state_rc.borrow());
@@ -353,9 +463,22 @@ fn draw_new_gesture(
     .unwrap_or_else(|| get_default_gesture_name(&action, detail));
     let state_set = Rc::downgrade(state_rc);
     let apps_set = apps.clone();
+    let name_set = name.clone();
+    // The editor only opens for what's left to fill in, as a custom action's steps or a command.
+    // A drawing very like another gesture's is saved too, as "Draw Gesture" said so already.
+    let to_fill_in = match &action.action_type {
+        ActionType::Keyboard(steps) => steps.is_empty(),
+        ActionType::Execute(_) => action.category == 7,
+        ActionType::Keypress(own) => own.is_empty() && keys.as_deref().map_or(true, str::is_empty),
+        _ => false,
+    };
     let on_set: Rc<dyn Fn(Drawing)> = Rc::new(move |drawing| {
         if let Some(state_rc) = state_set.upgrade() {
-            open_editor(&state_rc, None, Some(action.clone()), keys.as_deref(), &apps_set, Some(drawing));
+            if to_fill_in {
+                open_editor(&state_rc, None, Some(action.clone()), keys.as_deref(), &apps_set, Some(drawing));
+            } else {
+                save_new_gesture(&state_rc, &action, keys.as_deref(), &name_set, apps_set.clone(), drawing);
+            }
         }
     });
     open_gesture_recorder(&window, state_rc, &name, &apps, on_set);
@@ -1069,12 +1192,7 @@ fn open_editor(
             return;
         }
 
-        // Convert recorded points back to string coords representation
-        let raw_movement = pts
-            .iter()
-            .map(|p| format!("{},{}", p.x as i32, p.y as i32))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let raw_movement = raw_movement(&pts);
 
         let opt = if let Some(opt) = selected_action_save.borrow().as_ref() {
             opt.clone()

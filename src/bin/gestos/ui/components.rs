@@ -404,6 +404,75 @@ pub fn get_action_human_readable(action: &ActionType) -> String {
         ActionType::ToggleMiddleClickPaste => "Toggle Middle Click Paste".to_string(),
     }
 }
+/// The menu a gesture's row has, as on macOS: "Delete Gesture", which a toast offers to undo. It
+/// opens with the right button, a long press on a touch screen, or Shift+F10 and the Menu key.
+fn add_gesture_menu(row: &gtk::ListBoxRow, id: &str, state_rc: &Rc<RefCell<AppState>>) {
+    let menu = gtk::gio::Menu::new();
+    menu.append(Some("_Delete Gesture"), Some("gesture.delete"));
+    let popover = gtk::PopoverMenu::from_model(Some(&menu));
+    popover.set_parent(row);
+    popover.set_has_arrow(false);
+    popover.set_halign(gtk::Align::Start);
+    // The row's own, as the list is made again when a gesture is deleted.
+    row.connect_destroy({
+        let popover = popover.clone();
+        move |_| popover.unparent()
+    });
+
+    let actions = gtk::gio::SimpleActionGroup::new();
+    let delete = gtk::gio::SimpleAction::new("delete", None);
+    {
+        let state_delete = Rc::downgrade(state_rc);
+        let id = id.to_string();
+        delete.connect_activate(move |_, _| {
+            let Some(state_rc) = state_delete.upgrade() else { return };
+            let id = id.clone();
+            // Once the menu has closed, as deleting makes the list again, with this row.
+            glib::idle_add_local_once(move || crate::ui::editor::delete_gesture(&state_rc, &id));
+        });
+    }
+    actions.add_action(&delete);
+    row.insert_action_group("gesture", Some(&actions));
+
+    let open_at = {
+        let popover = popover.clone();
+        Rc::new(move |x: f64, y: f64| {
+            popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+            popover.popup();
+        })
+    };
+    let click = gtk::GestureClick::new();
+    click.set_button(gdk::BUTTON_SECONDARY);
+    {
+        let open_at = Rc::clone(&open_at);
+        click.connect_pressed(move |click, _, x, y| {
+            click.set_state(gtk::EventSequenceState::Claimed);
+            open_at(x, y);
+        });
+    }
+    row.add_controller(click);
+    let press = gtk::GestureLongPress::new();
+    press.set_touch_only(true);
+    {
+        let open_at = Rc::clone(&open_at);
+        press.connect_pressed(move |press, x, y| {
+            press.set_state(gtk::EventSequenceState::Claimed);
+            open_at(x, y);
+        });
+    }
+    row.add_controller(press);
+    let keys = gtk::ShortcutController::new();
+    let row_weak = row.downgrade();
+    let action = gtk::CallbackAction::new(move |_, _| {
+        if let Some(row) = row_weak.upgrade() {
+            open_at(16.0, f64::from(row.height()) / 2.0);
+        }
+        glib::Propagation::Stop
+    });
+    keys.add_shortcut(gtk::Shortcut::new(gtk::ShortcutTrigger::parse_string("<Shift>F10|Menu"), Some(action)));
+    row.add_controller(keys);
+}
+
 /// A gesture's row: its action, as an action's row shows it, with the gesture's drawing at its end.
 /// With `show_apps`, where it isn't on its app's page, the apps it works in follow its name.
 pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, show_apps: bool) -> gtk::ListBoxRow {
@@ -576,6 +645,7 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, s
     append_trigger(&main_hbox, gesture);
     row.set_child(Some(&main_hbox));
 
+    add_gesture_menu(&row, &gesture.id, state_rc);
     row
 }
 /// Ends an action's row with the gesture that triggers it, where a shortcut's keys would be: the

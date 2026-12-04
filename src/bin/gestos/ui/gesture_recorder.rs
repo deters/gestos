@@ -1,6 +1,7 @@
-//! The window a gesture is drawn in, as GNOME Settings has one to type a shortcut in: before a
-//! new gesture's editor opens, and from the editor to draw it again. The first gesture drawn is the
-//! one kept, and the window closes. Escape leaves the gesture as it was.
+//! The window a gesture is drawn in, as GNOME Settings has one to type a shortcut in: for a new
+//! gesture, from the editor to draw it again, and to draw again a gesture that's only a drawing.
+//! Each drawing shows in place of the one before, and "Set" keeps the one shown. Escape and
+//! "Cancel" leave the gesture as it was.
 
 use gtk::prelude::*;
 use gtk::glib;
@@ -229,14 +230,36 @@ pub fn warning_box() -> (gtk::Box, gtk::Label) {
     (warning, label)
 }
 
+/// What "Draw Gesture" opens with, for a gesture that has a drawing already.
+#[derive(Default)]
+pub struct RecorderOptions {
+    /// The drawing the gesture has, shown until a new one is drawn. Set only keeps a new one.
+    pub initial: Option<Drawing>,
+    /// The gesture drawn again, which a drawing isn't compared with.
+    pub own_id: Option<String>,
+    /// Deletes the gesture drawn again, from a button of its own.
+    pub on_delete: Option<Rc<dyn Fn()>>,
+}
+
 /// Opens the window to draw a gesture in, over `parent`, as GNOME Settings opens one to type a
-/// shortcut in: the first drawing is the one kept, and Escape cancels. `name` is what the gesture
-/// is for, and `apps` the apps it's for.
+/// shortcut in. `name` is what the gesture is for, and `apps` the apps it's for.
 pub fn open_gesture_recorder(
     parent: &gtk::Window,
     state_rc: &Rc<RefCell<AppState>>,
     name: &str,
     apps: &[String],
+    on_set: Rc<dyn Fn(Drawing)>,
+) {
+    open_gesture_recorder_with(parent, state_rc, name, apps, RecorderOptions::default(), on_set);
+}
+
+/// The same, with a drawing to start from, as for a gesture drawn again.
+pub fn open_gesture_recorder_with(
+    parent: &gtk::Window,
+    state_rc: &Rc<RefCell<AppState>>,
+    name: &str,
+    apps: &[String],
+    options: RecorderOptions,
     on_set: Rc<dyn Fn(Drawing)>,
 ) {
     let dialog = gtk::Window::new();
@@ -249,10 +272,23 @@ pub fn open_gesture_recorder(
     crate::ui::components::close_with_keys(&dialog);
 
     let header = gtk::HeaderBar::new();
+    header.set_show_title_buttons(false);
     let title_label = gtk::Label::new(Some("Draw Gesture"));
     title_label.add_css_class("title");
     header.set_title_widget(Some(&title_label));
     dialog.set_titlebar(Some(&header));
+    let cancel_btn = gtk::Button::with_mnemonic("_Cancel");
+    {
+        let dialog = dialog.clone();
+        cancel_btn.connect_clicked(move |_| dialog.destroy());
+    }
+    header.pack_start(&cancel_btn);
+    // Only a drawing made here is set: one the gesture has already is what it is.
+    let set_btn = gtk::Button::with_mnemonic("_Set");
+    set_btn.add_css_class("suggested-action");
+    set_btn.set_sensitive(false);
+    header.pack_end(&set_btn);
+    dialog.set_default_widget(Some(&set_btn));
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 18);
     content.add_css_class("dialog-content");
@@ -272,6 +308,8 @@ pub fn open_gesture_recorder(
     content.append(&prompt);
 
     let canvas = crate::ui::gesture_canvas::GestureCanvas::new();
+    // The drawing shown, which Set keeps: the gesture's own, until one is drawn here.
+    let chosen: Rc<RefCell<Option<Drawing>>> = Rc::new(RefCell::new(options.initial.clone()));
     let points: Rc<RefCell<Vec<Point2D>>> = Rc::default();
     let is_recording = Rc::new(Cell::new(false));
     // Drawn with Gestos's own button, anywhere on screen, rather than in the drawing area.
@@ -288,6 +326,7 @@ pub fn open_gesture_recorder(
     let demo_time = Rc::new(Cell::new(0.0));
     {
         let points = Rc::clone(&points);
+        let chosen = Rc::clone(&chosen);
         let is_recording = Rc::clone(&is_recording);
         let demo_time = Rc::clone(&demo_time);
         canvas.set_draw_func(move |canvas, cr, width, height| {
@@ -296,6 +335,10 @@ pub fn open_gesture_recorder(
                 if has_drawing(&points) {
                     crate::ui::components::draw_gesture_path(cr, &points, width as f64, height as f64, None, true);
                 }
+                return;
+            }
+            if let Some(drawing) = chosen.borrow().as_ref() {
+                crate::ui::components::draw_gesture_path(cr, &drawing.points, width as f64, height as f64, None, true);
                 return;
             }
             #[allow(deprecated)]
@@ -313,9 +356,10 @@ pub fn open_gesture_recorder(
     hint.set_can_target(false);
     {
         let is_recording = Rc::clone(&is_recording);
+        let chosen = Rc::clone(&chosen);
         let hint = hint.clone();
         canvas.add_tick_callback(move |canvas, clock| {
-            let showing_how = !is_recording.get();
+            let showing_how = !is_recording.get() && chosen.borrow().is_none();
             hint.set_visible(showing_how);
             if showing_how {
                 let now = clock.frame_time();
@@ -331,8 +375,32 @@ pub fn open_gesture_recorder(
         });
     }
 
-    let modifier_keys = ModifierKeys::new(Modifiers::default());
+    let modifier_keys = ModifierKeys::new(options.initial.as_ref().map(|d| d.modifiers).unwrap_or_default());
     modifier_keys.light_up_held_keys(&dialog);
+
+    // A drawing close to another gesture's, which could run instead of it.
+    let (similar_box, similar_label) = warning_box();
+    let show_similar: Rc<dyn Fn()> = {
+        let state_rc = Rc::clone(state_rc);
+        let chosen = Rc::clone(&chosen);
+        let apps = apps.to_vec();
+        let own_id = options.own_id.clone();
+        let similar_box = similar_box.clone();
+        Rc::new(move || {
+            let similar = chosen
+                .borrow()
+                .as_ref()
+                .and_then(|drawing| similar_gesture(&state_rc.borrow(), drawing, &apps, own_id.as_deref()));
+            if let Some(name) = &similar {
+                similar_label.set_text(&format!("Very similar to \u{201c}{}\u{201d}", name));
+            }
+            similar_box.set_visible(similar.is_some());
+        })
+    };
+    // Under the drawing once there's one: how to change it.
+    let again_note = gtk::Label::new(Some("Draw again to replace it."));
+    again_note.add_css_class("dim-label");
+    again_note.set_visible(options.initial.is_some());
 
     // The keys held as it's drawn are the ones it needs.
     let start_drawing = {
@@ -349,26 +417,40 @@ pub fn open_gesture_recorder(
             canvas.queue_draw();
         })
     };
-    // A gesture drawn is the one kept, and the window closes. A click that drew nothing isn't one,
-    // and the window waits for one again.
+    // A gesture drawn shows in place of the one before, for Set to keep. A click that drew nothing
+    // isn't one, and the one before stays.
     let finish_drawing = {
         let points = Rc::clone(&points);
+        let chosen = Rc::clone(&chosen);
         let is_recording = Rc::clone(&is_recording);
         let keys = modifier_keys.clone();
         let canvas = canvas.clone();
-        let dialog = dialog.clone();
+        let set_btn = set_btn.clone();
+        let again_note = again_note.clone();
+        let show_similar = Rc::clone(&show_similar);
         Rc::new(move || {
             is_recording.set(false);
             let drawn = std::mem::take(&mut *points.borrow_mut());
             if has_drawing(&drawn) {
-                dialog.destroy();
-                on_set(Drawing { points: drawn, modifiers: keys.get() });
+                *chosen.borrow_mut() = Some(Drawing { points: drawn, modifiers: keys.get() });
+                set_btn.set_sensitive(true);
+                again_note.set_visible(true);
+                show_similar();
             } else {
-                keys.set(Modifiers::default());
-                canvas.queue_draw();
+                keys.set(chosen.borrow().as_ref().map(|d| d.modifiers).unwrap_or_default());
             }
+            canvas.queue_draw();
         })
     };
+    {
+        let chosen = Rc::clone(&chosen);
+        let dialog = dialog.clone();
+        set_btn.connect_clicked(move |_| {
+            let Some(drawing) = chosen.borrow_mut().take() else { return };
+            dialog.destroy();
+            on_set(drawing);
+        });
+    }
 
     // Only the button gestures are drawn with draws here, for when gestures are off and the
     // daemon doesn't record it from the screen.
@@ -521,10 +603,23 @@ pub fn open_gesture_recorder(
     gesture_list.append(&canvas_row);
     content.append(&gesture_list);
 
-    let cancel_note = gtk::Label::new(None);
-    cancel_note.set_markup("Press <b>Esc</b> to cancel.");
-    cancel_note.add_css_class("dim-label");
-    content.append(&cancel_note);
+    content.append(&again_note);
+    content.append(&similar_box);
+    show_similar();
+
+    // It doesn't ask first, as a toast offers to undo it, as in the editor.
+    if let Some(on_delete) = options.on_delete {
+        let delete_btn = gtk::Button::with_mnemonic("_Delete Gesture");
+        delete_btn.add_css_class("destructive-action");
+        delete_btn.set_halign(gtk::Align::Center);
+        delete_btn.set_margin_top(6);
+        let dialog = dialog.clone();
+        delete_btn.connect_clicked(move |_| {
+            dialog.destroy();
+            on_delete();
+        });
+        content.append(&delete_btn);
+    }
 
     dialog.present();
 }

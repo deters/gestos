@@ -25,6 +25,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New actions for Finder: "Copy Path", "Open in Terminal", "New Text File" and "Show or Hide Hidden Files". (macOS)
 - New step "AppleScript" in "Advanced Action": runs an AppleScript. (macOS)
 - A window snapped to a side or a corner of the screen, by macOS or by an app like Rectangle, keeps its place while tiling, and the other windows are tiled beside it. (macOS)
+- New item "Delete Gesture" in the menu of a gesture's row, which opens with the right button, a long press, or the Menu key. A toast offers to bring the gesture back.
 
 ### Changed
 
@@ -42,6 +43,9 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Actions without a gesture now end in an ellipsis, like "Copy…", in place of an arrow. Only rows that open another page, like an app or a category, have an arrow.
 - "Debugging Information" in Settings now copies the report with the button "Copy", to paste in an issue. Before, "Create Report" saved it to a file and opened it in a text editor.
 - The install script now also removes an older copy of Gestos installed from the source in `/usr/local`, which ran in place of the one it installed, and lists the files it removed.
+- "Draw Gesture" now stays open after a gesture is drawn, and shows it. Drawing again replaces it, "Set" keeps the one shown, and "Cancel" leaves the gesture as it was. It also says when a drawing is very similar to another gesture's.
+- A gesture that only has a drawing, like one for a standard shortcut, now opens "Draw Gesture" with its drawing, to draw it again or delete it. A gesture with keys, steps or a command of its own still opens in the editor.
+- A new gesture is now saved as soon as its drawing is set. The editor only opens when something is left to fill in, like a custom action's steps or a command.
 
 ### Removed
 

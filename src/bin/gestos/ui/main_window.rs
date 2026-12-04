@@ -15,7 +15,7 @@ use crate::suggestions::{
     Category, Suggestion,
 };
 use crate::ui::components::get_action_category_icon;
-use crate::ui::editor::{open_gesture_editor, open_gesture_editor_for_action};
+use crate::ui::editor::{open_gesture, open_gesture_editor_for_action};
 use crate::ui::settings::open_settings_window;
 use crate::ui::components::create_gesture_row;
 use crate::ui::gesture_status::GestureStatus;
@@ -552,7 +552,7 @@ fn open_entry(state_rc: &Rc<RefCell<AppState>>, entry: Entry) {
         Entry::Gesture(id) => {
             let gesture = state_rc.borrow().config.gestures.iter().find(|g| g.id == id).cloned();
             if let Some(gesture) = gesture {
-                open_gesture_editor(state_rc, gesture);
+                open_gesture(state_rc, gesture);
             }
         }
         Entry::Action(option) => open_gesture_editor_for_action(state_rc, option),
@@ -1081,7 +1081,7 @@ fn show_gestures(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&str>) ->
                     state_rc.borrow().config.gestures.iter().find(|g| &g.id == id).cloned()
                 });
                 if let Some(gesture) = gesture {
-                    open_gesture_editor(&state_rc, gesture);
+                    open_gesture(&state_rc, gesture);
                 }
             });
             state.gesture_groups.append(&list);
@@ -1518,7 +1518,7 @@ pub fn build_ui(app: &gtk::Application) {
             if idx >= 0 && (idx as usize) < visible_gestures.len() {
                 let gesture = visible_gestures[idx as usize].clone();
                 drop(state_borrow);
-                open_gesture_editor(&state_clone3, gesture);
+                open_gesture(&state_clone3, gesture);
             }
         });
 
