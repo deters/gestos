@@ -80,6 +80,7 @@ pub fn press(combo_text: &str) -> Result<(), String> {
         key_event(modifier.key_code(), true, flags);
     }
     if let Some(key) = combo.key {
+        let flags = flags | keycodes::key_flags(key);
         key_event(key, true, flags);
         key_event(key, false, flags);
     }
@@ -98,6 +99,32 @@ fn key_event(key: u16, down: bool, flags: u64) {
         }
         post(event);
     }
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    /// Private, as macOS has no public way to show Mission Control and the like: what the Dock is
+    /// told by the keys that show them.
+    fn CoreDockSendNotification(notification: *const c_void, unknown: i32);
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFStringCreateWithCString(alloc: *const c_void, text: *const std::ffi::c_char, encoding: u32) -> *const c_void;
+}
+
+/// Has the Dock show Mission Control, an app's windows, the desktop, or Launchpad.
+fn dock(notification: &str) -> Result<(), String> {
+    let name = std::ffi::CString::new(notification).map_err(|e| e.to_string())?;
+    unsafe {
+        let name = CFStringCreateWithCString(ptr::null(), name.as_ptr(), 0x0800_0100);
+        if name.is_null() {
+            return Err("The Dock couldn't be told".to_string());
+        }
+        CoreDockSendNotification(name, 0);
+        CFRelease(name);
+    }
+    Ok(())
 }
 
 /// Types text, whatever the keyboard layout, as each character is sent as itself.
@@ -517,10 +544,11 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
         // Mission Control's own shortcuts, as macOS sets them.
         ActionType::WorkspaceLeft => press("Control+Left"),
         ActionType::WorkspaceRight => press("Control+Right"),
-        ActionType::WorkspaceUp | ActionType::ShowOverview => press("Control+Up"),
-        ActionType::WorkspaceDown => press("Control+Down"),
-        ActionType::ShowDesktop => press("F11"),
-        ActionType::ShowAppGrid => open_app("com.apple.launchpad.launcher"),
+        // Asked of the Dock, which shows them, as their shortcuts can be changed or turned off.
+        ActionType::WorkspaceUp | ActionType::ShowOverview => dock("com.apple.expose.awake"),
+        ActionType::WorkspaceDown => dock("com.apple.expose.front.awake"),
+        ActionType::ShowDesktop => dock("com.apple.showdesktop.awake"),
+        ActionType::ShowAppGrid => dock("com.apple.launchpad.toggle"),
         ActionType::LockScreen => press("Control+Super+Q"),
         ActionType::Logout => press("Shift+Super+Q"),
         ActionType::Search => press("Super+Space"),

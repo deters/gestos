@@ -208,6 +208,21 @@ pub fn parse_combo(text: &str) -> Result<Combo, String> {
     Ok(combo)
 }
 
+/// The flags a Mac keyboard sends with a key besides the modifiers held: the arrow keys come as
+/// the keypad's and the function key's, and the function keys, Home, End, Page Up, Page Down and
+/// forward delete as the function key's. macOS's own shortcuts, as Mission Control's Control+arrow,
+/// only answer keys sent so.
+pub fn key_flags(key: u16) -> u64 {
+    const NUMERIC_PAD: u64 = 0x20_0000;
+    const SECONDARY_FN: u64 = 0x80_0000;
+    match key {
+        0x7B..=0x7E => NUMERIC_PAD | SECONDARY_FN,
+        0x7A | 0x78 | 0x63 | 0x76 | 0x60 | 0x61 | 0x62 | 0x64 | 0x65 | 0x6D | 0x67 | 0x6F => SECONDARY_FN,
+        0x73 | 0x77 | 0x74 | 0x79 | 0x75 | 0x72 => SECONDARY_FN,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +233,10 @@ mod tests {
         assert_eq!(key_code("1"), Some(0x12));
         assert_eq!(key_code("Return"), Some(0x24));
         assert_eq!(key_code("F12"), Some(0x6F));
+        assert_eq!(key_flags(key_code("Left").unwrap()), 0xA0_0000);
+        assert_eq!(key_flags(key_code("F11").unwrap()), 0x80_0000);
+        assert_eq!(key_flags(key_code("Page_Up").unwrap()), 0x80_0000);
+        assert_eq!(key_flags(key_code("A").unwrap()), 0);
         assert_eq!(key_code("bracketleft"), Some(0x21));
         assert_eq!(key_code("Banana"), None);
         assert_eq!(key_code("F21"), None);
