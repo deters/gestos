@@ -170,6 +170,11 @@ impl Tiler {
     }
 
     /// Whether any Space is tiled, which windows changing then matters to.
+    /// The processes of the windows tiled or set aside, which must be watched for them to close.
+    pub fn watched_pids(&self) -> impl Iterator<Item = i32> + '_ {
+        self.windows.values().map(|w| &w.element).chain(self.apart.iter().map(|(_, a)| &a.element)).map(|w| w.pid())
+    }
+
     pub fn any(&self) -> bool {
         !self.tiled.is_empty()
     }

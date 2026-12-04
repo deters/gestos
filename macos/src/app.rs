@@ -1042,9 +1042,11 @@ fn arrange(tiles: &mut Tiles) {
 fn after_arrange(tiles: &mut Tiles) {
     for (id, element) in tiles.tiler.tiled_windows() {
         let Some(element) = element.ax() else { continue };
-        if tiles.watched.insert(id) {
+        // Only once its app is watched, or it would never be.
+        if !tiles.watched.contains(&id) {
             if let Some(observer) = tiles.observers.get(&element.pid()) {
                 observer.watch_window(element);
+                tiles.watched.insert(id);
             }
         }
     }
@@ -1087,13 +1089,16 @@ fn sync_observers(tiles: &mut Tiles) {
     if !TRUSTED.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    let running: HashSet<i32> = NSWorkspace::sharedWorkspace()
+    let mut running: HashSet<i32> = NSWorkspace::sharedWorkspace()
         .runningApplications()
         .iter()
         .filter(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
         .map(|app| app.processIdentifier())
         .filter(|pid| *pid != std::process::id() as i32)
         .collect();
+    // Windows of processes that aren't apps of their own, as About This Mac's, are tiled too, so
+    // they're watched as well, or closing one wouldn't give its room back.
+    running.extend(tiles.tiler.watched_pids().filter(|pid| *pid != std::process::id() as i32));
     tiles.observers.retain(|pid, _| running.contains(pid));
     let mut started = false;
     for pid in running {
