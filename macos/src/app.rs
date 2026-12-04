@@ -287,9 +287,41 @@ fn screen_areas() -> Vec<Rect> {
 /// Reads the screens' room for windows again, on the main thread, for tiling to use.
 fn refresh_areas() {
     let areas = screen_areas();
-    if let Ok(mut kept) = AREAS.lock() {
-        *kept = areas;
+    let changed = match AREAS.lock() {
+        Ok(mut kept) => {
+            let changed = !kept.is_empty() && *kept != areas;
+            *kept = areas;
+            changed
+        }
+        Err(_) => false,
+    };
+    if changed {
+        screens_changed();
     }
+}
+
+/// How long macOS gets to move windows to the screens there are now, before they're tiled again.
+/// Longer than the extension's `MONITORS_SETTLE_MS`, as apps move their own windows here.
+const SCREENS_SETTLE: f64 = 1.0;
+
+/// Tiles again once the screens have stopped changing, as a display plugged in changes them
+/// several times.
+fn screens_changed() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CHANGES: AtomicU64 = AtomicU64::new(0);
+    let change = CHANGES.fetch_add(1, Ordering::Relaxed) + 1;
+    on_tiles(move || {
+        after(SCREENS_SETTLE, move || {
+            if CHANGES.load(Ordering::Relaxed) != change {
+                return;
+            }
+            println!("gestos: The screens changed; tiling them again.");
+            with_tiles(|tiles| {
+                tiles.tiler.screens_changed(&screen_areas());
+                after_arrange(tiles);
+            });
+        });
+    });
 }
 
 fn open_file(path: &std::path::Path) {

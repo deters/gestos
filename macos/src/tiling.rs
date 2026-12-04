@@ -342,6 +342,36 @@ impl Tiler {
         }
     }
 
+    /// The screens changed: a display was plugged in or out, or the Dock or the menu bar take
+    /// other room. A window macOS moved off a display that's gone is tiled where macOS put it, at
+    /// its own size as far as the screen holds it, as GNOME does once the Shell has moved them.
+    pub fn screens_changed(&mut self, areas: &[Rect]) {
+        let on_a_screen = |rect: Rect| {
+            let (x, y) = rect.center();
+            areas.iter().any(|area| area.contains(x, y))
+        };
+        for (id, window) in self.windows.iter_mut() {
+            if on_a_screen(window.original) {
+                continue;
+            }
+            let Some(frame) = window.element.frame() else { continue };
+            let Some(area) = area_of(frame, areas) else { continue };
+            println!("gestos: Window {id} is on another screen now, as its screen is gone.");
+            window.original =
+                Rect::new(frame.x, frame.y, window.original.width.min(area.width), window.original.height.min(area.height));
+        }
+        // One minimized for room comes back on the main screen.
+        for (_, apart) in self.apart.iter_mut() {
+            if on_a_screen(apart.original) {
+                continue;
+            }
+            let Some(area) = areas.first() else { continue };
+            apart.original =
+                Rect::new(area.x, area.y, apart.original.width.min(area.width), apart.original.height.min(area.height));
+        }
+        self.arrange(areas);
+    }
+
     /// Puts each tiled window where `tile.js` says, screen by screen. While one is dragged, it's
     /// left where it is and the others make room for it.
     pub fn arrange(&mut self, areas: &[Rect]) {
