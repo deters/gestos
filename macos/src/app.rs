@@ -408,6 +408,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
         crate::trackpad::set_moving(settings.move_windows_with_four_fingers);
         let trackpads = crate::trackpad::start();
         println!("gestos: Trackpads that can draw gestures: {trackpads}.");
+        crate::trackpad::watch_devices(|| read_trackpads_again("The trackpads changed", 1.0));
         if state.trusted {
             on_tiles(|| with_tiles(|tiles| {
                 sync_observers(tiles);
@@ -1251,6 +1252,21 @@ fn set_locked(locked: bool) {
     });
 }
 
+/// Reads the trackpads again after a while, once they're ready: after the Mac wakes, as the ones
+/// read before don't report fingers anymore, or once one is connected or taken away. Only the last
+/// of several asked close together.
+fn read_trackpads_again(why: &'static str, wait: f64) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    let asked = ASKED.fetch_add(1, Ordering::Relaxed) + 1;
+    after(wait, move || {
+        if ASKED.load(Ordering::Relaxed) == asked {
+            let trackpads = crate::trackpad::start();
+            println!("gestos: {why}; trackpads that can draw gestures: {trackpads}.");
+        }
+    });
+}
+
 /// Apps starting and quitting, and Spaces changing.
 fn watch_workspace() -> Vec<Retained<AnyObject>> {
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
@@ -1277,12 +1293,7 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
         });
         // The trackpads stop reporting fingers as the Mac sleeps, so they're read again once it
         // woke, when they're ready.
-        observe(objc2_app_kit::NSWorkspaceDidWakeNotification, || {
-            after(2.0, || {
-                let trackpads = crate::trackpad::start();
-                println!("gestos: The Mac woke; trackpads that can draw gestures: {trackpads}.");
-            });
-        });
+        observe(objc2_app_kit::NSWorkspaceDidWakeNotification, || read_trackpads_again("The Mac woke", 2.0));
         // Another user's session coming to the front, and back.
         observe(objc2_app_kit::NSWorkspaceSessionDidResignActiveNotification, || set_locked(true));
         observe(objc2_app_kit::NSWorkspaceSessionDidBecomeActiveNotification, || {

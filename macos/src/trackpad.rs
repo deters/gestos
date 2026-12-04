@@ -333,6 +333,89 @@ pub fn moved() {
     MOVE_PENDING.store(false, Ordering::Relaxed);
 }
 
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IONotificationPortCreate(main_port: u32) -> *mut c_void;
+    fn IONotificationPortGetRunLoopSource(port: *mut c_void) -> *const c_void;
+    fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+    fn IOServiceAddMatchingNotification(
+        port: *mut c_void,
+        kind: *const c_char,
+        matching: *mut c_void,
+        callback: extern "C" fn(*mut c_void, u32),
+        context: *mut c_void,
+        iterator: *mut u32,
+    ) -> i32;
+    fn IOIteratorNext(iterator: u32) -> u32;
+    fn IOObjectRelease(object: u32) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFRunLoopGetMain() -> *const c_void;
+    fn CFRunLoopAddSource(run_loop: *const c_void, source: *const c_void, mode: *const c_void);
+    static kCFRunLoopDefaultMode: *const c_void;
+}
+
+/// What to call when a trackpad is connected or taken away.
+static ON_CHANGE: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+extern "C" fn devices_changed(_context: *mut c_void, iterator: u32) {
+    // Every device must be taken, or macOS doesn't say about the next ones.
+    if drain(iterator) {
+        if let Some(changed) = ON_CHANGE.get() {
+            changed();
+        }
+    }
+}
+
+/// Takes the devices an iterator has. Returns whether there were any.
+fn drain(iterator: u32) -> bool {
+    let mut any = false;
+    loop {
+        let device = unsafe { IOIteratorNext(iterator) };
+        if device == 0 {
+            return any;
+        }
+        any = true;
+        unsafe { IOObjectRelease(device) };
+    }
+}
+
+/// Calls `changed` on the main thread whenever a trackpad is connected or taken away, as a
+/// Bluetooth one is: only the ones there are as Gestos starts are read otherwise.
+pub fn watch_devices(changed: fn()) {
+    let _ = ON_CHANGE.set(changed);
+    unsafe {
+        let port = IONotificationPortCreate(0);
+        if port.is_null() {
+            eprintln!("gestos: Trackpads connected later can't be watched for.");
+            return;
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port), kCFRunLoopDefaultMode);
+        for kind in ["IOServiceFirstMatch", "IOServiceTerminate"] {
+            let kind = CString::new(kind).unwrap_or_default();
+            let class = CString::new("AppleMultitouchDevice").unwrap_or_default();
+            let mut iterator = 0u32;
+            let result = IOServiceAddMatchingNotification(
+                port,
+                kind.as_ptr(),
+                IOServiceMatching(class.as_ptr()),
+                devices_changed,
+                ptr::null_mut(),
+                &mut iterator,
+            );
+            if result != 0 {
+                eprintln!("gestos: Trackpads connected later can't be watched for ({result}).");
+                continue;
+            }
+            // The ones there already are read: these only arm the notification.
+            drain(iterator);
+        }
+        // The port is kept for as long as Gestos runs.
+    }
+}
+
 /// The trackpads read now, as addresses, for them to be stopped when they're read again.
 static DEVICES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
