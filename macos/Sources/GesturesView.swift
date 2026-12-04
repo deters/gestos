@@ -246,12 +246,10 @@ final class GesturesWindowModel: ObservableObject {
     }
 
     /// A new gesture's drawing is set: it's saved at once, unless something is left to fill in,
-    /// as an advanced action's steps or a command, or it's very like another gesture, which the
-    /// editor says. Then the editor opens, as it does on Linux.
+    /// as an advanced action's steps or a command. Then the editor opens, as it does on Linux. One
+    /// very like another gesture is saved too, as "Draw Gesture" said so before it was set.
     func drawn(_ draft: Draft) {
-        let similar = encoded(Similar(points: draft.points, except: nil, held: draft.held, apps: draft.apps))
-            .withCString { taken(gestos_similar_gesture($0)) }
-        guard draft.id == nil, draft.info?.missing == nil, similar == nil else {
+        guard draft.id == nil, draft.info?.missing == nil else {
             flow = .editor(draft)
             return
         }
