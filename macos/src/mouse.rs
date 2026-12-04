@@ -194,6 +194,17 @@ pub fn modifiers_of(flags: u64) -> Modifiers {
     }
 }
 
+/// A scroll's fields for how far it goes, vertically and horizontally: in lines, in points, and
+/// in lines as fixed-point numbers.
+const SCROLL_DELTAS: [u32; 6] = [11, 12, 96, 97, 93, 94];
+
+/// Makes a scroll go nowhere, keeping its phase, so apps still see it begin and end.
+fn stand_still(event: CGEventRef) {
+    for field in SCROLL_DELTAS {
+        unsafe { CGEventSetIntegerValueField(event, field, 0) };
+    }
+}
+
 /// Sends the click on, as the app under the pointer would have had it without Gestos.
 fn send_click(button: i64, at: CGPoint, flags: u64) {
     let (down, _, up) = events_of(button);
@@ -222,10 +233,15 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
     if unsafe { CGEventGetIntegerValueField(event, SOURCE_USER_DATA) } == OWN_EVENT {
         return event;
     }
-    // The scrolling fingers make while they draw on the trackpad goes nowhere.
+    // The scrolling fingers make while they draw on the trackpad goes nowhere: it's passed on
+    // without moving anything, not dropped, as macOS waits for a scroll it saw begin to end, and
+    // takes no clicks meanwhile.
     if kind == SCROLL_WHEEL {
         let sliding = unsafe { CGEventGetIntegerValueField(event, SCROLL_MOMENTUM_PHASE) } != 0;
-        return if crate::trackpad::holds_scroll(sliding) { ptr::null_mut() } else { event };
+        if crate::trackpad::holds_scroll(sliding) {
+            stand_still(event);
+        }
+        return event;
     }
     let Ok(mut tap) = TAP.lock() else { return event };
     let at = unsafe { CGEventGetLocation(event) };
