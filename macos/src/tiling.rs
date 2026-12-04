@@ -608,6 +608,11 @@ impl Tiler {
     /// A window was minimized. One the user minimized leaves the tiles until it's shown again.
     pub fn window_minimized(&mut self, element: &Win) -> bool {
         let Some(id) = self.id_of(element) else { return false };
+        // macOS tells late: one Gestos minimized for room and has shown again since isn't
+        // minimized anymore, and that isn't the user minimizing it.
+        if !element.is_minimized() {
+            return false;
+        }
         let Some(window) = self.leave(id) else { return false };
         println!("gestos: Window {id} was minimized, and leaves the tiles until it's back.");
         self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::Minimized, minimum: window.minimum }));
@@ -619,6 +624,10 @@ impl Tiler {
     pub fn window_shown(&mut self, element: &Win) -> bool {
         let Some(id) = self.id_of(element) else { return false };
         if self.windows.contains_key(&id) {
+            return false;
+        }
+        // Told late about one Gestos showed for a moment, and minimized for room again since.
+        if element.is_minimized() {
             return false;
         }
         let Some(index) = self.apart.iter().position(|(apart, _)| *apart == id) else { return false };
