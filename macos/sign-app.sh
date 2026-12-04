@@ -1,6 +1,6 @@
 #!/bin/sh
-# Signs the Gestos.app compile-app.sh put in macos/target/staging, and puts it in place of
-# macos/target/Gestos.app, opening it again if it was running.
+# Signs the Gestos.app compile-app.sh put in macos/target/staging.noindex, and puts it in place
+# of macos/target/Gestos.app, opening it again if it was running.
 #
 # Usage: macos/sign-app.sh [identity]
 #   identity  the signing identity, or - to sign it ad hoc, as a release is. "Gestos Local
@@ -10,7 +10,7 @@ set -e
 cd "$(dirname "$0")"
 identity=${1:-Gestos Local Signing}
 app=target/Gestos.app
-built=target/staging/Gestos.app
+built=target/staging.noindex/Gestos.app
 if [ ! -d "$built" ]; then
     echo "There's no app in $built to sign; compile-app.sh compiles it." >&2
     exit 1
@@ -24,7 +24,7 @@ codesign --verify --strict "$built"
 
 # A Gestos running from the app quits before the app is replaced, and is waited for. So does one
 # opened from the compiled one, as Spotlight can find that too.
-running=$(pgrep -f "$PWD/target/(staging/)?Gestos.app/Contents/MacOS/gestos" || true)
+running=$(pgrep -f "$PWD/target/(staging(.noindex)?/)?Gestos.app/Contents/MacOS/gestos" || true)
 if [ -n "$running" ]; then
     osascript -e 'quit app id "io.github.deters.Gestos"' >/dev/null 2>&1 || true
     tries=0

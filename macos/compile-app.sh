@@ -1,6 +1,6 @@
 #!/bin/sh
-# Compiles Gestos.app into macos/target/staging, unsigned. sign-app.sh signs it and puts it in
-# place; build-app.sh does both.
+# Compiles Gestos.app into macos/target/staging.noindex, unsigned. sign-app.sh signs it and puts
+# it in place; build-app.sh does both.
 #
 # Usage: macos/compile-app.sh [version]
 #   version   what Gestos shows as its version, like "9.2.0 beta 3". The crate's when left out.
@@ -12,7 +12,8 @@ version=${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}
 archs=${ARCHS:-$(uname -m)}
 # Put together apart, as a Gestos running from the app loses its permissions once the app is
 # replaced: macOS then refuses the events it sends, and a gesture under way never ends.
-built=target/staging/Gestos.app
+# Spotlight leaves out a folder named .noindex, so it doesn't offer this unsigned copy to open.
+built=target/staging.noindex/Gestos.app
 
 # Homebrew's Rust is built for macOS 14, so that's the oldest Gestos runs on.
 export MACOSX_DEPLOYMENT_TARGET=14.0
