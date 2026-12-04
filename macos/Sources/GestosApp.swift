@@ -324,30 +324,52 @@ enum AppUpdates {
     /// How long the program must stay unchanged before the new one is run, as an update writes
     /// many files.
     private static let settle: TimeInterval = 3
-    private static var timer: DispatchSourceTimer?
+    private static let queue = DispatchQueue(label: "app updates", qos: .utility)
+    private static var stream: FSEventStreamRef?
+    private static var started: FileIdentity?
+    private static var pending: DispatchWorkItem?
 
+    /// Watches the app's folder with FSEvents, which tells about files changing as they change,
+    /// as the Linux daemon watches its program with GIO. The folder holding the app, as an update
+    /// can replace the whole app.
     static func restartWhenReplaced() {
         guard let program = Bundle.main.executableURL?.path else { return }
-        let started = identity(of: program)
-        var changed: (identity: FileIdentity?, at: Date)?
-        // On a queue of its own, as the main thread may be busy.
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "app updates", qos: .utility))
-        timer.schedule(deadline: .now() + 1, repeating: 1)
-        timer.setEventHandler {
-            let now = identity(of: program)
-            guard now != started else { changed = nil; return }
-            if changed?.identity != now {
-                changed = (now, Date())
-                return
+        started = identity(of: program)
+        let folder = Bundle.main.bundleURL.deletingLastPathComponent().path
+        var context = FSEventStreamContext()
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes)
+        guard let stream = FSEventStreamCreate(nil, { _, _, count, paths, _, _ in
+            let paths = unsafeBitCast(paths, to: NSArray.self)
+            let app = Bundle.main.bundleURL.path
+            if (0..<count).contains(where: { (paths[$0] as? String)?.hasPrefix(app) == true }) {
+                AppUpdates.changed()
             }
-            // Only once there's a whole program there again to run.
-            guard let since = changed?.at, Date().timeIntervalSince(since) >= settle,
+        }, &context, [folder] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, flags) else {
+            print("gestos: Gestos can't watch for updates, so it won't restart after one.")
+            return
+        }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        FSEventStreamStart(stream)
+        self.stream = stream
+    }
+
+    /// Each change puts off restarting, until the program has stayed the same for a while.
+    private static func changed() {
+        pending?.cancel()
+        let check = DispatchWorkItem {
+            guard let program = Bundle.main.executableURL?.path, identity(of: program) != started,
+                  // Only once there's a whole program there again to run.
                   FileManager.default.isExecutableFile(atPath: program) else { return }
-            self.timer?.cancel()
+            if let stream {
+                FSEventStreamStop(stream)
+                FSEventStreamInvalidate(stream)
+                FSEventStreamRelease(stream)
+                self.stream = nil
+            }
             DispatchQueue.main.async(execute: restart)
         }
-        self.timer = timer
-        timer.resume()
+        pending = check
+        queue.asyncAfter(deadline: .now() + settle, execute: check)
     }
 
     private struct FileIdentity: Equatable {
