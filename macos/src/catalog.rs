@@ -270,6 +270,11 @@ pub fn options() -> Vec<ActionOption> {
         option(Execute(Default::default()), "Run Command in Shell", Advanced),
         option(Abort, "Abort Gesture", Other),
     ]);
+    // macOS's own actions, as GNOME's are offered on Linux.
+    for (key, category) in crate::mac_actions::OFFERED {
+        let name = crate::config::mac_action_name(key).unwrap_or(key);
+        options.push(option(Mac(key.to_string()), name, *category));
+    }
     // The action templates that come with Gestos and the user's own, under Advanced, as on Linux.
     // Those for some apps are on those apps' pages instead.
     for template in crate::action_templates::load().into_iter().filter(|template| template.apps.is_empty()) {

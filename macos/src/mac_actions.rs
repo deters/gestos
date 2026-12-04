@@ -1,0 +1,231 @@
+//! macOS's own actions, the `mac` ones, as GNOME's are the `gnome` ones on Linux: placing the
+//! window in front, the display and the Mac's power, its brightness, and its microphone.
+
+use crate::layout::Rect;
+use crate::windows;
+use objc2_app_kit::NSWorkspace;
+use objc2_foundation::{NSString, NSURL};
+use std::ffi::{c_char, c_void, CString};
+
+/// The `mac` actions offered, by key, with the category each is under, as Linux files GNOME's.
+pub const OFFERED: &[(&str, crate::catalog::Category)] = {
+    use crate::catalog::Category::*;
+    &[
+        ("center-window", Windows),
+        ("left-half", Windows),
+        ("right-half", Windows),
+        ("top-half", Windows),
+        ("bottom-half", Windows),
+        ("next-display", Navigation),
+        ("screenshot-options", Screenshots),
+        ("toggle-microphone", SoundAndMedia),
+        ("brightness-up", System),
+        ("brightness-down", System),
+        ("keyboard-brightness-up", System),
+        ("keyboard-brightness-down", System),
+        ("sleep-display", System),
+        ("screen-saver", System),
+        ("sleep", System),
+    ]
+};
+
+// The media keys' codes for the brightness of the screen and of the keyboard.
+const BRIGHTNESS_UP: i64 = 2;
+const BRIGHTNESS_DOWN: i64 = 3;
+const KEYBOARD_BRIGHTNESS_UP: i64 = 21;
+const KEYBOARD_BRIGHTNESS_DOWN: i64 = 22;
+
+pub fn run(key: &str) -> Result<(), String> {
+    match key {
+        "center-window" => place(|frame, area, _| {
+            let (width, height) = (frame.width.min(area.width), frame.height.min(area.height));
+            Rect::new(area.x + (area.width - width) / 2.0, area.y + (area.height - height) / 2.0, width, height)
+        }),
+        // Exactly half the screen's room, which tiling takes as snapped, as one snapped by macOS.
+        "left-half" => place(|_, area, _| Rect::new(area.x, area.y, area.width / 2.0, area.height)),
+        "right-half" => place(|_, area, _| Rect::new(area.x + area.width / 2.0, area.y, area.width / 2.0, area.height)),
+        "top-half" => place(|_, area, _| Rect::new(area.x, area.y, area.width, area.height / 2.0)),
+        "bottom-half" => place(|_, area, _| Rect::new(area.x, area.y + area.height / 2.0, area.width, area.height / 2.0)),
+        "next-display" => place(|frame, area, areas| on_next_display(frame, area, areas)),
+        "screenshot-options" => open("/System/Applications/Utilities/Screenshot.app"),
+        "screen-saver" => open("/System/Library/CoreServices/ScreenSaverEngine.app"),
+        "brightness-up" => Ok(crate::actions::media_key(BRIGHTNESS_UP)),
+        "brightness-down" => Ok(crate::actions::media_key(BRIGHTNESS_DOWN)),
+        "keyboard-brightness-up" => Ok(crate::actions::media_key(KEYBOARD_BRIGHTNESS_UP)),
+        "keyboard-brightness-down" => Ok(crate::actions::media_key(KEYBOARD_BRIGHTNESS_DOWN)),
+        "toggle-microphone" => toggle_microphone(),
+        "sleep-display" => sleep_display(),
+        "sleep" => sleep(),
+        _ => Err(format!("\"{key}\" isn't one of macOS's actions")),
+    }
+}
+
+/// Moves and sizes the window in front, from where it is, its screen's room, and every screen's.
+fn place(to: impl FnOnce(Rect, Rect, &[Rect]) -> Rect) -> Result<(), String> {
+    let window = windows::focused_window().ok_or("No window has focus")?;
+    let frame = window.frame().ok_or("The window has no place on the screen")?;
+    let areas = crate::app::screen_areas();
+    let area = crate::tiling::area_of(frame, &areas).ok_or("There's no screen")?;
+    if window.set_frame(to(frame, area, &areas)) {
+        Ok(())
+    } else {
+        Err("The window can't be moved".to_string())
+    }
+}
+
+/// The same place and size on the next screen, in proportion, as far as that screen holds it.
+fn on_next_display(frame: Rect, area: Rect, areas: &[Rect]) -> Rect {
+    let index = areas.iter().position(|a| *a == area).unwrap_or(0);
+    let next = areas[(index + 1) % areas.len()];
+    let (width, height) = (frame.width.min(next.width), frame.height.min(next.height));
+    let x = next.x + (frame.x - area.x) / area.width.max(1.0) * next.width;
+    let y = next.y + (frame.y - area.y) / area.height.max(1.0) * next.height;
+    Rect::new(x.min(next.x + next.width - width), y.min(next.y + next.height - height), width, height)
+}
+
+fn open(path: &str) -> Result<(), String> {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+    if NSWorkspace::sharedWorkspace().openURL(&url) {
+        Ok(())
+    } else {
+        Err(format!("{path} didn't open"))
+    }
+}
+
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+    fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
+    fn IORegistryEntrySetCFProperty(entry: u32, name: *const c_void, value: *const c_void) -> i32;
+    fn IOObjectRelease(object: u32) -> i32;
+    fn IOPMFindPowerManagement(main_port: u32) -> u32;
+    fn IOPMSleepSystem(connection: u32) -> i32;
+    fn IOServiceClose(connection: u32) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFStringCreateWithCString(alloc: *const c_void, text: *const c_char, encoding: u32) -> *const c_void;
+    fn CFRelease(cf: *const c_void);
+    static kCFBooleanTrue: *const c_void;
+}
+
+/// Turns the displays off, as their own timer does, until the mouse or a key wakes them.
+fn sleep_display() -> Result<(), String> {
+    let class = CString::new("IODisplayWrangler").unwrap_or_default();
+    let name = CString::new("IORequestIdle").unwrap_or_default();
+    unsafe {
+        let wrangler = IOServiceGetMatchingService(0, IOServiceMatching(class.as_ptr()));
+        if wrangler == 0 {
+            return Err("The display can't be turned off here".to_string());
+        }
+        let key = CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), 0x0800_0100);
+        let result = IORegistryEntrySetCFProperty(wrangler, key, kCFBooleanTrue);
+        CFRelease(key);
+        IOObjectRelease(wrangler);
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(format!("macOS didn't turn the display off ({result:#x})"))
+        }
+    }
+}
+
+/// Puts the Mac to sleep, as Sleep in the Apple menu does.
+fn sleep() -> Result<(), String> {
+    unsafe {
+        let power = IOPMFindPowerManagement(0);
+        if power == 0 {
+            return Err("macOS didn't let Gestos put the Mac to sleep".to_string());
+        }
+        let result = IOPMSleepSystem(power);
+        IOServiceClose(power);
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(format!("macOS didn't put the Mac to sleep ({result:#x})"))
+        }
+    }
+}
+
+#[repr(C)]
+struct AudioAddress {
+    selector: u32,
+    scope: u32,
+    element: u32,
+}
+
+#[link(name = "CoreAudio", kind = "framework")]
+extern "C" {
+    fn AudioObjectGetPropertyData(
+        object: u32,
+        address: *const AudioAddress,
+        qualifier_size: u32,
+        qualifier: *const c_void,
+        size: *mut u32,
+        data: *mut c_void,
+    ) -> i32;
+    fn AudioObjectSetPropertyData(
+        object: u32,
+        address: *const AudioAddress,
+        qualifier_size: u32,
+        qualifier: *const c_void,
+        size: u32,
+        data: *const c_void,
+    ) -> i32;
+}
+
+const fn four(code: &[u8; 4]) -> u32 {
+    u32::from_be_bytes(*code)
+}
+
+/// Mutes the microphone in use, or turns it back on, as GNOME's "mic-mute" does.
+fn toggle_microphone() -> Result<(), String> {
+    const SYSTEM: u32 = 1;
+    let default_input = AudioAddress { selector: four(b"dIn "), scope: four(b"glob"), element: 0 };
+    let mut device: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let found = unsafe {
+        AudioObjectGetPropertyData(SYSTEM, &default_input, 0, std::ptr::null(), &mut size, &mut device as *mut u32 as *mut c_void)
+    };
+    if found != 0 || device == 0 {
+        return Err("There's no microphone".to_string());
+    }
+    let mute = AudioAddress { selector: four(b"mute"), scope: four(b"inpt"), element: 0 };
+    let mut muted: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    if unsafe { AudioObjectGetPropertyData(device, &mute, 0, std::ptr::null(), &mut size, &mut muted as *mut u32 as *mut c_void) } != 0 {
+        return Err("The microphone in use can't be muted".to_string());
+    }
+    let now: u32 = if muted == 0 { 1 } else { 0 };
+    let set = unsafe {
+        AudioObjectSetPropertyData(device, &mute, 0, std::ptr::null(), std::mem::size_of::<u32>() as u32, &now as *const u32 as *const c_void)
+    };
+    if set != 0 {
+        return Err("The microphone in use can't be muted".to_string());
+    }
+    println!("gestos: The microphone is {}.", if now == 1 { "muted" } else { "on" });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_action_offered_has_a_name() {
+        for (key, _) in OFFERED {
+            assert!(crate::config::mac_action_name(key).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn moves_a_window_to_the_next_display_where_it_was_on_this_one() {
+        let areas = [Rect::new(0.0, 25.0, 1440.0, 875.0), Rect::new(1440.0, 0.0, 1920.0, 1080.0)];
+        let moved = on_next_display(Rect::new(720.0, 25.0, 720.0, 875.0), areas[0], &areas);
+        assert_eq!(moved, Rect::new(2400.0, 0.0, 720.0, 875.0));
+        // From the last, it goes to the first, and no bigger than that one holds.
+        let back = on_next_display(Rect::new(1440.0, 0.0, 1920.0, 1080.0), areas[1], &areas);
+        assert_eq!(back, Rect::new(0.0, 25.0, 1440.0, 875.0));
+    }
+}

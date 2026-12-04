@@ -146,7 +146,7 @@ fn kind_icon(action: &ActionType) -> (&'static str, &'static str) {
                 || icon.starts_with("microphone-");
             (icon, if is_media { "icon-bg-green" } else { "icon-bg-blue" })
         }
-        ActionType::Kde(_, _) => ("preferences-system-symbolic", "icon-bg-blue"),
+        ActionType::Kde(_, _) | ActionType::Mac(_) => ("preferences-system-symbolic", "icon-bg-blue"),
         ActionType::Iconify => ("window-minimize-symbolic", "icon-bg-blue"),
         ActionType::Kill => ("window-close-symbolic", "icon-bg-blue"),
         ActionType::Maximize | ActionType::ToggleMaximized => ("window-maximize-symbolic", "icon-bg-blue"),
@@ -397,6 +397,7 @@ pub fn get_action_human_readable(action: &ActionType) -> String {
         ActionType::Kde(comp, short) => {
             format!("{} - {}", comp, short)
         }
+        ActionType::Mac(_) => action.get_description(),
         ActionType::Abort => "Abort Gesture".to_string(),
         ActionType::Lookup => "Look Up Selection".to_string(),
         ActionType::ToggleMiddleButtonWindows => "Toggle Middle Button Window Control".to_string(),

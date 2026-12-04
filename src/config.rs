@@ -51,6 +51,9 @@ pub enum ActionType {
     ScreenshotWindow,
     ScreenshotArea,
     Gnome(String),
+    /// One of macOS's own actions, by its key, as `Gnome` is one of GNOME's shortcuts: only
+    /// Gestos for macOS runs them.
+    Mac(String),
     Kde(String, String),
     Abort,
     /// Opens the text selected, as a web address, email address or file, works it out as a sum,
@@ -119,6 +122,7 @@ impl ActionType {
             "screenshot-window" => Some(ActionType::ScreenshotWindow),
             "screenshot-area" => Some(ActionType::ScreenshotArea),
             "gnome" => Some(ActionType::Gnome(arg)),
+            "mac" if !arg.is_empty() => Some(ActionType::Mac(arg)),
             "kde" => {
                 let mut parts = arg.splitn(2, [' ', '\t']);
                 let comp = parts.next()?.to_string();
@@ -147,6 +151,7 @@ impl ActionType {
             | ActionType::ToggleMiddleButtonWindows
             | ActionType::ToggleMiddleClickPaste => Some("gnome"),
             ActionType::Kde(_, _) => Some("kde"),
+            ActionType::Mac(_) => Some("macos"),
             _ => None,
         }
     }
@@ -204,7 +209,7 @@ impl ActionType {
             ActionType::Execute(_) => "utilities-terminal-symbolic",
             ActionType::Keypress(_) | ActionType::Keyboard(_) | ActionType::Template(_) => "input-keyboard-symbolic",
             ActionType::Gnome(key) => gnome_icon_name(key),
-            ActionType::Kde(_, _) => "preferences-system-symbolic",
+            ActionType::Kde(_, _) | ActionType::Mac(_) => "preferences-system-symbolic",
             ActionType::Lookup => "edit-find-symbolic",
             ActionType::ToggleMiddleButtonWindows => "input-mouse-symbolic",
             ActionType::ToggleMiddleClickPaste => "edit-paste-symbolic",
@@ -284,6 +289,7 @@ impl ActionType {
             ActionType::ScreenshotArea => "Screenshot Area".to_string(),
             ActionType::Gnome(cmd) => format!("GNOME: {}", cmd),
             ActionType::Kde(comp, method) => format!("KDE: {} {}", comp, method),
+            ActionType::Mac(key) => mac_action_name(key).map(str::to_string).unwrap_or_else(|| format!("macOS: {key}")),
             ActionType::Abort => "Abort".to_string(),
             ActionType::Lookup => "Look Up Selection".to_string(),
             ActionType::ToggleMiddleButtonWindows => "Toggle Middle Button Window Control".to_string(),
@@ -399,6 +405,7 @@ impl std::fmt::Display for ActionType {
             ActionType::ScreenshotArea => write!(f, "screenshot-area"),
             ActionType::Gnome(arg) => write!(f, "gnome {}", arg),
             ActionType::Kde(comp, short) => write!(f, "kde {} {}", comp, short),
+            ActionType::Mac(key) => write!(f, "mac {key}"),
             ActionType::Abort => write!(f, "abort"),
             ActionType::Lookup => write!(f, "lookup"),
             ActionType::ToggleMiddleButtonWindows => write!(f, "toggle-middle-button-windows"),
@@ -696,7 +703,32 @@ pub fn parse_points(expr: &str) -> Vec<Point2D> {
     points
 }
 
+/// The name of one of macOS's own actions, by its key, as the Mac app offers it.
+pub fn mac_action_name(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "center-window" => "Center Window",
+        "left-half" => "Move Window to Left Half",
+        "right-half" => "Move Window to Right Half",
+        "top-half" => "Move Window to Top Half",
+        "bottom-half" => "Move Window to Bottom Half",
+        "next-display" => "Move Window to Next Display",
+        "sleep" => "Sleep",
+        "sleep-display" => "Turn Off Display",
+        "screen-saver" => "Start Screen Saver",
+        "brightness-up" => "Brightness Up",
+        "brightness-down" => "Brightness Down",
+        "keyboard-brightness-up" => "Keyboard Brightness Up",
+        "keyboard-brightness-down" => "Keyboard Brightness Down",
+        "toggle-microphone" => "Toggle Microphone",
+        "screenshot-options" => "Screenshot Options",
+        _ => return None,
+    })
+}
+
 pub fn get_environment_suffix() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        return Some("macos");
+    }
     if std::env::var("SWAYSOCK").is_ok() {
         return Some("sway");
     }
@@ -1347,6 +1379,11 @@ mod tests {
         assert_eq!(ActionType::ToggleTileWindows.only_on_desktop(), Some("gnome"));
         let kde = ActionType::Kde("kwin".to_string(), "Window Close".to_string());
         assert_eq!(kde.only_on_desktop(), Some("kde"));
+        let mac = ActionType::from_string("mac left-half").unwrap();
+        assert_eq!(mac, ActionType::Mac("left-half".to_string()));
+        assert_eq!(mac.to_string(), "mac left-half");
+        assert_eq!(mac.only_on_desktop(), Some("macos"));
+        assert_eq!(mac.get_description(), "Move Window to Left Half");
         assert_eq!(ActionType::Kill.only_on_desktop(), None);
         assert_eq!(ActionType::Execute("true".into()).only_on_desktop(), None);
     }

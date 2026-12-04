@@ -263,7 +263,7 @@ fn every(seconds: f64, run: impl Fn() + 'static) {
 
 /// Each screen's room for windows, without the menu bar and the Dock, from the top left of the
 /// main screen.
-fn screen_areas() -> Vec<Rect> {
+pub(crate) fn screen_areas() -> Vec<Rect> {
     if objc2_foundation::MainThreadMarker::new().is_none() {
         return AREAS.lock().map(|areas| areas.clone()).unwrap_or_default();
     }

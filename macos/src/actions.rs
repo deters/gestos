@@ -119,7 +119,7 @@ fn type_text(text: &str) {
 }
 
 /// A media key, like the volume keys on a Mac's keyboard.
-fn media_key(key: i64) {
+pub(crate) fn media_key(key: i64) {
     for down in [true, false] {
         let state: i64 = if down { 0xA } else { 0xB };
         let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
@@ -551,6 +551,7 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
             Ok(())
         }
         ActionType::Abort => Ok(()),
+        ActionType::Mac(key) => crate::mac_actions::run(key),
         ActionType::Lower
         | ActionType::Gnome(_)
         | ActionType::Kde(_, _)
