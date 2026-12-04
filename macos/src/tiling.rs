@@ -707,6 +707,14 @@ impl Tiler {
         Change::Check
     }
 
+    /// A tiled window was snapped: it leaves the tiles where it is, and the others are tiled in
+    /// the room it leaves.
+    fn set_snapped_aside(&mut self, id: WindowId) {
+        let Some(window) = self.leave(id) else { return };
+        println!("gestos: Window {id} is snapped, and keeps its place until it isn't.");
+        self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::Snapped, minimum: window.minimum }));
+    }
+
     /// The user started moving or resizing a tiled window with the mouse. It becomes the one
     /// touched last, and one being moved gets its original size back, as on GNOME.
     fn start_drag(&mut self, id: WindowId) {
@@ -765,6 +773,7 @@ impl Tiler {
         let now = Instant::now();
         let mut again = false;
         let mut touched = Vec::new();
+        let mut snapped = Vec::new();
         let ids: Vec<WindowId> = self.windows.keys().copied().collect();
         for id in ids {
             let window = &self.windows[&id];
@@ -778,6 +787,13 @@ impl Tiler {
                 && tile.width - frame.width < TILE_SLACK
                 && tile.height - frame.height < TILE_SLACK
             {
+                continue;
+            }
+            // Snapped to a side or a corner, as by Rectangle, which moves it as it's let go, while
+            // Gestos still takes the changes for its own. Not a size its app wants.
+            if is_snapped(frame, areas) {
+                snapped.push(id);
+                again = true;
                 continue;
             }
             let wider = frame.width > tile.width + 1.0;
@@ -830,6 +846,9 @@ impl Tiler {
             window.returns.push(now);
             window.asked_at = Some(now);
             window.element.set_frame(tile);
+        }
+        for id in snapped {
+            self.set_snapped_aside(id);
         }
         for id in touched {
             self.order.retain(|other| *other != id);
