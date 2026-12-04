@@ -49,6 +49,9 @@ struct Apart {
     space: SpaceId,
     original: Rect,
     why: Aside,
+    /// How small it can get, as found while it was tiled, so that it only comes back where it
+    /// fits.
+    minimum: Option<Size>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,7 +240,7 @@ impl Tiler {
                         // One that opens maximized stays so, set aside until it's back to normal.
                         println!("gestos: Window {} fills its screen, and is set aside until it doesn't.", window.id);
                         let space = windows::active_space();
-                        self.apart.insert(0, (window.id, Apart { element, space, original: frame, why: Aside::Maximized }));
+                        self.apart.insert(0, (window.id, Apart { element, space, original: frame, why: Aside::Maximized, minimum: None }));
                         continue;
                     } else {
                         self.join(window.id, element, frame);
@@ -376,8 +379,12 @@ impl Tiler {
             let minimums: Vec<(usize, Size)> = group
                 .iter()
                 .enumerate()
-                .filter_map(|(i, (id, _, _))| {
-                    let minimum = self.windows.get(id)?.minimum?;
+                .filter_map(|(i, (id, _, parked))| {
+                    let minimum = if *parked {
+                        self.apart.iter().find(|(apart, _)| apart == id)?.1.minimum?
+                    } else {
+                        self.windows.get(id)?.minimum?
+                    };
                     self.layout.is_believable_minimum(minimum, area.size()).then_some((i, minimum))
                 })
                 .collect();
@@ -404,7 +411,7 @@ impl Tiler {
                         space: apart.space,
                         original: apart.original,
                         tile: None,
-                        minimum: None,
+                        minimum: apart.minimum,
                         asked_at: None,
                         returns: Vec::new(),
                         entry: None,
@@ -426,7 +433,7 @@ impl Tiler {
                 println!("gestos: Window {id} is minimized, as there's no room for it.");
                 window.element.set_frame(window.original);
                 window.element.set_minimized(true);
-                self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::ForRoom }));
+                self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::ForRoom, minimum: window.minimum }));
             }
             None => {}
         }
@@ -488,7 +495,7 @@ impl Tiler {
         let Some(id) = self.id_of(element) else { return false };
         let Some(window) = self.leave(id) else { return false };
         println!("gestos: Window {id} was minimized, and leaves the tiles until it's back.");
-        self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::Minimized }));
+        self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::Minimized, minimum: window.minimum }));
         true
     }
 
@@ -503,6 +510,10 @@ impl Tiler {
         let (_, apart) = self.apart.remove(index);
         println!("gestos: Window {id} is back.");
         self.join(id, apart.element, apart.original);
+        // How small it can get is still known, so the others make the room it needs at once.
+        if let Some(window) = self.windows.get_mut(&id) {
+            window.minimum = apart.minimum;
+        }
         true
     }
 
@@ -521,7 +532,7 @@ impl Tiler {
             let window = self.leave(id).expect("tracked");
             let why = if full { Aside::FullScreen } else { Aside::Maximized };
             println!("gestos: Window {id} is {why:?}, and leaves the tiles until it's back.");
-            self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why }));
+            self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why, minimum: window.minimum }));
             return Change::Arrange;
         }
         if !self.windows.contains_key(&id) {
@@ -690,7 +701,7 @@ impl Tiler {
             }
             Before::FullScreen | Before::Zoom => {
                 let why = if why == Before::FullScreen { Aside::FullScreen } else { Aside::Maximized };
-                self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why }));
+                self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why, minimum: window.minimum }));
             }
         }
         true
