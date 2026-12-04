@@ -1,0 +1,26 @@
+gestos-action-template: 1
+id: new-text-file
+name: New Text File
+description: Makes an empty text file in the folder open in Finder, or on the desktop, and selects it
+icon: document-new-symbolic
+apps: [com.apple.finder]
+steps:
+  - applescript: |
+      tell application "Finder"
+          if (count of Finder windows) is 0 then
+              set target_folder to desktop
+          else
+              set target_folder to target of front Finder window
+          end if
+          -- "Untitled.txt", or "Untitled 2.txt" and on when that's taken.
+          set file_name to "Untitled.txt"
+          set number_tried to 1
+          repeat while exists item file_name of target_folder
+              set number_tried to number_tried + 1
+              set file_name to "Untitled " & number_tried & ".txt"
+          end repeat
+          set new_file to make new file at target_folder with properties {name:file_name}
+          select new_file
+          return "Made " & file_name
+      end tell
+  - show: 3

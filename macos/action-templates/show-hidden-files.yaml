@@ -1,0 +1,8 @@
+gestos-action-template: 1
+id: show-hidden-files
+name: Show or Hide Hidden Files
+description: Shows the files whose names start with a dot in Finder, or hides them again
+icon: view-reveal-symbolic
+apps: [com.apple.finder]
+steps:
+  - press: Shift+Super+period

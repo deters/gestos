@@ -98,6 +98,8 @@ enum StepFile {
     Wait(u32),
     Open(String),
     Show(u32),
+    /// An AppleScript, which only Gestos for macOS runs.
+    AppleScript(String),
 }
 
 #[derive(serde::Deserialize)]
@@ -120,6 +122,7 @@ impl From<StepFile> for KeyStep {
             StepFile::Wait(millis) => KeyStep::Wait(millis.min(MAX_WAIT_MILLIS)),
             StepFile::Open(app) => KeyStep::Open(app),
             StepFile::Show(seconds) => KeyStep::Show(seconds.clamp(1, MAX_SHOW_SECONDS)),
+            StepFile::AppleScript(script) => KeyStep::AppleScript(script.trim().to_string()),
         }
     }
 }

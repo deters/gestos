@@ -1,0 +1,23 @@
+gestos-action-template: 1
+id: copy-path
+name: Copy Path
+description: Copies the full path of each selected file or folder, one per line, to paste as text
+icon: edit-copy-symbolic
+apps: [com.apple.finder]
+steps:
+  - copy: files
+  - run: |
+      #!/bin/sh
+      show() { printf '%s\n' "$*"; }
+
+      # "$@": the selected files and folders. One path per line, without a line after the last.
+      first=$1
+      paths=$(printf '%s\n' "$@")
+      printf '%s' "$paths" | pbcopy
+
+      if [ $# -eq 1 ]; then
+          show "Copied the path of $(basename "$first")"
+      else
+          show "Copied $# paths"
+      fi
+  - show: 3
