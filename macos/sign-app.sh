@@ -1,0 +1,46 @@
+#!/bin/sh
+# Signs the Gestos.app compile-app.sh put in macos/target/staging, and puts it in place of
+# macos/target/Gestos.app, opening it again if it was running.
+#
+# Usage: macos/sign-app.sh [identity]
+#   identity  the signing identity, or - to sign it ad hoc, as a release is. "Gestos Local
+#             Signing" when left out.
+set -e
+
+cd "$(dirname "$0")"
+identity=${1:-Gestos Local Signing}
+app=target/Gestos.app
+built=target/staging/Gestos.app
+if [ ! -d "$built" ]; then
+    echo "There's no app in $built to sign; compile-app.sh compiles it." >&2
+    exit 1
+fi
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$built/Contents/Info.plist")
+
+# The keychain sometimes refuses the first try with errSecInternalComponent, and not the next.
+sign() { codesign --force --sign "$identity" --identifier io.github.deters.Gestos --timestamp=none "$built"; }
+sign || { sleep 1; sign; }
+codesign --verify --strict "$built"
+
+# A Gestos running from the app quits before the app is replaced, and is waited for.
+running=$(pgrep -f "$PWD/$app/Contents/MacOS/gestos" || true)
+if [ -n "$running" ]; then
+    osascript -e 'quit app id "io.github.deters.Gestos"' >/dev/null 2>&1 || true
+    tries=0
+    while kill -0 $running 2>/dev/null; do
+        tries=$((tries + 1))
+        if [ $tries -gt 50 ]; then
+            echo "Gestos didn't quit, so $app wasn't replaced; the new one is in $built." >&2
+            exit 1
+        fi
+        sleep 0.1
+    done
+    echo "Quit the Gestos running from $app."
+fi
+rm -rf "$app"
+mv "$built" "$app"
+echo "Signed and put in place $app, version $version."
+if [ -n "$running" ]; then
+    open "$app"
+    echo "Opened it again."
+fi
