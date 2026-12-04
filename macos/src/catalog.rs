@@ -88,7 +88,8 @@ impl ActionOption {
 /// the system's own, which aren't app actions: Spotlight, switching apps, moving focus, screen
 /// zoom and contrast, screenshots, Look Up, which is an action of its own, logging out, input
 /// sources, and moving the selection with the arrow keys. So is Get Info, whose ⌘I is also
-/// Italic, as the Linux app leaves out Duplicate.
+/// Italic, as the Linux app leaves out Duplicate. So are those only some apps have, like Show Fonts,
+/// Show Toolbar, Copy Style or Check Document Now: they're on those apps' pages, from their menus.
 const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
     // The app and its windows
     ("Settings", "Super+comma"),
@@ -104,8 +105,6 @@ const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Next Window", "Super+grave"),
     ("Previous Window", "Shift+Super+grave"),
     ("Enter Full Screen", "Control+Super+F"),
-    ("Show Toolbar", "Alt+Super+T"),
-    ("Show Inspector", "Alt+Super+I"),
     ("Cancel", "Super+period"),
     // Documents
     ("New", "Super+N"),
@@ -121,9 +120,6 @@ const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Copy", "Super+C"),
     ("Paste", "Super+V"),
     ("Paste As", "Shift+Super+V"),
-    ("Paste and Match Style", "Alt+Shift+Super+V"),
-    ("Copy Style", "Alt+Super+C"),
-    ("Paste Style", "Alt+Super+V"),
     ("Select All", "Super+A"),
     ("Deselect All", "Shift+Super+A"),
     ("Emoji & Symbols", "Control+Super+space"),
@@ -134,28 +130,21 @@ const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Use Selection for Find", "Super+E"),
     ("Jump to Selection", "Super+J"),
     ("Jump to Search Field", "Alt+Super+F"),
-    ("Show Spelling and Grammar", "Shift+Super+semicolon"),
-    ("Check Document Now", "Super+semicolon"),
     // Formatting
     ("Bold", "Super+B"),
     ("Italic", "Super+I"),
     ("Underline", "Super+U"),
-    ("Show Fonts", "Super+T"),
-    ("Show Colors", "Shift+Super+C"),
     ("Bigger", "Shift+Super+equal"),
     ("Smaller", "Super+minus"),
     ("Align Left", "Shift+Super+bracketleft"),
     ("Center", "Shift+Super+backslash"),
     ("Align Right", "Shift+Super+bracketright"),
-    ("Copy Ruler", "Control+Super+C"),
-    ("Paste Ruler", "Control+Super+V"),
     // Going around, as Apple's "Mac keyboard shortcuts" has them for Finder and documents:
     // https://support.apple.com/en-us/102650
     ("Back", "Super+bracketleft"),
     ("Forward", "Super+bracketright"),
     ("Enclosing Folder", "Super+Up"),
     ("Home", "Shift+Super+H"),
-    ("Show Sidebar", "Alt+Super+S"),
     ("Reload Page", "Super+R"),
     ("Page Up", "Page_Up"),
     ("Page Down", "Page_Down"),
@@ -165,7 +154,6 @@ const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
     // https://support.apple.com/guide/safari/keyboard-and-other-shortcuts-cpsh003/mac
     ("Open Location", "Super+L"),
     ("Zoom In", "Super+equal"),
-    ("Show Bookmarks Sidebar", "Control+Super+1"),
 ];
 
 /// A shortcut's name with its keys as macOS writes them: "Copy (⌘C)".
