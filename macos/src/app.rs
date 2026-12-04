@@ -1131,6 +1131,14 @@ fn watch_workspace() -> Vec<Retained<AnyObject>> {
             // Gestures may be disabled in the app now in front.
             with_state(hold_back);
         });
+        // The trackpads stop reporting fingers as the Mac sleeps, so they're read again once it
+        // woke, when they're ready.
+        observe(objc2_app_kit::NSWorkspaceDidWakeNotification, || {
+            after(2.0, || {
+                let trackpads = crate::trackpad::start();
+                println!("gestos: The Mac woke; trackpads that can draw gestures: {trackpads}.");
+            });
+        });
         observe(NSWorkspaceActiveSpaceDidChangeNotification, || {
             // A tiled Space gets the windows that came meanwhile, and one shown for the first time
             // is tiled, while tiling is automatic. The menu's tick follows the Space in front.

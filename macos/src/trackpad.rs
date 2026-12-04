@@ -98,6 +98,8 @@ struct Framework {
     create_list: extern "C" fn() -> *const c_void,
     register: extern "C" fn(*mut c_void, ContactCallback),
     start: extern "C" fn(*mut c_void, i32),
+    stop: Option<extern "C" fn(*mut c_void)>,
+    unregister: Option<extern "C" fn(*mut c_void, ContactCallback)>,
     dimensions: Option<extern "C" fn(*mut c_void, *mut i32, *mut i32) -> i32>,
 }
 
@@ -139,6 +141,8 @@ fn load() -> Option<Framework> {
             create_list: std::mem::transmute(required("MTDeviceCreateList")?),
             register: std::mem::transmute(required("MTRegisterContactFrameCallback")?),
             start: std::mem::transmute(required("MTDeviceStart")?),
+            stop: required("MTDeviceStop").map(|f| std::mem::transmute(f)),
+            unregister: required("MTUnregisterContactFrameCallback").map(|f| std::mem::transmute(f)),
             dimensions: required("MTDeviceGetSensorSurfaceDimensions").map(|f| std::mem::transmute(f)),
         })
     }
@@ -319,9 +323,38 @@ pub fn moved() {
     MOVE_PENDING.store(false, Ordering::Relaxed);
 }
 
-/// Starts reading every trackpad there is. Returns how many there are.
+/// The trackpads read now, as addresses, for them to be stopped when they're read again.
+static DEVICES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+fn framework() -> Option<&'static Framework> {
+    static FRAMEWORK: std::sync::OnceLock<Option<Framework>> = std::sync::OnceLock::new();
+    FRAMEWORK.get_or_init(load).as_ref()
+}
+
+/// Starts reading every trackpad there is, again if they were read already: after the Mac wakes,
+/// or a trackpad is connected, the ones read before don't report fingers anymore. Returns how
+/// many there are.
 pub fn start() -> usize {
-    let Some(framework) = load() else { return 0 };
+    let Some(framework) = framework() else { return 0 };
+    let Ok(mut devices) = DEVICES.lock() else { return 0 };
+    for &device in devices.iter() {
+        let device = device as *mut c_void;
+        if let Some(unregister) = framework.unregister {
+            unregister(device, on_frame);
+        }
+        if let Some(stop) = framework.stop {
+            stop(device);
+        }
+    }
+    devices.clear();
+    if let Ok(mut aspects) = ASPECTS.lock() {
+        aspects.clear();
+    }
+    // A drawing the fingers were making isn't finished by the trackpads read before.
+    if let Ok(mut state) = STATE.lock() {
+        *state = Fingers::Idle;
+    }
+    DRAWING.store(false, Ordering::Relaxed);
     let list = (framework.create_list)();
     if list.is_null() {
         return 0;
@@ -340,8 +373,10 @@ pub fn start() -> usize {
         }
         (framework.register)(device, on_frame);
         (framework.start)(device, 0);
+        devices.push(device as usize);
     }
-    // The list and its devices are kept for as long as Gestos runs, as the framework reads them.
+    // The list and its devices are kept, as the framework reads them; a stopped one is left, as
+    // releasing it can crash the framework's own thread.
     count as usize
 }
 
