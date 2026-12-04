@@ -621,7 +621,9 @@ pub struct Gesture {
 impl Gesture {
     /// The desktop one of its actions only runs on, when that isn't the one in use.
     pub fn needs_other_desktop(&self) -> Option<&'static str> {
-        let here = get_environment_suffix();
+        // macOS isn't one of the environments that name a configuration file of its own, as
+        // gestos.yaml is the Mac's.
+        let here = if cfg!(target_os = "macos") { Some("macos") } else { get_environment_suffix() };
         self.actions
             .iter()
             .filter_map(ActionType::only_on_desktop)
@@ -726,9 +728,6 @@ pub fn mac_action_name(key: &str) -> Option<&'static str> {
 }
 
 pub fn get_environment_suffix() -> Option<&'static str> {
-    if cfg!(target_os = "macos") {
-        return Some("macos");
-    }
     if std::env::var("SWAYSOCK").is_ok() {
         return Some("sway");
     }

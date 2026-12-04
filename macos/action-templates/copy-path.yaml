@@ -11,7 +11,7 @@ steps:
       show() { printf '%s\n' "$*"; }
 
       # "$@": the selected files and folders. One path per line, without a line after the last.
-      first=$1
+      first="$1"
       paths=$(printf '%s\n' "$@")
       printf '%s' "$paths" | pbcopy
 

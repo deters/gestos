@@ -570,6 +570,12 @@ mod tests {
             let path = entry.unwrap().path();
             let text = std::fs::read_to_string(&path).unwrap();
             let template = crate::action_templates::from_text(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            // Its commands quote what they're given, as Gestos warns otherwise.
+            for step in &template.steps {
+                if let crate::key_steps::KeyStep::Run(command) = step {
+                    assert_eq!(crate::action_templates::unquoted_variable(&command.text), None, "{}", template.id);
+                }
+            }
             // Those for files are Finder's, as Linux's are the file manager's.
             assert!(template.apps.is_empty() || template.apps == ["com.apple.finder"], "{}", template.id);
             count += 1;

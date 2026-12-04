@@ -372,7 +372,7 @@ fn parse(text: &str) -> Result<ActionTemplate, String> {
 
 /// A variable with what's copied or selected that a command uses outside double quotes, where
 /// spaces and wildcards in it would split it or expand.
-fn unquoted_variable(command: &str) -> Option<&'static str> {
+pub(crate) fn unquoted_variable(command: &str) -> Option<&'static str> {
     const VARIABLES: [&str; 6] =
         ["$@", "$GESTOS_FILES", "$GESTOS_SELECTION", "$GESTOS_CLIPBOARD", "$1", "$*"];
     let mut quoted = false;
