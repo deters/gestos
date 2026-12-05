@@ -78,9 +78,9 @@ struct Tiles {
     /// the move, to turn it on again; how many steps it took and how long they took altogether.
     moving_app: Option<windows::Element>,
     moving_steps: (u32, std::time::Duration),
-    /// While four fingers resize the window they move, its frame when they landed, and the room
-    /// on its screen.
-    resizing: Option<(Rect, Rect)>,
+    /// While four fingers resize the window they move, its frame when they landed, the room on
+    /// its screen, and the frame it was given last.
+    resizing: Option<(Rect, Rect, Rect)>,
 }
 
 thread_local! {
@@ -738,9 +738,15 @@ fn on_moving(drawing: Drawing) {
             with_tiles(|tiles| {
                 if let Some((window, (x, y), (px, py))) = &tiles.moving {
                     let started = std::time::Instant::now();
-                    if let Some((frame, area)) = tiles.resizing {
-                        // Up makes it bigger, as the fingers go up the trackpad.
-                        window.set_frame(resized(frame, -dy, area));
+                    if let Some((frame, area, last)) = tiles.resizing {
+                        // Up makes it bigger, as the fingers go up the trackpad, in steps, as each
+                        // one waits for the app to draw the window again.
+                        let rect = resized(frame, (-dy / RESIZE_STEP).round() * RESIZE_STEP, area);
+                        if rect == last {
+                            return;
+                        }
+                        window.set_frame(rect);
+                        tiles.resizing = Some((frame, area, rect));
                     } else {
                         window.move_to(x + dx, y + dy);
                         // The pointer comes along, so the window is still under it when it's let go.
@@ -851,6 +857,9 @@ extern "C" {
     fn CGWarpMouseCursorPosition(point: CGPointValue) -> i32;
 }
 
+/// How much bigger or smaller four fingers make a window on each side at a time.
+const RESIZE_STEP: f64 = 24.0;
+
 /// The smallest four fingers make a window, unless it was smaller already.
 const SMALLEST_RESIZED: f64 = 200.0;
 
@@ -891,7 +900,7 @@ fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
     }
     tiles.moving_steps = (0, std::time::Duration::ZERO);
     tiles.resizing = crate::trackpad::resizes_windows()
-        .then(|| crate::tiling::area_of(frame, &screen_areas()).map(|area| (frame, area)))
+        .then(|| crate::tiling::area_of(frame, &screen_areas()).map(|area| (frame, area, frame)))
         .flatten();
     tiles.tiler.mouse_pressed(pointer_x);
     tiles.tiler.resizing = tiles.resizing.is_some();
