@@ -81,6 +81,8 @@ struct Tiles {
     /// While four fingers resize the window they move, its frame when they landed, the room on
     /// its screen, and the frame it was given last.
     resizing: Option<(Rect, Rect, Rect)>,
+    /// How far four fingers moved the window they move, when it was last moved.
+    moved_by: (f64, f64),
 }
 
 thread_local! {
@@ -163,6 +165,7 @@ fn start_tiling_thread() -> Result<(), String> {
                     moving_app: None,
                     moving_steps: (0, std::time::Duration::ZERO),
                     resizing: None,
+                    moved_by: (0.0, 0.0),
                 })
             });
             TILE_LOOP.store(unsafe { CFRunLoopGetCurrent() } as *mut c_void, std::sync::atomic::Ordering::Release);
@@ -748,6 +751,12 @@ fn on_moving(drawing: Drawing) {
                         window.set_frame(rect);
                         tiles.resizing = Some((frame, area, rect));
                     } else {
+                        // In steps, as each one waits for the app to move the window.
+                        let (dx, dy) = ((dx / MOVE_STEP).round() * MOVE_STEP, (dy / MOVE_STEP).round() * MOVE_STEP);
+                        if (dx, dy) == tiles.moved_by {
+                            return;
+                        }
+                        tiles.moved_by = (dx, dy);
                         window.move_to(x + dx, y + dy);
                         // The pointer comes along, so the window is still under it when it's let go.
                         unsafe { CGWarpMouseCursorPosition(CGPointValue { x: px + dx, y: py + dy }) };
@@ -857,6 +866,9 @@ extern "C" {
     fn CGWarpMouseCursorPosition(point: CGPointValue) -> i32;
 }
 
+/// How far four fingers move a window at a time.
+const MOVE_STEP: f64 = 12.0;
+
 /// How much bigger or smaller four fingers make a window on each side at a time.
 const RESIZE_STEP: f64 = 24.0;
 
@@ -899,6 +911,7 @@ fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
         }
     }
     tiles.moving_steps = (0, std::time::Duration::ZERO);
+    tiles.moved_by = (0.0, 0.0);
     tiles.resizing = crate::trackpad::resizes_windows()
         .then(|| crate::tiling::area_of(frame, &screen_areas()).map(|area| (frame, area, frame)))
         .flatten();
