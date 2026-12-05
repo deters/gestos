@@ -22,8 +22,9 @@ fn file_text(settings: &Settings) -> String {
          # How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.\n\
          trackpad_fingers: {}\n\
          \n\
-         # What four fingers do while three draw gestures: off, move the window under the\n\
-         # pointer, or resize it, bigger as they go up and smaller as they go down.\n\
+         # What four fingers do with the active window while three draw gestures: off, move it,\n\
+         # or resize it, bigger as they go up and smaller as they go down, and snap it to a side\n\
+         # as they go left or right.\n\
          four_fingers: {}\n\
          \n\
          # Whether mouse gestures are off, so the mouse works as without Gestos.\n\
@@ -52,13 +53,13 @@ pub struct Settings {
     pub tile_automatically: bool,
     /// How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.
     pub trackpad_fingers: u8,
-    /// What four fingers do with the window under the pointer, while three draw gestures.
+    /// What four fingers do with the active window, while three draw gestures.
     pub four_fingers: FourFingers,
     /// Whether the user turned mouse gestures off, with "Off" in "Mouse Gestures".
     pub gestures_stopped: bool,
 }
 
-/// What four fingers do with the window under the pointer, while three draw gestures.
+/// What four fingers do with the active window, while three draw gestures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FourFingers {
