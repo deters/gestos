@@ -123,6 +123,8 @@ pub struct Tiler {
     windows: HashMap<WindowId, Tiled>,
     /// Windows apart, the one set apart last first.
     apart: Vec<(WindowId, Apart)>,
+    /// Where each snapped window was last seen, to tell the user moving it away from resizing it.
+    snapped_at: HashMap<WindowId, Rect>,
     dragged: Option<WindowId>,
     pub mouse_down: bool,
     pointer_x: f64,
@@ -153,6 +155,7 @@ impl Tiler {
             order: Vec::new(),
             windows: HashMap::new(),
             apart: Vec::new(),
+            snapped_at: HashMap::new(),
             dragged: None,
             mouse_down: false,
             pointer_x: 0.0,
@@ -332,8 +335,9 @@ impl Tiler {
                         continue;
                     } else if is_snapped(frame, areas) {
                         // One snapped stays so, keeping its side, as the user put it there.
-                        println!("gestos: Window {} is snapped, and keeps its place until it isn't.", window.id);
+                        println!("gestos: Window {} is snapped, and keeps its place until it's moved.", window.id);
                         let space = windows::active_space();
+                        self.snapped_at.insert(window.id, frame);
                         self.apart.insert(0, (window.id, Apart { element, space, original: frame, why: Aside::Snapped, minimum: None }));
                         continue;
                     } else {
@@ -636,6 +640,7 @@ impl Tiler {
         let Some(id) = self.id_of(element) else { return false };
         let apart = self.apart.len();
         self.apart.retain(|(other, _)| *other != id);
+        self.snapped_at.remove(&id);
         let left = self.leave(id).is_some();
         if left {
             println!("gestos: Window {id} closed.");
@@ -703,19 +708,31 @@ impl Tiler {
             } else {
                 Aside::Snapped
             };
+            if let (Aside::Snapped, Some(frame)) = (why, frame) {
+                self.snapped_at.insert(id, frame);
+            }
             println!("gestos: Window {id} is {why:?}, and leaves the tiles until it's back.");
             self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why, minimum: window.minimum }));
             return Change::Arrange;
         }
         if !self.windows.contains_key(&id) {
             let apart = self.apart.iter().find(|(apart, a)| *apart == id && a.why != Aside::ForRoom);
-            // A snapped one only comes back when the user drags it away. macOS, and some apps,
-            // move it a little after snapping it, which isn't the user taking it out.
-            if apart.is_some_and(|(_, a)| a.why == Aside::Snapped) && !self.mouse_down {
-                if let Some(frame) = frame.filter(|_| !snapped) {
-                    println!("gestos: Window {id} is snapped, and stays so at {frame:?}, as it wasn't dragged.");
+            // A snapped one only comes back when the user moves it, holding the button down or
+            // with four fingers: its place changes, and not its size. Resizing it, clicking it, or
+            // the small changes macOS and some apps make after snapping it keep it snapped, as
+            // macOS keeps it.
+            if apart.is_some_and(|(_, a)| a.why == Aside::Snapped) {
+                let Some(frame) = frame else { return Change::Nothing };
+                let last = self.snapped_at.get(&id).copied().unwrap_or(frame);
+                let moved = self.mouse_down
+                    && !(close(frame.x, last.x) && close(frame.y, last.y))
+                    && self.layout.has_size(frame, last.size());
+                if !moved {
+                    self.snapped_at.insert(id, frame);
+                    return Change::Nothing;
                 }
-                return Change::Nothing;
+                self.snapped_at.remove(&id);
+                println!("gestos: Window {id} was moved away from its side.");
             }
             if apart.is_some() && !full && !fills && !snapped && !element.is_minimized() {
                 return if self.window_shown(element) { Change::Arrange } else { Change::Nothing };
@@ -738,7 +755,10 @@ impl Tiler {
     /// the room it leaves.
     fn set_snapped_aside(&mut self, id: WindowId) {
         let Some(window) = self.leave(id) else { return };
-        println!("gestos: Window {id} is snapped, and keeps its place until it isn't.");
+        println!("gestos: Window {id} is snapped, and keeps its place until it's moved.");
+        if let Some(frame) = window.element.frame() {
+            self.snapped_at.insert(id, frame);
+        }
         self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::Snapped, minimum: window.minimum }));
     }
 
