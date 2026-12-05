@@ -991,22 +991,20 @@ fn is_snapped(frame: Rect, areas: &[Rect]) -> bool {
     })
 }
 
-/// Which side of its screen a window is snapped to, as on the left or right half: `Some(true)` on
-/// the left, `Some(false)` on the right.
+/// Which side of its screen a window is snapped to: `Some(true)` on the left, `Some(false)` on the
+/// right. It's as high as the screen's room and against one side, as on a half, or narrower or
+/// wider once it's been resized there.
 pub fn snapped_side(frame: Rect, areas: &[Rect]) -> Option<bool> {
     let area = area_of(frame, areas)?;
     let near = |a: f64, b: f64| (a - b).abs() <= SNAP_MARGIN;
-    let (middle, end) = (area.x + area.width / 2.0, area.x + area.width);
     if !near(frame.y, area.y) || !near(frame.y + frame.height, area.y + area.height) {
         return None;
     }
-    let right_edge = frame.x + frame.width;
-    if near(frame.x, area.x) && near(right_edge, middle) {
-        Some(true)
-    } else if near(frame.x, middle) && near(right_edge, end) {
-        Some(false)
-    } else {
-        None
+    let (left, right) = (near(frame.x, area.x), near(frame.x + frame.width, area.x + area.width));
+    match (left, right) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
     }
 }
 
@@ -1045,8 +1043,11 @@ mod tests {
         let areas = [Rect::new(0.0, 25.0, 1440.0, 875.0)];
         assert_eq!(snapped_side(Rect::new(0.0, 25.0, 720.0, 875.0), &areas), Some(true));
         assert_eq!(snapped_side(Rect::new(728.0, 33.0, 704.0, 859.0), &areas), Some(false));
-        // A quarter, or anything else, isn't on a side.
+        // Resized at its free edge, it's still on its side.
+        assert_eq!(snapped_side(Rect::new(0.0, 25.0, 500.0, 875.0), &areas), Some(true));
+        // A quarter, the whole width, or anything else, isn't on a side.
         assert_eq!(snapped_side(Rect::new(0.0, 25.0, 720.0, 437.5), &areas), None);
+        assert_eq!(snapped_side(Rect::new(0.0, 25.0, 1440.0, 875.0), &areas), None);
         assert_eq!(snapped_side(Rect::new(100.0, 100.0, 720.0, 600.0), &areas), None);
     }
 
