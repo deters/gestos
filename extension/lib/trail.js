@@ -6,6 +6,7 @@
 import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -17,18 +18,32 @@ const DAEMON_PATH = '/io/github/deters/Gestos/Daemon';
 
 const LINE_WIDTH = 5;
 const FADE_TIME = 300;
+// Room around the path for the particles of fire and magic powder, which drift off it.
+const PARTICLE_ROOM = 80;
+// The most particles at once, so that a long gesture can't slow the shell down.
+const MAX_PARTICLES = 400;
+const PARTICLE_STYLES = {
+    // Rise from the path, going from yellow to red as they cool.
+    fire: {perFrame: 3, life: [0.35, 0.7], speed: 25, rise: -110, gravity: 0, size: [2, 5]},
+    // Scatter from the pointer and sink, glittering.
+    powder: {perFrame: 3, life: [0.5, 1.0], speed: 60, rise: 0, gravity: 120, size: [1.2, 3]},
+};
 
 export class GestureTrail {
     constructor(settings) {
         this._settings = settings;
         this._points = [];
+        this._particles = [];
+        // When the gesture ended, while the particles of its path are still fading.
+        this._endedAt = null;
+        this._style = 'line';
         // Only as big as the path, so redrawing it each frame takes no time.
         this._area = new St.DrawingArea({reactive: false, visible: false});
         this._area.connect('repaint', area => this._draw(area));
         Main.layoutManager.uiGroup.add_child(this._area);
         // Runs once a frame while a gesture is drawn.
         this._frames = new Clutter.Timeline({actor: this._area, duration: 1000, repeat_count: -1});
-        this._frames.connect('new-frame', () => this._add());
+        this._frames.connect('new-frame', () => this._frame());
 
         // Only when gestures start and end. The daemon also says each time the pointer moves, which
         // is too often to handle here, and the pointer is read once a frame instead.
@@ -53,6 +68,11 @@ export class GestureTrail {
         }
         Main.layoutManager.uiGroup.set_child_above_sibling(this._area, null);
         this._area.opacity = 255;
+        this._style = this._settings.get_string('gesture-path-style');
+        this._room = this._style in PARTICLE_STYLES ? PARTICLE_ROOM : LINE_WIDTH;
+        this._particles = [];
+        this._endedAt = null;
+        this._lastFrame = GLib.get_monotonic_time();
         this._points = [];
         this._bounds = null;
         this._add();
@@ -71,19 +91,82 @@ export class GestureTrail {
             ? {left: Math.min(b.left, x), top: Math.min(b.top, y),
                 right: Math.max(b.right, x), bottom: Math.max(b.bottom, y)}
             : {left: x, top: y, right: x, bottom: y};
-        // Room for the line's width around the path.
+        // Room for the line's width, or the particles, around the path.
         const {left, top, right, bottom} = this._bounds;
-        this._area.set_position(left - LINE_WIDTH, top - LINE_WIDTH);
-        this._area.set_size(right - left + 2 * LINE_WIDTH, bottom - top + 2 * LINE_WIDTH);
+        this._area.set_position(left - this._room, top - this._room);
+        this._area.set_size(right - left + 2 * this._room, bottom - top + 2 * this._room);
         this._area.queue_repaint();
     }
 
-    _end() {
-        this._frames.stop();
-        if (!this._area.visible)
+    // Once a frame while a gesture is drawn, and after it while its particles fade.
+    _frame() {
+        if (this._endedAt === null)
+            this._add();
+        const style = PARTICLE_STYLES[this._style];
+        if (!style)
             return;
+        const now = GLib.get_monotonic_time();
+        const seconds = Math.min((now - this._lastFrame) / 1e6, 0.05);
+        this._lastFrame = now;
+        if (this._endedAt === null)
+            this._emit(style);
+        this._particles = this._particles.filter(p => (p.age += seconds) < p.life);
+        for (const p of this._particles) {
+            p.vy += style.gravity * seconds;
+            p.x += p.vx * seconds;
+            p.y += p.vy * seconds;
+        }
+        if (this._endedAt !== null && !this._particles.length &&
+            now - this._endedAt > FADE_TIME * 1000)
+            this._finish();
+        else
+            this._area.queue_repaint();
+    }
+
+    _emit(style) {
+        const at = this._points.at(-1);
+        if (!at)
+            return;
+        for (let i = 0; i < style.perFrame && this._particles.length < MAX_PARTICLES; i++) {
+            const angle = Math.random() * 2 * Math.PI;
+            const speed = Math.random() * style.speed;
+            const between = ([low, high]) => low + Math.random() * (high - low);
+            this._particles.push({
+                x: at[0] + (Math.random() - 0.5) * 6,
+                y: at[1] + (Math.random() - 0.5) * 6,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed + style.rise * (0.5 + Math.random() / 2),
+                age: 0,
+                life: between(style.life),
+                size: between(style.size),
+                // Which of the powder's colors, and whether it glitters as a star.
+                tint: Math.random(),
+                star: Math.random() < 0.25,
+            });
+        }
+    }
+
+    _finish() {
+        this._frames.stop();
+        this._area.hide();
+        this._points = [];
+        this._particles = [];
+        this._endedAt = null;
+    }
+
+    _end() {
+        if (!this._area.visible) {
+            this._frames.stop();
+            return;
+        }
         // Where the pointer was let go, which may be after the last frame.
         this._add();
+        if (this._style in PARTICLE_STYLES) {
+            // The frames go on until the particles are gone.
+            this._endedAt = GLib.get_monotonic_time();
+            return;
+        }
+        this._frames.stop();
         this._area.ease({
             opacity: 0,
             duration: FADE_TIME,
@@ -99,20 +182,85 @@ export class GestureTrail {
             return;
         const cr = area.get_context();
         const {left, top, right, bottom} = this._bounds;
-        // The area starts the line's width before the path does.
-        cr.translate(LINE_WIDTH - left, LINE_WIDTH - top);
+        // The area starts the line's width, or the particles' room, before the path does.
+        cr.translate(this._room - left, this._room - top);
+        if (this._style === 'fire')
+            this._drawFire(cr);
+        else if (this._style === 'powder')
+            this._drawPowder(cr);
+        else
+            this._drawLine(cr, left, top, right, bottom);
+        cr.$dispose();
+    }
+
+    // How much of the path is left while it fades after the gesture, from 1 to 0.
+    _remaining() {
+        if (this._endedAt === null)
+            return 1;
+        return Math.max(0, 1 - (GLib.get_monotonic_time() - this._endedAt) / (FADE_TIME * 1000));
+    }
+
+    _tracePath(cr) {
+        cr.setLineCap(Cairo.LineCap.ROUND);
+        cr.setLineJoin(Cairo.LineJoin.ROUND);
+        cr.moveTo(...this._points[0]);
+        for (const curve of smoothPath(this._points))
+            cr.curveTo(...curve);
+    }
+
+    _drawFire(cr) {
+        const remaining = this._remaining();
+        cr.setOperator(Cairo.Operator.ADD);
+        // The glow, then the flame, then the hot core, each narrower and brighter.
+        for (const [width, r, g, b, alpha] of [
+            [LINE_WIDTH * 3.2, 0.9, 0.15, 0.0, 0.18],
+            [LINE_WIDTH * 1.8, 1.0, 0.45, 0.0, 0.4],
+            [LINE_WIDTH * 0.8, 1.0, 0.85, 0.35, 0.8],
+        ]) {
+            cr.setSourceRGBA(r, g, b, alpha * remaining);
+            cr.setLineWidth(width);
+            this._tracePath(cr);
+            cr.stroke();
+        }
+        for (const p of this._particles) {
+            const heat = 1 - p.age / p.life;
+            cr.setSourceRGBA(1, 0.25 + 0.6 * heat, 0.35 * heat * heat, 0.9 * heat);
+            cr.arc(p.x, p.y, p.size * (0.4 + 0.6 * heat), 0, 2 * Math.PI);
+            cr.fill();
+        }
+    }
+
+    _drawPowder(cr) {
+        cr.setOperator(Cairo.Operator.ADD);
+        for (const p of this._particles) {
+            const left = 1 - p.age / p.life;
+            // Gold, violet and pink, flickering as they sink.
+            const [r, g, b] = p.tint < 0.5 ? [1, 0.85, 0.4] : p.tint < 0.8 ? [0.7, 0.5, 1] : [1, 0.6, 0.85];
+            const flicker = 0.6 + 0.4 * Math.sin(p.age * 40 + p.tint * 20);
+            cr.setSourceRGBA(r, g, b, left * flicker);
+            if (p.star) {
+                const reach = p.size * 2.2;
+                cr.setLineWidth(1);
+                cr.moveTo(p.x - reach, p.y);
+                cr.lineTo(p.x + reach, p.y);
+                cr.moveTo(p.x, p.y - reach);
+                cr.lineTo(p.x, p.y + reach);
+                cr.stroke();
+            } else {
+                cr.arc(p.x, p.y, p.size * (0.5 + 0.5 * left), 0, 2 * Math.PI);
+                cr.fill();
+            }
+        }
+    }
+
+    _drawLine(cr, left, top, right, bottom) {
         // The same violet to pink as in Gestos's own drawings.
         const gradient = new Cairo.LinearGradient(left, top, right, bottom);
         gradient.addColorStopRGBA(0, 0.49, 0.27, 0.90, 0.9);
         gradient.addColorStopRGBA(1, 0.98, 0.72, 0.80, 0.9);
         cr.setSource(gradient);
         cr.setLineWidth(LINE_WIDTH);
-        cr.setLineCap(Cairo.LineCap.ROUND);
-        cr.setLineJoin(Cairo.LineJoin.ROUND);
-        cr.moveTo(...this._points[0]);
-        for (const curve of smoothPath(this._points))
-            cr.curveTo(...curve);
+        this._tracePath(cr);
         cr.stroke();
-        cr.$dispose();
     }
 }

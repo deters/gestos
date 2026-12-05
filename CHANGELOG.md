@@ -10,6 +10,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- New styles for the gesture path, "Fire" and "Magic Powder", next to the plain line, chosen in Settings under "Gesture Path". (GNOME)
 - New category "Actions inside Apps": lists every app, like "Actions inside Files", each opening a page of what can be done inside it.
 - Searching for an app on the main page now also offers "Actions inside" and its name, like "Actions inside Files", which opens that app's page.
 - New row "Shortcuts in Apps" on the "Keyboard Shortcuts" page: opens the list of apps, where each app's page has its own shortcuts.
@@ -29,6 +30,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The switch "Show Gesture Path" in Settings is now the choice "Gesture Path", with "Off", "Line", "Fire" and "Magic Powder". Turning it off works as the switch did. (GNOME)
 - "Mouse Gestures" in Preferences now has "Off", which turns gestures off. They stay off when you log in again, until you pick a button there. It replaces the Start and Stop button.
 - Gestures now start when you log in whenever they're on, so "Start When I Log In" is gone from Preferences. On desktops where Gestos can't set this itself, like Sway, Preferences still shows the line to add to the desktop's settings.
 - Renamed "Draw With" in Preferences to "Mouse Gestures", "Export Configuration" and "Import Configuration" to "Export Gestures" and "Import Gestures", and "Command to Execute" in the gesture editor to "Command".

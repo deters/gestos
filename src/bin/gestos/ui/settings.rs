@@ -264,6 +264,44 @@ fn hide_gestures_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
     row
 }
 
+/// How a gesture's path looks on GNOME, as the extension draws it, or "Off", chosen as the mouse
+/// button is.
+fn path_style_buttons(settings: Option<&gio::Settings>) -> gtk::Box {
+    const STYLES: [(&str, &str); 3] = [("Line", "line"), ("Fire", "fire"), ("Magic Powder", "powder")];
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    buttons.add_css_class("linked");
+    buttons.set_valign(gtk::Align::Center);
+    let shown = settings.map_or(true, |settings| settings.boolean("show-gesture-path"));
+    let current = settings.map(|settings| settings.string("gesture-path-style"));
+    let off = gtk::ToggleButton::with_label("Off");
+    off.set_active(!shown);
+    if let Some(settings) = settings {
+        let settings = settings.clone();
+        off.connect_toggled(move |off| {
+            if off.is_active() {
+                let _ = settings.set_boolean("show-gesture-path", false);
+            }
+        });
+    }
+    buttons.append(&off);
+    for (label, style) in STYLES {
+        let toggle = gtk::ToggleButton::with_label(label);
+        toggle.set_group(Some(&off));
+        toggle.set_active(shown && current.as_deref().unwrap_or("line") == style);
+        if let Some(settings) = settings {
+            let settings = settings.clone();
+            toggle.connect_toggled(move |toggle| {
+                if toggle.is_active() {
+                    let _ = settings.set_string("gesture-path-style", style);
+                    let _ = settings.set_boolean("show-gesture-path", true);
+                }
+            });
+        }
+        buttons.append(&toggle);
+    }
+    buttons
+}
+
 /// On X11 and KDE, Gestos draws gestures' paths itself, as its configuration says.
 fn daemon_path_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
     let title = "Show Gesture Path";
@@ -974,13 +1012,8 @@ pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
     }
     // On GNOME the extension draws it, with its own setting; on X11 and KDE, Gestos does.
     if on_gnome {
-        let (path_row, path_box, _) =
-            settings_row("Show Gesture Path", "");
-        let path = settings_switch("Show Gesture Path");
-        if let Some(settings) = &extension_settings {
-            settings.bind("show-gesture-path", &path, "active").build();
-        }
-        path_box.append(&path);
+        let (path_row, path_box, _) = settings_row("Gesture Path", "");
+        path_box.append(&path_style_buttons(extension_settings.as_ref()));
         gestures_list.add(&path_row);
         needs_extension.push(path_row);
     } else if gestos::active_app::is_x11_session() || gestos::active_app::is_kde() {

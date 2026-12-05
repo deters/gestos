@@ -6,6 +6,16 @@
       <summary>Show gesture path</summary>
       <description>Whether a gesture's path is drawn on screen while it's being drawn.</description>
     </key>
+    <key name="gesture-path-style" type="s">
+      <choices>
+        <choice value="line"/>
+        <choice value="fire"/>
+        <choice value="powder"/>
+      </choices>
+      <default>'line'</default>
+      <summary>Gesture path style</summary>
+      <description>How the gesture's path looks while it's drawn: a line, fire, or magic powder. It's only drawn when show-gesture-path is on.</description>
+    </key>
     <key name="window-gap" type="i">
       <range min="0" max="100"/>
       <default>0</default>
