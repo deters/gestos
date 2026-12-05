@@ -734,7 +734,12 @@ impl Tiler {
                 let last = self.snapped_at.get(&id).copied().unwrap_or(frame);
                 // Compared with where it was a moment ago, as it's told about in small steps.
                 let resized = !(close(frame.width, last.width) && close(frame.height, last.height));
-                let moved = self.mouse_down && !resized && !(close(frame.x, last.x) && close(frame.y, last.y));
+                // Four fingers resizing one snapped right move its left edge, which macOS tells
+                // as a move before it tells the new size: that isn't it moved away.
+                let moved = self.mouse_down
+                    && !self.resizing
+                    && !resized
+                    && !(close(frame.x, last.x) && close(frame.y, last.y));
                 if !moved {
                     self.snapped_at.insert(id, frame);
                     // Resized, it leaves the others more room or less: they're tiled again in it,
