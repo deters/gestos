@@ -78,9 +78,9 @@ struct Tiles {
     /// the move, to turn it on again; how many steps it took and how long they took altogether.
     moving_app: Option<windows::Element>,
     moving_steps: (u32, std::time::Duration),
-    /// While four fingers resize the window they move, its frame when they landed, and the room
-    /// on its screen.
-    resizing: Option<(Rect, Rect)>,
+    /// While four fingers resize the window they move, its frame when they landed, the room on
+    /// its screen, and the side it's snapped to, if it is: `Some(true)` on the left.
+    resizing: Option<(Rect, Rect, Option<bool>)>,
     /// How far four fingers moved the window they move, when it was last moved.
     moved_by: (f64, f64),
     /// While four fingers resize a window: whether they went up or down first, and resize it,
@@ -745,7 +745,7 @@ fn on_moving(drawing: Drawing) {
             with_tiles(|tiles| {
                 if let Some((window, (x, y), (px, py))) = &tiles.moving {
                     let started = std::time::Instant::now();
-                    if let Some((frame, area)) = tiles.resizing {
+                    if let Some((frame, area, side)) = tiles.resizing {
                         match tiles.resize_way {
                             Some(ResizeWay::Snapped) => return,
                             Some(ResizeWay::Resizing) => {}
@@ -760,7 +760,10 @@ fn on_moving(drawing: Drawing) {
                             None => tiles.resize_way = Some(ResizeWay::Resizing),
                         }
                         // Up makes it bigger, as the fingers go up the trackpad.
-                        window.set_frame(resized(frame, -dy, area));
+                        window.set_frame(match side {
+                            Some(left) => resized_snapped(frame, -dy, area, left),
+                            None => resized(frame, -dy, area),
+                        });
                     } else {
                         // In steps, as each one waits for the app to move the window.
                         let (dx, dy) = ((dx / MOVE_STEP).round() * MOVE_STEP, (dy / MOVE_STEP).round() * MOVE_STEP);
@@ -939,6 +942,15 @@ fn resized(frame: Rect, by: f64, area: Rect) -> Rect {
     Rect::new(place(cx, width, area.x, area.width), place(cy, height, area.y, area.height), width, height)
 }
 
+/// A snapped window four fingers resize: only its edge away from the side it's snapped to moves,
+/// so it stays snapped there, at its height.
+fn resized_snapped(frame: Rect, by: f64, area: Rect, left: bool) -> Rect {
+    let least = SMALLEST_RESIZED.min(frame.width);
+    let width = (frame.width + 2.0 * by).clamp(least, area.width.max(least));
+    let x = if left { frame.x } else { frame.x + frame.width - width };
+    Rect::new(x, frame.y, width, frame.height)
+}
+
 /// Finds the window under the pointer for the trackpad to move. One that's full screen, or that
 /// can't be moved, is left alone. Tiling takes it as one moved with the mouse: the others make
 /// room for it as it goes.
@@ -964,7 +976,10 @@ fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
     tiles.moved_by = (0.0, 0.0);
     tiles.resize_way = None;
     tiles.resizing = crate::trackpad::resizes_windows()
-        .then(|| crate::tiling::area_of(frame, &screen_areas()).map(|area| (frame, area)))
+        .then(|| {
+            let areas = screen_areas();
+            crate::tiling::area_of(frame, &areas).map(|area| (frame, area, crate::tiling::snapped_side(frame, &areas)))
+        })
         .flatten();
     tiles.tiler.mouse_pressed(pointer_x);
     tiles.tiler.resizing = tiles.resizing.is_some();
@@ -1515,5 +1530,15 @@ mod tests {
         // At an edge, it grows towards the room there is.
         let left = Rect::new(0.0, 25.0, 600.0, 400.0);
         assert_eq!(resized(left, 50.0, area), Rect::new(0.0, 25.0, 700.0, 500.0));
+    }
+
+    #[test]
+    fn four_fingers_resize_a_snapped_window_at_its_free_edge() {
+        let area = Rect::new(0.0, 25.0, 1440.0, 875.0);
+        let left = Rect::new(0.0, 25.0, 720.0, 875.0);
+        assert_eq!(resized_snapped(left, -50.0, area, true), Rect::new(0.0, 25.0, 620.0, 875.0));
+        let right = Rect::new(720.0, 25.0, 720.0, 875.0);
+        assert_eq!(resized_snapped(right, -50.0, area, false), Rect::new(820.0, 25.0, 620.0, 875.0));
+        assert_eq!(resized_snapped(right, 50.0, area, false), Rect::new(620.0, 25.0, 820.0, 875.0));
     }
 }
