@@ -77,7 +77,7 @@ fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &str) -> Opt
     OptionShown {
         key: option.key(),
         name,
-        symbol: option.category.symbol(),
+        symbol: catalog::action_symbol(&option.action, option.category),
         app,
         count: 0,
         paused: false,
@@ -234,7 +234,8 @@ fn shown(gesture: &Gesture, options: &[ActionOption]) -> Shown {
         apps: gesture.apps.clone(),
         description: describe(&action, options),
         keys,
-        symbol: category.symbol(),
+        // A shortcut named by the user is one of its own, whatever its keys.
+        symbol: if named { category.symbol() } else { catalog::action_symbol(&action, category) },
         app,
         works_here: catalog::works_here(&action),
         option: option.key(),

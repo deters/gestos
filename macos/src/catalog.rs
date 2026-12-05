@@ -155,6 +155,78 @@ const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Zoom In", "Super+equal"),
 ];
 
+/// The SF Symbol of each standard shortcut, by its name, as macOS's menus and toolbars show those
+/// actions.
+const SHORTCUT_SYMBOLS: &[(&str, &str)] = &[
+    ("Settings", "gearshape"),
+    ("Help", "questionmark.circle"),
+    ("Hide", "eye.slash"),
+    ("Hide Others", "eye.slash.circle"),
+    ("Quit", "power"),
+    ("Close", "xmark.square"),
+    ("Close File", "xmark.square"),
+    ("Close All", "xmark.rectangle"),
+    ("Minimize", "minus.square"),
+    ("Minimize All", "rectangle.stack.badge.minus"),
+    ("Next Window", "macwindow.on.rectangle"),
+    ("Previous Window", "macwindow.on.rectangle"),
+    ("Enter Full Screen", "arrow.up.left.and.arrow.down.right"),
+    ("Cancel", "xmark.circle"),
+    ("New", "doc.badge.plus"),
+    ("Open", "folder"),
+    ("Save", "square.and.arrow.down"),
+    ("Duplicate", "plus.square.on.square"),
+    ("Print", "printer"),
+    ("Page Setup", "doc.text"),
+    ("Undo", "arrow.uturn.backward"),
+    ("Redo", "arrow.uturn.forward"),
+    ("Cut", "scissors"),
+    ("Copy", "doc.on.doc"),
+    ("Paste", "doc.on.clipboard"),
+    ("Paste As", "list.clipboard"),
+    ("Select All", "checkmark.square"),
+    ("Deselect All", "square"),
+    ("Emoji & Symbols", "face.smiling"),
+    ("Find", "magnifyingglass"),
+    ("Find Next", "arrow.down.circle"),
+    ("Find Previous", "arrow.up.circle"),
+    ("Jump to Selection", "scope"),
+    ("Jump to Search Field", "magnifyingglass.circle"),
+    ("Bold", "bold"),
+    ("Italic", "italic"),
+    ("Underline", "underline"),
+    ("Bigger", "textformat.size.larger"),
+    ("Smaller", "textformat.size.smaller"),
+    ("Align Left", "text.alignleft"),
+    ("Center", "text.aligncenter"),
+    ("Align Right", "text.alignright"),
+    ("Back", "chevron.backward"),
+    ("Forward", "chevron.forward"),
+    ("Enclosing Folder", "arrow.turn.left.up"),
+    ("Home", "house"),
+    ("Reload Page", "arrow.clockwise"),
+    ("Page Up", "chevron.up"),
+    ("Page Down", "chevron.down"),
+    ("Scroll to Beginning", "arrow.up.to.line"),
+    ("Scroll to End", "arrow.down.to.line"),
+    ("Open Location", "link"),
+    ("Zoom In", "plus.magnifyingglass"),
+];
+
+/// The symbol of a standard shortcut, by its keys, as it's a standard action.
+pub fn shortcut_symbol(keys: &str) -> Option<&'static str> {
+    let (name, _) = STANDARD_SHORTCUTS.iter().find(|(_, shortcut)| same_keys(shortcut, keys))?;
+    SHORTCUT_SYMBOLS.iter().find(|(own, _)| own == name).map(|(_, symbol)| *symbol)
+}
+
+/// The symbol an action is shown with: a standard shortcut's own, or its category's.
+pub fn action_symbol(action: &ActionType, category: Category) -> &'static str {
+    match action {
+        ActionType::Keypress(keys) => shortcut_symbol(keys).unwrap_or(category.symbol()),
+        _ => category.symbol(),
+    }
+}
+
 /// A shortcut's name with its keys as macOS writes them: "Copy (⌘C)".
 pub fn labelled_shortcut_name(name: &str, keys: &str) -> String {
     format!("{name} ({})", crate::keycodes::label(keys).unwrap_or_else(|| keys.to_string()))
@@ -599,6 +671,16 @@ mod tests {
             is_deleted: false,
             modifiers: Default::default(),
             apps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn every_standard_shortcut_has_a_symbol() {
+        for (name, keys) in STANDARD_SHORTCUTS {
+            assert!(shortcut_symbol(keys).is_some(), "{name}");
+        }
+        for (name, _) in SHORTCUT_SYMBOLS {
+            assert!(STANDARD_SHORTCUTS.iter().any(|(own, _)| own == name), "{name}");
         }
     }
 
