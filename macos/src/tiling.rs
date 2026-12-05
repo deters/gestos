@@ -709,6 +709,14 @@ impl Tiler {
         }
         if !self.windows.contains_key(&id) {
             let apart = self.apart.iter().find(|(apart, a)| *apart == id && a.why != Aside::ForRoom);
+            // A snapped one only comes back when the user drags it away. macOS, and some apps,
+            // move it a little after snapping it, which isn't the user taking it out.
+            if apart.is_some_and(|(_, a)| a.why == Aside::Snapped) && !self.mouse_down {
+                if let Some(frame) = frame.filter(|_| !snapped) {
+                    println!("gestos: Window {id} is snapped, and stays so at {frame:?}, as it wasn't dragged.");
+                }
+                return Change::Nothing;
+            }
             if apart.is_some() && !full && !fills && !snapped && !element.is_minimized() {
                 return if self.window_shown(element) { Change::Arrange } else { Change::Nothing };
             }
