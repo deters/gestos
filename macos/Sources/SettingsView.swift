@@ -231,6 +231,16 @@ struct SettingsView: View {
                     RowSwitch(label: "Tile Automatically", isOn: setting(\.tileAutomatically))
                 }
                 RowDivider()
+                SettingsRow(title: "Windows Without Room", subtitle: "Windows that don't fit on a tiled Space") {
+                    Picker("Windows Without Room", selection: setting(\.windowsWithoutRoom)) {
+                        Text("Minimize").tag("minimize")
+                        Text("Overlap").tag("overlap")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                RowDivider()
                 SettingsRow(title: "Window Gap") {
                     Stepper("\(model.settings.windowGap)", value: gap, in: 0...100)
                 }

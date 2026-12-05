@@ -87,7 +87,8 @@ struct Apart {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Aside {
-    /// Gestos minimized it, as there's no room for it.
+    /// There's no room for it: Gestos minimized it, or it stays open over the others, as the
+    /// user chose.
     ForRoom,
     /// The user minimized it.
     Minimized,
@@ -110,6 +111,8 @@ pub struct Tiler {
     /// Whether every Space is tiled, as it's shown, unless it's kept untiled.
     automatic: bool,
     gap: f64,
+    /// Whether windows there's no room for stay open over the others, instead of being minimized.
+    overlap: bool,
     /// The sizes given to windows, for apps that save them.
     sizes: Sizes,
     /// What was tiled before Gestos started again, until it's tiled again.
@@ -146,6 +149,7 @@ impl Tiler {
             kept_untiled: HashSet::new(),
             automatic: false,
             gap: 0.0,
+            overlap: crate::settings::load().windows_without_room == crate::settings::WithoutRoom::Overlap,
             sizes: Sizes::load(),
             restoring: Remembered::load(),
             minimized_here: HashMap::new(),
@@ -165,6 +169,25 @@ impl Tiler {
 
     pub fn set_gap(&mut self, gap: f64) {
         self.gap = gap;
+    }
+
+    /// Whether windows there's no room for stay open over the others. Set to minimize them, the
+    /// ones open over the others for room are minimized. Set to let them stay open, the minimized
+    /// ones stay so until there's room: shown all at once, they'd pile up over the others.
+    pub fn set_overlap(&mut self, overlap: bool) {
+        if self.overlap == overlap {
+            return;
+        }
+        self.overlap = overlap;
+        if overlap {
+            return;
+        }
+        for (id, apart) in &self.apart {
+            if apart.why == Aside::ForRoom && !apart.element.is_minimized() {
+                apart.element.set_minimized(true);
+                self.minimized_here.insert(*id, Instant::now());
+            }
+        }
     }
 
     /// The tiled windows, and the apps they're of, so that each one's closing is watched.
@@ -423,6 +446,7 @@ impl Tiler {
         }
         // Those minimized for lack of room stay minimized, at their own sizes, as on Linux: shown
         // all at once, they would pile up over the others. Each comes back when the user opens it.
+        // Those open over the others for lack of room stay where they are.
         self.apart.retain(|(_, apart)| apart.space != space);
         if self.dragged.is_some_and(|id| !self.windows.contains_key(&id)) {
             self.dragged = None;
@@ -573,14 +597,19 @@ impl Tiler {
         }
         match rect {
             Some(rect) => self.put(id, rect),
-            // There's no room for it even at the smallest size: it's minimized until there is.
+            // There's no room for it even at the smallest size: it's minimized until there is, or
+            // stays open over the others at its own size, as the user chose.
             None if dragged.is_none() => {
                 self.forget_given(id);
                 let Some(window) = self.leave(id) else { return };
-                println!("gestos: Window {id} is minimized, as there's no room for it.");
                 window.element.set_frame(window.original);
-                window.element.set_minimized(true);
-                self.minimized_here.insert(id, Instant::now());
+                if self.overlap {
+                    println!("gestos: Window {id} stays over the others, as there's no room for it.");
+                } else {
+                    println!("gestos: Window {id} is minimized, as there's no room for it.");
+                    window.element.set_minimized(true);
+                    self.minimized_here.insert(id, Instant::now());
+                }
                 self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::ForRoom, minimum: window.minimum }));
             }
             None => {}
@@ -649,6 +678,12 @@ impl Tiler {
         // macOS tells late: one Gestos minimized for room and has shown again since isn't
         // minimized anymore, and that isn't the user minimizing it.
         if self.is_own_minimizing(id) || !element.is_minimized() {
+            return false;
+        }
+        // One open over the others for lack of room stays minimized until the user shows it again,
+        // and isn't shown when there's room.
+        if let Some((_, apart)) = self.apart.iter_mut().find(|(apart, a)| *apart == id && a.why == Aside::ForRoom) {
+            apart.why = Aside::Minimized;
             return false;
         }
         let Some(window) = self.leave(id) else { return false };

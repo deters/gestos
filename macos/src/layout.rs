@@ -129,7 +129,7 @@ impl Layout {
         serde_json::from_str(&answer).map_err(|e| format!("{function} answered {answer:?}: {e}"))
     }
 
-    /// Where each window goes, in the same order, or `None` for the ones to minimize. The first
+    /// Where each window goes, in the same order, or `None` for the ones there's no room for. The first
     /// is the one touched last, which keeps its size and place where it can.
     pub fn tile_windows(&self, rects: &[Rect], area: Rect, gap: f64, minimums: &[(usize, Size)]) -> Vec<Option<Rect>> {
         let minimums = serde_json::to_string(minimums).unwrap_or_else(|_| "[]".to_string());

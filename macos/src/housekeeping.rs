@@ -142,6 +142,7 @@ pub fn report(state: &ReportState) -> String {
     }
     let settings = crate::settings::load();
     line(&mut out, "Window gap", &settings.window_gap.to_string());
+    line(&mut out, "Windows without room", settings.windows_without_room.name());
     line(&mut out, "Tiling shortcut", &settings.tile_shortcut);
 
     if let Ok(config) = &config {

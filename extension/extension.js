@@ -265,6 +265,9 @@ class WindowActions {
         this._gapId = settings.connect('changed::window-gap', () => this._onWorkAreasChanged());
         // Gestos's Preferences can tile every workspace, as they come, without tiling each one.
         this._autoId = settings.connect('changed::tile-automatically', () => this._onAutoChanged());
+        // Windows without room are minimized, or stay open over the tiled ones.
+        this._withoutRoomId = settings.connect('changed::windows-without-room',
+            () => this._onWithoutRoomChanged());
         // The Shell says when the session is about to end once the user confirms it.
         this._endSessionId = Gio.DBus.session.signal_subscribe(null,
             'org.gnome.SessionManager.EndSessionDialog', null,
@@ -337,6 +340,7 @@ class WindowActions {
         global.display.disconnect(this._workAreasId);
         this._settings.disconnect(this._gapId);
         this._settings.disconnect(this._autoId);
+        this._settings.disconnect(this._withoutRoomId);
         Gio.DBus.session.signal_unsubscribe(this._endSessionId);
         for (const id of this._middleIds)
             Gio.DBus.session.signal_unsubscribe(id);
@@ -957,7 +961,8 @@ class WindowActions {
         // Windows moved here from a workspace that isn't tiled join. New windows join once they're
         // on screen, as the Shell places them before that, which would undo their tile.
         tiling.addedId = workspace.connect('window-added', (_workspace, window) => {
-            if (this._findTiling(window)[1] || !window.mapped || !isTileable(window))
+            if (this._findTiling(window)[1] || this._isParked(window) || !window.mapped ||
+                !isTileable(window))
                 return;
             this._joinLater(tiling, window);
         });
@@ -977,7 +982,7 @@ class WindowActions {
                 join.idleId = 0;
                 this._stopJoining(tiling, window);
                 if (window.get_workspace() !== tiling.workspace || this._findTiling(window)[1] ||
-                    !window.mapped || !isTileable(window))
+                    this._isParked(window) || !window.mapped || !isTileable(window))
                     return GLib.SOURCE_REMOVE;
                 this._addToTiling(tiling, window);
                 this._layoutWhenReady(tiling);
@@ -1179,14 +1184,14 @@ class WindowActions {
 
     // Fits the windows of each monitor together at their original sizes and places, the one the
     // user touched last first. One being moved or resized is where the user has it, and the others
-    // make room for it, but only once it's left there do they get minimized for lack of room, or
-    // come back where there's room again. Those come after the others, so they only take room no
-    // other window needs.
+    // make room for it, but only once it's left there do they leave for lack of room, or come back
+    // where there's room again. Those come after the others, so they only take room no other
+    // window needs.
     _layout(tiling, dragged = null) {
         const gap = this._settings.get_int('window-gap');
         const parked = dragged ? []
             : [...tiling.parked.keys()].filter(window => window.get_workspace() === tiling.workspace);
-        // One snapped while it's still tiled isn't resized or minimized, and keeps its side.
+        // One snapped while it's still tiled isn't resized or left out, and keeps its side.
         const windows = [...tiling.order.filter(window => tiling.windows.has(window) &&
             !isSnapped(window)), ...parked].filter(window => {
             if (isOnMonitor(window))
@@ -1219,7 +1224,7 @@ class WindowActions {
                     return;
                 if (!rect) {
                     if (!dragged)
-                        this._minimizeForRoom(tiling, window);
+                        this._leaveForRoom(tiling, window);
                     return;
                 }
                 state.tile = rect;
@@ -1329,22 +1334,66 @@ class WindowActions {
         return minimums;
     }
 
-    // A window there's no room for leaves, at its original size, as it would come back. It's
-    // remembered, to come back once there's room for it.
-    _minimizeForRoom(tiling, window) {
+    // A window there's no room for leaves, at its original size, as it would come back, and is
+    // minimized, unless the user would rather have it stay open over the others. It's remembered,
+    // to come back once there's room for it.
+    _leaveForRoom(tiling, window) {
         const rect = copyRect(this._originals.get(window).rect);
         this._dropFromTiling(tiling, window);
         this._restoreOriginal(window);
         this._park(tiling, window, rect, true);
-        window.minimize();
+        if (!this._overlapsWithoutRoom())
+            window.minimize();
     }
 
-    // Windows minimized for lack of room, the one minimized last first, as it was touched last.
+    // Whether windows without room stay open over the tiled ones, instead of being minimized.
+    _overlapsWithoutRoom() {
+        return this._settings.get_string('windows-without-room') === 'overlap';
+    }
+
+    // Whether the window left a tiling for lack of room, minimized or not.
+    _isParked(window) {
+        return [...this._tilings.values()].some(tiling => tiling.parked.has(window));
+    }
+
+    // Set to minimize, windows open over the tiled ones for lack of room are minimized. Set to
+    // overlap, minimized ones stay so until there's room: shown all at once, they'd pile up.
+    _onWithoutRoomChanged() {
+        if (this._overlapsWithoutRoom())
+            return;
+        for (const tiling of this._tilings.values()) {
+            for (const window of tiling.parked.keys()) {
+                if (!window.minimized)
+                    window.minimize();
+            }
+        }
+    }
+
+    // Windows that left for lack of room, the one that left last first, as it was touched last.
     _park(tiling, window, rect, first) {
-        const entry = {rect, unmanagedId: window.connect('unmanaged',
-            () => this._forgetParked(tiling, window))};
+        const entry = {
+            rect,
+            unmanagedId: window.connect('unmanaged', () => this._forgetParked(tiling, window)),
+            workspaceId: window.connect('workspace-changed',
+                () => this._onParkedWorkspaceChanged(tiling, window)),
+        };
         tiling.parked = first ? new Map([[window, entry], ...tiling.parked])
             : new Map([...tiling.parked, [window, entry]]);
+    }
+
+    // One open over the others that the user moves to another workspace joins the tiling there, if
+    // that's tiled, and doesn't come back here.
+    _onParkedWorkspaceChanged(tiling, window) {
+        const target = window.get_workspace();
+        if (window.minimized || window.is_on_all_workspaces() || !target ||
+            target === tiling.workspace)
+            return;
+        this._forgetParked(tiling, window);
+        const joining = this._tilings.get(target);
+        if (joining && !this._findTiling(window)[1] && isTileable(window)) {
+            this._addToTiling(joining, window);
+            this._layoutWhenReady(joining);
+        }
     }
 
     _forgetParked(tiling, window) {
@@ -1352,10 +1401,11 @@ class WindowActions {
         if (!entry)
             return;
         window.disconnect(entry.unmanagedId);
+        window.disconnect(entry.workspaceId);
         tiling.parked.delete(window);
     }
 
-    // A window minimized for lack of room comes back as the one touched longest ago, at the place
+    // A window that left for lack of room comes back as the one touched longest ago, at the place
     // there's room for it.
     _unpark(tiling, window, rect) {
         const {rect: original} = tiling.parked.get(window);
@@ -1512,6 +1562,12 @@ class WindowActions {
     }
 
     _onMinimized(window) {
+        // One open over the others for lack of room that the user minimizes stays minimized until
+        // they show it again, and isn't shown when there's room.
+        if (this._overlapsWithoutRoom()) {
+            for (const parking of this._tilings.values())
+                this._forgetParked(parking, window);
+        }
         const [, tiling] = this._findTiling(window);
         if (!tiling)
             return;
@@ -1692,6 +1748,7 @@ class WindowActions {
             return;
         for (const window of active.list_windows()) {
             if (!isOnSharedMonitor(window) || !isTileable(window) || this._findTiling(window)[1] ||
+                this._isParked(window) ||
                 [...this._tilings.values()].some(tiling => tiling.aside.has(window)))
                 continue;
             // A maximized one stays that way, as one that opens maximized does.
@@ -1714,7 +1771,7 @@ class WindowActions {
         const reopened = this._takeClosedSize(window);
         const workspace = window.get_workspace();
         const tiling = workspace && this._tilings.get(workspace);
-        if (tiling && !tiling.windows.has(window) && isTileable(window)) {
+        if (tiling && !tiling.windows.has(window) && !this._isParked(window) && isTileable(window)) {
             if (isMaximizedAtAll(window) && !reopened) {
                 this._setAside(tiling, window, null);
                 tiling.aside.get(window).settle();

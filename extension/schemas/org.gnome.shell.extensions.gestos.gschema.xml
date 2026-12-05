@@ -27,6 +27,15 @@
       <summary>Tile automatically</summary>
       <description>Whether every workspace is tiled, also ones added later, without tiling each one.</description>
     </key>
+    <key name="windows-without-room" type="s">
+      <choices>
+        <choice value="minimize"/>
+        <choice value="overlap"/>
+      </choices>
+      <default>'minimize'</default>
+      <summary>Windows without room</summary>
+      <description>What happens to the windows that don't fit on a tiled workspace, even at their smallest sizes: they're minimized, the ones touched longest ago first, or they stay open at their own sizes over the tiled ones. Either way, they join the tiling again once there's room.</description>
+    </key>
     <key name="tiled-workspaces" type="ai">
       <default>[]</default>
       <summary>Tiled workspaces</summary>

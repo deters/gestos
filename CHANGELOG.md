@@ -26,6 +26,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New actions for Finder: "Copy Path", "Open in Terminal", "New Text File" and "Show or Hide Hidden Files". (macOS)
 - New step "AppleScript" in "Advanced Action": runs an AppleScript. (macOS)
 - A window snapped to a side or a corner of the screen, by macOS or by an app like Rectangle, keeps its place while tiling, and the other windows are tiled beside it. (macOS)
+- New option "Windows Without Room" in Settings, under "Window Tiling". When windows don't fit on a tiled workspace, "Minimize" minimizes the ones you touched longest ago, as before. "Overlap" leaves them open at their own size, on top of the tiled windows. Either way, they join the tiling again once there's room. (GNOME, macOS)
 - New item "Delete Gesture" in the menu of a gesture's row, which opens with the right button, a long press, or the Menu key. A toast offers to bring the gesture back.
 
 ### Changed

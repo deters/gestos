@@ -491,6 +491,8 @@ pub struct SettingsView {
     #[serde(default)]
     pub tile_automatically: bool,
     #[serde(default)]
+    pub windows_without_room: settings::WithoutRoom,
+    #[serde(default)]
     pub trackpad_fingers: u8,
     #[serde(default)]
     pub move_windows_with_four_fingers: bool,
@@ -508,6 +510,7 @@ pub fn settings_view() -> SettingsView {
         shortcut_label: crate::keycodes::label(&settings.tile_shortcut).unwrap_or_default(),
         window_gap: settings.window_gap,
         tile_automatically: settings.tile_automatically,
+        windows_without_room: settings.windows_without_room,
         trackpad_fingers: settings.trackpad_fingers,
         move_windows_with_four_fingers: settings.move_windows_with_four_fingers,
         tile_shortcut: settings.tile_shortcut,
@@ -523,6 +526,7 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
         window_gap: view.window_gap.min(100),
         tile_shortcut: view.tile_shortcut.clone(),
         tile_automatically: view.tile_automatically,
+        windows_without_room: view.windows_without_room,
         trackpad_fingers: view.trackpad_fingers,
         move_windows_with_four_fingers: view.move_windows_with_four_fingers,
         // Not one of the window's settings; it's kept as it is.
@@ -541,8 +545,10 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
             register_shortcut(state, &saved.tile_shortcut);
         }
         let gap = saved.window_gap as f64;
+        let overlap = saved.windows_without_room == settings::WithoutRoom::Overlap;
         on_tiles(move || {
             with_tiles(|tiles| {
+                tiles.tiler.set_overlap(overlap);
                 if tiles.tiler.any() && tiles.tiler.gap() != gap {
                     tiles.tiler.set_gap(gap);
                     arrange(tiles);

@@ -302,6 +302,38 @@ fn path_style_buttons(settings: Option<&gio::Settings>) -> gtk::Box {
     buttons
 }
 
+/// What happens to windows that don't fit on a tiled workspace: they're minimized, or they stay
+/// open over the tiled ones. With an extension from before the setting, the buttons are off.
+fn without_room_buttons(settings: Option<&gio::Settings>) -> gtk::Box {
+    const CHOICES: [(&str, &str); 2] = [("Minimize", "minimize"), ("Overlap", "overlap")];
+    const KEY: &str = "windows-without-room";
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    buttons.add_css_class("linked");
+    buttons.set_valign(gtk::Align::Center);
+    let settings = settings.filter(|settings| {
+        settings.settings_schema().is_some_and(|schema| schema.has_key(KEY))
+    });
+    let current = settings.map(|settings| settings.string(KEY));
+    let mut first: Option<gtk::ToggleButton> = None;
+    for (label, choice) in CHOICES {
+        let toggle = gtk::ToggleButton::with_label(label);
+        toggle.set_group(first.as_ref());
+        toggle.set_active(current.as_deref().unwrap_or("minimize") == choice);
+        if let Some(settings) = settings {
+            let settings = settings.clone();
+            toggle.connect_toggled(move |toggle| {
+                if toggle.is_active() {
+                    let _ = settings.set_string(KEY, choice);
+                }
+            });
+        }
+        buttons.append(&toggle);
+        first.get_or_insert(toggle);
+    }
+    buttons.set_sensitive(settings.is_some());
+    buttons
+}
+
 /// On X11 and KDE, Gestos draws gestures' paths itself, as its configuration says.
 fn daemon_path_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
     let title = "Show Gesture Path";
@@ -1044,6 +1076,13 @@ pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
         }
         auto_box.append(&auto);
         tiling_list.add(&auto_row);
+        let (room_row, room_box, _) = settings_row(
+            "Windows Without Room",
+            "Windows that don't fit on a tiled workspace",
+        );
+        room_box.append(&without_room_buttons(extension_settings.as_ref()));
+        tiling_list.add(&room_row);
+        needs_extension.push(room_row);
         gap_box.append(&gap);
         tiling_list.add(&gap_row);
         needs_extension.push(auto_row);

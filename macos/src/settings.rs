@@ -19,6 +19,10 @@ fn file_text(settings: &Settings) -> String {
          # Whether every Space is tiled as it's shown, without switching each on.\n\
          tile_automatically: {}\n\
          \n\
+         # What happens to windows that don't fit on a tiled Space, even at their smallest sizes:\n\
+         # minimize, the ones touched longest ago first, or overlap, staying open over the others.\n\
+         windows_without_room: {}\n\
+         \n\
          # How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.\n\
          trackpad_fingers: {}\n\
          \n\
@@ -27,7 +31,8 @@ fn file_text(settings: &Settings) -> String {
          \n\
          # Whether mouse gestures are off, so the mouse works as without Gestos.\n\
          gestures_stopped: {}\n",
-        settings.window_gap, settings.tile_shortcut, settings.tile_automatically, settings.trackpad_fingers,
+        settings.window_gap, settings.tile_shortcut, settings.tile_automatically,
+        settings.windows_without_room.name(), settings.trackpad_fingers,
         settings.move_windows_with_four_fingers, settings.gestures_stopped
     )
 }
@@ -49,6 +54,8 @@ pub struct Settings {
     /// Whether every Space is tiled as it's shown, as GNOME's Tile Automatically tiles every
     /// workspace.
     pub tile_automatically: bool,
+    /// What happens to windows that don't fit on a tiled Space, as GNOME's Windows Without Room.
+    pub windows_without_room: WithoutRoom,
     /// How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.
     pub trackpad_fingers: u8,
     /// Whether four fingers move the window under the pointer, while three draw gestures.
@@ -63,9 +70,32 @@ impl Default for Settings {
             window_gap: 8,
             tile_shortcut: "Control+Alt+T".to_string(),
             tile_automatically: false,
+            windows_without_room: WithoutRoom::Minimize,
             trackpad_fingers: 0,
             move_windows_with_four_fingers: false,
             gestures_stopped: false,
+        }
+    }
+}
+
+/// What happens to windows that don't fit on a tiled Space, even at their smallest sizes. Either
+/// way, they're tiled again once there's room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WithoutRoom {
+    /// They're minimized, the ones touched longest ago first.
+    #[default]
+    Minimize,
+    /// They stay open at their own sizes, over the tiled ones.
+    Overlap,
+}
+
+impl WithoutRoom {
+    /// The name in the settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            WithoutRoom::Minimize => "minimize",
+            WithoutRoom::Overlap => "overlap",
         }
     }
 }
@@ -132,6 +162,7 @@ mod tests {
             window_gap: 0,
             tile_shortcut: "Super+Shift+F5".to_string(),
             tile_automatically: true,
+            windows_without_room: WithoutRoom::Overlap,
             trackpad_fingers: 3,
             move_windows_with_four_fingers: true,
             gestures_stopped: true,
@@ -143,6 +174,13 @@ mod tests {
     fn keeps_defaults_for_what_is_left_out() {
         assert_eq!(parse("window_gap: 0\n").unwrap(), Settings { window_gap: 0, ..Settings::default() });
         assert_eq!(parse("").unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn reads_what_windows_without_room_do() {
+        assert_eq!(parse("windows_without_room: overlap\n").unwrap().windows_without_room, WithoutRoom::Overlap);
+        assert_eq!(parse("window_gap: 0\n").unwrap().windows_without_room, WithoutRoom::Minimize);
+        assert!(parse("windows_without_room: hide\n").is_err());
     }
 
     #[test]

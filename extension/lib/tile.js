@@ -350,7 +350,7 @@ function sliceWindows(plan) {
  * the line that best separates the windows, so they keep their order across the screen. Each gets
  * the room it needs, as close to where it was as the others let it be, and the first one keeps its
  * place where there's room. When even the smallest sizes don't fit, the windows the user touched
- * longest ago are minimized, until the rest do.
+ * longest ago are left out, until the rest do.
  *
  * @param {Array<{x: number, y: number, width: number, height: number}>} rects - the windows at the
  *   size and place they'd have on their own, the one the user touched last first
@@ -359,7 +359,7 @@ function sliceWindows(plan) {
  * @param {Map<number, {width: number, height: number}>} [minimums] - the smallest size of windows,
  *   by their index
  * @returns {Array<{x: number, y: number, width: number, height: number}|null>} where each window
- *   goes, in the same order, or null for the ones to minimize
+ *   goes, in the same order, or null for the ones there's no room for
  */
 export function tileWindows(rects, area, gap = 0, minimums = new Map()) {
     // Half the gap inside the area, and half around every window, adds up to the full gap both
