@@ -21,10 +21,10 @@ const FADE_TIME = 300;
 // Room around the path for the particles of fire and magic powder, which drift off it.
 const PARTICLE_ROOM = 80;
 // The most particles at once, so that a long gesture can't slow the shell down.
-const MAX_PARTICLES = 400;
+const MAX_PARTICLES = 600;
 const PARTICLE_STYLES = {
-    // Rise from the path, going from yellow to red as they cool.
-    fire: {perFrame: 3, life: [0.35, 0.7], speed: 25, rise: -110, gravity: 0, size: [2, 5]},
+    // Rise from all along the path, going from yellow to red as they cool.
+    fire: {perFrame: 3, along: true, life: [0.35, 0.7], speed: 25, rise: -110, gravity: 0, size: [2, 5]},
     // Scatter from the pointer and sink, glittering.
     powder: {perFrame: 3, life: [0.5, 1.0], speed: 60, rise: 0, gravity: 120, size: [1.2, 3]},
 };
@@ -123,11 +123,26 @@ export class GestureTrail {
             this._area.queue_repaint();
     }
 
+    // A point anywhere along the path, for the fire to rise from the whole line.
+    _pointAlong() {
+        const points = this._points;
+        const i = Math.floor(Math.random() * (points.length - 1));
+        const t = Math.random();
+        return [points[i][0] + (points[i + 1][0] - points[i][0]) * t,
+            points[i][1] + (points[i + 1][1] - points[i][1]) * t];
+    }
+
     _emit(style) {
-        const at = this._points.at(-1);
-        if (!at)
+        if (!this._points.length)
             return;
-        for (let i = 0; i < style.perFrame && this._particles.length < MAX_PARTICLES; i++) {
+        // The longer the path, the more it takes to cover it, up to a few more than the tip alone.
+        const count = style.along
+            ? style.perFrame + Math.min(Math.floor(this._points.length / 15), 5)
+            : style.perFrame;
+        for (let i = 0; i < count && this._particles.length < MAX_PARTICLES; i++) {
+            // The first of them always at the tip, so it burns where the pointer is.
+            const at = style.along && i > 0 && this._points.length > 1
+                ? this._pointAlong() : this._points.at(-1);
             const angle = Math.random() * 2 * Math.PI;
             const speed = Math.random() * style.speed;
             const between = ([low, high]) => low + Math.random() * (high - low);
