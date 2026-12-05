@@ -1,5 +1,14 @@
 # Gestos
 
+## Compiling
+
+- Compile every change, and run its tests, before committing it: the Linux app and daemon, the
+  GNOME extension's tests, and the macOS app when the change touches `macos/`. Say what was
+  compiled and what wasn't.
+- Don't install what was compiled. The user installs it.
+- On the user's Mac, a Linux machine is reachable by putting `x` before a command, like
+  `x cargo build`. Build and test the Linux side there, and the macOS side on the Mac itself.
+
 ## No shortcuts through other programs
 
 - Use a library Gestos already depends on before running a command-line program for the same
