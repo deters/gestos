@@ -14,12 +14,15 @@ archs=${ARCHS:-$(uname -m)}
 # replaced: macOS then refuses the events it sends, and a gesture under way never ends.
 # Spotlight leaves out a folder named .noindex, so it doesn't offer this unsigned copy to open.
 built=target/staging.noindex/Gestos.app
+# Put together beside it first, and moved there once it's whole, so sign-app.sh never finds half
+# an app.
+building=target/staging.noindex/building/Gestos.app
 
 # Homebrew's Rust is built for macOS 14, so that's the oldest Gestos runs on.
 export MACOSX_DEPLOYMENT_TARGET=14.0
 
-rm -rf "$built"
-mkdir -p "$built/Contents/MacOS"
+rm -rf "$building"
+mkdir -p "$building/Contents/MacOS"
 binaries=""
 for arch in $archs; do
     case $arch in
@@ -43,12 +46,15 @@ for arch in $archs; do
     binaries="$binaries target/gestos-$arch"
 done
 # shellcheck disable=SC2086
-lipo -create $binaries -output "$built/Contents/MacOS/gestos"
+lipo -create $binaries -output "$building/Contents/MacOS/gestos"
 # The action templates, which Gestos reads from its Resources.
-mkdir -p "$built/Contents/Resources/action-templates"
-cp action-templates/*.yaml "$built/Contents/Resources/action-templates/"
+mkdir -p "$building/Contents/Resources/action-templates"
+cp action-templates/*.yaml "$building/Contents/Resources/action-templates/"
 # The bundle's version is numbers only.
 short=$(echo "$version" | sed 's/ .*//')
-sed -e "s/@VERSION@/$short/g" Info.plist > "$built/Contents/Info.plist"
+sed -e "s/@VERSION@/$short/g" Info.plist > "$building/Contents/Info.plist"
+rm -rf "$built"
+mv "$building" "$built"
+rmdir "$(dirname "$building")"
 
 echo "Compiled $built, version $version, for $archs. sign-app.sh signs it and puts it in place."
