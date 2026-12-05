@@ -906,22 +906,31 @@ fn snap_side(tiles: &mut Tiles, window: &Win, left: bool) {
         arrange(tiles);
     }
     let id = window.window_id().unwrap_or(0);
+    let back = window.frame().is_some_and(|f| crate::tiling::snapped_side(f, &screen_areas()) == Some(left));
+    if !back {
+        tiles.tiler.window_snapped(window);
+    }
     match crate::mac_actions::snap_side(window, left) {
         Ok(done) => {
             println!("gestos: Window {id} was {done} with the trackpad.");
-            // Once macOS has put it back, it's tiled again.
-            if done.starts_with("put back") {
-                let window = window.clone();
-                after(0.5, move || {
-                    with_tiles(|tiles| {
-                        if tiles.tiler.window_shown(&window) {
-                            arrange(tiles);
-                        }
-                    })
-                });
+            // Once macOS has put it there, the others are tiled in the room it leaves them, or
+            // it's tiled again once it's back.
+            let window = window.clone();
+            after(0.6, move || {
+                with_tiles(|tiles| {
+                    if !back || tiles.tiler.window_shown(&window) {
+                        arrange(tiles);
+                    }
+                })
+            });
+        }
+        Err(e) => {
+            println!("gestos: Window {id} wasn't snapped: {e}.");
+            // It's tiled again, as it stays where it was.
+            if !back && tiles.tiler.window_shown(window) {
+                arrange(tiles);
             }
         }
-        Err(e) => println!("gestos: Window {id} wasn't snapped: {e}."),
     }
 }
 
