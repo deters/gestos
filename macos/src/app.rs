@@ -746,23 +746,21 @@ fn on_moving(drawing: Drawing) {
                 if let Some((window, (x, y), (px, py))) = &tiles.moving {
                     let started = std::time::Instant::now();
                     if let Some((frame, area, side)) = tiles.resizing {
-                        match tiles.resize_way {
-                            Some(ResizeWay::Snapped) => return,
-                            Some(ResizeWay::Resizing) => {}
+                        let way = match tiles.resize_way {
+                            Some(way) => way,
                             // Which way they went first, once they've gone far enough to tell.
                             None if dx.abs().max(dy.abs()) < RESIZE_WAY_DISTANCE => return,
-                            None if dx.abs() > dy.abs() => {
-                                tiles.resize_way = Some(ResizeWay::Snapped);
-                                let window = window.clone();
-                                snap_side(tiles, &window, dx < 0.0);
-                                return;
-                            }
-                            None => tiles.resize_way = Some(ResizeWay::Resizing),
-                        }
-                        // Up makes it bigger, as the fingers go up the trackpad.
-                        window.set_frame(match side {
-                            Some(left) => resized_snapped(frame, -dy, area, left),
-                            None => resized(frame, -dy, area),
+                            None => *tiles.resize_way.insert(if dx.abs() > dy.abs() { ResizeWay::Width } else { ResizeWay::Size }),
+                        };
+                        // Up and right make it bigger, down and left smaller.
+                        let by = match way {
+                            ResizeWay::Size => -dy,
+                            ResizeWay::Width => dx,
+                        };
+                        window.set_frame(match (side, way) {
+                            (Some(left), _) => resized_snapped(frame, by, area, left),
+                            (None, ResizeWay::Size) => resized(frame, by, area),
+                            (None, ResizeWay::Width) => resized_width(frame, by, area),
                         });
                     } else {
                         // In steps, as each one waits for the app to move the window.
@@ -786,11 +784,8 @@ fn on_moving(drawing: Drawing) {
                 if let Some((window, ..)) = tiles.moving.take() {
                     let (steps, took) = std::mem::take(&mut tiles.moving_steps);
                     let each = if steps > 0 { took.as_millis() / steps as u128 } else { 0 };
-                    let how = match (tiles.resizing.take(), tiles.resize_way.take()) {
-                        (Some(_), Some(ResizeWay::Snapped)) => "snapped",
-                        (Some(_), _) => "resized",
-                        _ => "moved",
-                    };
+                    tiles.resize_way = None;
+                    let how = if tiles.resizing.take().is_some() { "resized" } else { "moved" };
                     println!(
                         "gestos: Window {} was {how} with the trackpad, in {steps} steps of {each} ms.",
                         window.window_id().unwrap_or(0)
@@ -887,52 +882,16 @@ extern "C" {
 /// How far four fingers move a window at a time.
 const MOVE_STEP: f64 = 12.0;
 
-/// What four fingers do with the window they resize, found by which way they go first.
+/// What four fingers do with the window they resize, found by which way they go first: up or
+/// down, its size, or left or right, its width.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ResizeWay {
-    Resizing,
-    Snapped,
+    Size,
+    Width,
 }
 
 /// How far four fingers go before which way they went tells what they do, in points on the screen.
 const RESIZE_WAY_DISTANCE: f64 = 24.0;
-
-/// Four fingers going left or right snap the window to that half of its screen, as macOS does, or
-/// put it back to its previous size when it's snapped to that side already. Tiling sets it apart
-/// while it's snapped, and tiles it again once it's back.
-fn snap_side(tiles: &mut Tiles, window: &Win, left: bool) {
-    // Not a window moved by hand anymore, so tiling sees it snapped, as by macOS.
-    if tiles.tiler.mouse_released() {
-        arrange(tiles);
-    }
-    let id = window.window_id().unwrap_or(0);
-    let back = window.frame().is_some_and(|f| crate::tiling::snapped_side(f, &screen_areas()) == Some(left));
-    if !back {
-        tiles.tiler.window_snapped(window);
-    }
-    match crate::mac_actions::snap_side(window, left) {
-        Ok(done) => {
-            println!("gestos: Window {id} was {done} with the trackpad.");
-            // Once macOS has put it there, the others are tiled in the room it leaves them, or
-            // it's tiled again once it's back.
-            let window = window.clone();
-            after(0.6, move || {
-                with_tiles(|tiles| {
-                    if !back || tiles.tiler.window_shown(&window) {
-                        arrange(tiles);
-                    }
-                })
-            });
-        }
-        Err(e) => {
-            println!("gestos: Window {id} wasn't snapped: {e}.");
-            // It's tiled again, as it stays where it was.
-            if !back && tiles.tiler.window_shown(window) {
-                arrange(tiles);
-            }
-        }
-    }
-}
 
 /// The smallest four fingers make a window, unless it was smaller already.
 const SMALLEST_RESIZED: f64 = 200.0;
@@ -949,6 +908,15 @@ fn resized(frame: Rect, by: f64, area: Rect) -> Rect {
     let (cx, cy) = frame.center();
     let place = |middle: f64, size: f64, start: f64, span: f64| (middle - size / 2.0).min(start + span - size).max(start);
     Rect::new(place(cx, width, area.x, area.width), place(cy, height, area.y, area.height), width, height)
+}
+
+/// A window four fingers make wider by how far they went right, or narrower by how far they went
+/// left, around its middle, as far as its screen holds it.
+fn resized_width(frame: Rect, by: f64, area: Rect) -> Rect {
+    let least = SMALLEST_RESIZED.min(frame.width);
+    let width = (frame.width + 2.0 * by).clamp(least, area.width.max(least));
+    let x = (frame.center().0 - width / 2.0).min(area.x + area.width - width).max(area.x);
+    Rect::new(x, frame.y, width, frame.height)
 }
 
 /// A snapped window four fingers resize: only its edge away from the side it's snapped to moves,
@@ -1558,5 +1526,14 @@ mod tests {
         let right = Rect::new(720.0, 25.0, 720.0, 875.0);
         assert_eq!(resized_snapped(right, -50.0, area, false), Rect::new(820.0, 25.0, 620.0, 875.0));
         assert_eq!(resized_snapped(right, 50.0, area, false), Rect::new(620.0, 25.0, 820.0, 875.0));
+    }
+
+    #[test]
+    fn four_fingers_change_a_windows_width_left_and_right() {
+        let area = Rect::new(0.0, 25.0, 1440.0, 875.0);
+        let frame = Rect::new(400.0, 300.0, 600.0, 400.0);
+        assert_eq!(resized_width(frame, 50.0, area), Rect::new(350.0, 300.0, 700.0, 400.0));
+        assert_eq!(resized_width(frame, -50.0, area), Rect::new(450.0, 300.0, 500.0, 400.0));
+        assert_eq!(resized_width(frame, 2000.0, area), Rect::new(0.0, 300.0, 1440.0, 400.0));
     }
 }

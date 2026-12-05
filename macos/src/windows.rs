@@ -384,31 +384,6 @@ impl Element {
         unsafe { AXUIElementPerformAction(self.0, action.0) == AX_SUCCESS }
     }
 
-    /// Makes this window its app's main one, and the app the one in front, as clicking it does.
-    pub fn bring_to_front(&self) {
-        unsafe {
-            Element::app(self.pid()).set_attribute("AXFrontmost", kCFBooleanTrue);
-            self.set_attribute("AXMain", kCFBooleanTrue);
-        }
-        self.raise();
-    }
-
-    /// The first of its menu items, or of their submenus, with this identifier, as macOS gives
-    /// its own items whatever language they're in.
-    pub fn menu_item(&self, identifier: &str, depth: usize) -> Option<Element> {
-        for child in self.elements("AXChildren") {
-            if child.string("AXIdentifier") == identifier {
-                return Some(child);
-            }
-            if depth > 0 {
-                if let Some(found) = child.menu_item(identifier, depth - 1) {
-                    return Some(found);
-                }
-            }
-        }
-        None
-    }
-
     pub fn raise(&self) -> bool {
         let action = CfString::new("AXRaise");
         unsafe { AXUIElementPerformAction(self.0, action.0) == AX_SUCCESS }

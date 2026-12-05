@@ -69,35 +69,6 @@ fn toggle_half(half: fn(Rect) -> Rect) -> Result<(), String> {
     place(move |frame, area, _| half_or_back(frame, area, half))
 }
 
-/// Snaps a window to the left or right half of its screen as macOS does, with its own items in
-/// Window ▸ Move & Resize, or puts it back to its previous size when it's snapped to that side
-/// already. Gives what it did, for the log.
-pub fn snap_side(window: &windows::Win, left: bool) -> Result<&'static str, String> {
-    let element = window.ax().ok_or("Gestos's own windows aren't snapped this way")?;
-    let frame = window.frame().ok_or("The window has no place on the screen")?;
-    let side = crate::tiling::snapped_side(frame, &crate::app::screen_areas());
-    let (identifier, done) = match (side == Some(left), left) {
-        (true, _) => ("_zoomUntile:", "put back to its previous size"),
-        (false, true) => ("_zoomLeft:", "snapped left"),
-        (false, false) => ("_zoomRight:", "snapped right"),
-    };
-    // The items act on the app's main window, so it's made that first.
-    element.bring_to_front();
-    let bar = windows::Element::app(window.pid()).child("AXMenuBar").ok_or("Its app has no menus")?;
-    // The Window menu is near the end.
-    let item = bar
-        .elements("AXChildren")
-        .iter()
-        .rev()
-        .find_map(|menu| menu.menu_item(identifier, 4))
-        .ok_or("Its app has no Move & Resize items, as macOS 15 gives apps")?;
-    if item.press() {
-        Ok(done)
-    } else {
-        Err("Its app didn't do it".to_string())
-    }
-}
-
 fn half_or_back(frame: Rect, area: Rect, half: fn(Rect) -> Rect) -> Rect {
     let target = half(area);
     let Some(id) = current_window() else { return target };

@@ -784,18 +784,6 @@ impl Tiler {
         self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::Snapped, minimum: window.minimum }));
     }
 
-    /// A window Gestos is about to have macOS snap, which takes the room beside the windows
-    /// snapped already, so it may not be a half: it leaves the tiles now, so they don't hold it
-    /// back while macOS moves it.
-    pub fn window_snapped(&mut self, element: &Win) {
-        let Some(id) = self.id_of(element) else { return };
-        if let Some(window) = self.windows.get_mut(&id) {
-            // How small it got in its tile isn't how small it gets on its side.
-            window.minimum = None;
-            self.set_snapped_aside(id);
-        }
-    }
-
     /// The user started moving or resizing a tiled window with the mouse. It becomes the one
     /// touched last, and one being moved gets its original size back, as on GNOME.
     fn start_drag(&mut self, id: WindowId) {

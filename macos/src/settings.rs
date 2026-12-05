@@ -23,8 +23,8 @@ fn file_text(settings: &Settings) -> String {
          trackpad_fingers: {}\n\
          \n\
          # What four fingers do with the active window while three draw gestures: off, move it,\n\
-         # or resize it, bigger as they go up and smaller as they go down, and snap it to a side\n\
-         # as they go left or right.\n\
+         # or resize it, bigger as they go up and smaller as they go down, wider as they go right\n\
+         # and narrower as they go left.\n\
          four_fingers: {}\n\
          \n\
          # Whether mouse gestures are off, so the mouse works as without Gestos.\n\
