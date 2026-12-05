@@ -30,7 +30,8 @@ if [ -n "$running" ]; then
     tries=0
     while kill -0 $running 2>/dev/null; do
         tries=$((tries + 1))
-        if [ $tries -gt 50 ]; then
+        # Quitting gives tiled windows their sizes back, which slow apps can take a while for.
+        if [ $tries -gt 150 ]; then
             echo "Gestos didn't quit, so $app wasn't replaced; the new one is in $built." >&2
             exit 1
         fi
