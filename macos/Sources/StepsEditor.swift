@@ -122,43 +122,47 @@ struct StepsEditor: View {
         let steps = Steps.read(text)
         // "Steps", and a button for each kind of step, as on Linux: a "+" and a word, so it's
         // clear they add a step, and which. Those that open a window say so with "…" in their
-        // help. An app comes first, so that the steps after it go to it.
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Steps")
-            WrappingRow(spacing: 10) {
-            addButton("App", help: "Open an App…") { pickingApp = -1 }
-            // A new shortcut is recorded first, and added once it's set.
-            addButton("Shortcut", help: "Press a Shortcut…") { recording = -1 }
-            addButton("Type", help: "Type a Text") { change(steps) { $0.append(.type(text: "", variables: false)) } }
-            addButton("Command", help: "Run a Command") { editingCommand = -1 }
-            addButton("Copy", help: "Copy the Selection") { change(steps) { $0.append(.copy("Files")) } }
-            addButton("Pause", help: "Add a Pause") { change(steps) { $0.append(.wait(200)) } }
-            addButton("Result", help: "Show the Result of the Command") { change(steps) { $0.append(.show(5)) } }
-            // Only on macOS, where AppleScript is, so last.
-            addButton("AppleScript", help: "Run an AppleScript") { editingScript = -1 }
+        // help. An app comes first, so that the steps after it go to it. The buttons and the steps
+        // are in one stack, which the sheets hang on: on the list of steps, they'd hang on each
+        // step, and with none there'd be none to open.
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Steps")
+                WrappingRow(spacing: 10) {
+                addButton("App", help: "Open an App…") { pickingApp = -1 }
+                // A new shortcut is recorded first, and added once it's set.
+                addButton("Shortcut", help: "Press a Shortcut…") { recording = -1 }
+                addButton("Type", help: "Type a Text") { change(steps) { $0.append(.type(text: "", variables: false)) } }
+                addButton("Command", help: "Run a Command") { editingCommand = -1 }
+                addButton("Copy", help: "Copy the Selection") { change(steps) { $0.append(.copy("Files")) } }
+                addButton("Pause", help: "Add a Pause") { change(steps) { $0.append(.wait(200)) } }
+                addButton("Result", help: "Show the Result of the Command") { change(steps) { $0.append(.show(5)) } }
+                // Only on macOS, where AppleScript is, so last.
+                addButton("AppleScript", help: "Run an AppleScript") { editingScript = -1 }
+                }
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(minHeight: 44)
-        ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-            RowDivider()
-            HStack(spacing: 10) {
-                Image(systemName: step.symbol).frame(width: 18).foregroundStyle(.secondary)
-                Text(step.kind).foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
-                value(of: step, at: index, in: steps)
-                Spacer(minLength: 4)
-                Button { move(steps, index, by: -1) } label: { Image(systemName: "chevron.up") }
-                    .buttonStyle(.borderless).disabled(index == 0).help("Move up")
-                Button { move(steps, index, by: 1) } label: { Image(systemName: "chevron.down") }
-                    .buttonStyle(.borderless).disabled(index + 1 == steps.count).help("Move down")
-                Button { change(steps) { $0.remove(at: index) } } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless).help("Remove")
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(minHeight: 44)
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                RowDivider()
+                HStack(spacing: 10) {
+                    Image(systemName: step.symbol).frame(width: 18).foregroundStyle(.secondary)
+                    Text(step.kind).foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
+                    value(of: step, at: index, in: steps)
+                    Spacer(minLength: 4)
+                    Button { move(steps, index, by: -1) } label: { Image(systemName: "chevron.up") }
+                        .buttonStyle(.borderless).disabled(index == 0).help("Move up")
+                    Button { move(steps, index, by: 1) } label: { Image(systemName: "chevron.down") }
+                        .buttonStyle(.borderless).disabled(index + 1 == steps.count).help("Move down")
+                    Button { change(steps) { $0.remove(at: index) } } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless).help("Remove")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(minHeight: 44)
+            }
         }
         .sheet(isPresented: Binding(get: { editingScript != nil }, set: { if !$0 { editingScript = nil } })) {
             let steps = Steps.read(text)
