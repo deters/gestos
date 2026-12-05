@@ -125,6 +125,9 @@ pub struct Tiler {
     apart: Vec<(WindowId, Apart)>,
     /// Where each snapped window was last seen, to tell the user moving it away from resizing it.
     snapped_at: HashMap<WindowId, Rect>,
+    /// Whether a snapped window was resized while the button was down, so the others are tiled
+    /// again in the room it leaves once it's let go.
+    snapped_resized: bool,
     dragged: Option<WindowId>,
     pub mouse_down: bool,
     pointer_x: f64,
@@ -156,6 +159,7 @@ impl Tiler {
             windows: HashMap::new(),
             apart: Vec::new(),
             snapped_at: HashMap::new(),
+            snapped_resized: false,
             dragged: None,
             mouse_down: false,
             pointer_x: 0.0,
@@ -724,12 +728,21 @@ impl Tiler {
             if apart.is_some_and(|(_, a)| a.why == Aside::Snapped) {
                 let Some(frame) = frame else { return Change::Nothing };
                 let last = self.snapped_at.get(&id).copied().unwrap_or(frame);
-                let moved = self.mouse_down
-                    && !(close(frame.x, last.x) && close(frame.y, last.y))
-                    && self.layout.has_size(frame, last.size());
+                // Compared with where it was a moment ago, as it's told about in small steps.
+                let resized = !(close(frame.width, last.width) && close(frame.height, last.height));
+                let moved = self.mouse_down && !resized && !(close(frame.x, last.x) && close(frame.y, last.y));
                 if !moved {
                     self.snapped_at.insert(id, frame);
-                    return Change::Nothing;
+                    // Resized, it leaves the others more room or less: they're tiled again in it,
+                    // once it's let go.
+                    if !resized {
+                        return Change::Nothing;
+                    }
+                    if self.mouse_down {
+                        self.snapped_resized = true;
+                        return Change::Nothing;
+                    }
+                    return Change::Arrange;
                 }
                 self.snapped_at.remove(&id);
                 println!("gestos: Window {id} was moved away from its side.");
@@ -786,10 +799,11 @@ impl Tiler {
     }
 
     /// The mouse was let go of. Where a dragged window was left becomes its own size and place.
-    /// Returns whether a drag ended.
+    /// Returns whether a drag ended, or a snapped window was resized, which the tiles follow.
     pub fn mouse_released(&mut self) -> bool {
         self.mouse_down = false;
-        let Some(id) = self.dragged.take() else { return false };
+        let resized = std::mem::take(&mut self.snapped_resized);
+        let Some(id) = self.dragged.take() else { return resized };
         if let Some(window) = self.windows.get_mut(&id) {
             if let Some(frame) = window.element.frame() {
                 println!("gestos: Window {id} was left at {frame:?}.");
