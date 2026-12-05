@@ -19,12 +19,12 @@ const DAEMON_PATH = '/io/github/deters/Gestos/Daemon';
 const LINE_WIDTH = 5;
 const FADE_TIME = 300;
 // Room around the path for the particles of fire and magic powder, which drift off it.
-const PARTICLE_ROOM = 80;
+const PARTICLE_ROOM = 130;
 // The most particles at once, so that a long gesture can't slow the shell down.
-const MAX_PARTICLES = 600;
+const MAX_PARTICLES = 1500;
 const PARTICLE_STYLES = {
     // Rise from all along the path, going from yellow to red as they cool.
-    fire: {perFrame: 3, along: true, life: [0.35, 0.7], speed: 25, rise: -110, gravity: 0, size: [2, 5]},
+    fire: {perFrame: 8, along: true, life: [0.4, 0.9], speed: 35, rise: -150, gravity: 0, size: [3, 8]},
     // Scatter from the pointer and sink, glittering.
     powder: {perFrame: 3, life: [0.5, 1.0], speed: 60, rise: 0, gravity: 120, size: [1.2, 3]},
 };
@@ -135,9 +135,9 @@ export class GestureTrail {
     _emit(style) {
         if (!this._points.length)
             return;
-        // The longer the path, the more it takes to cover it, up to a few more than the tip alone.
+        // The longer the path, the more it takes to cover it, up to 16 more than the tip alone.
         const count = style.along
-            ? style.perFrame + Math.min(Math.floor(this._points.length / 15), 5)
+            ? style.perFrame + Math.min(Math.floor(this._points.length / 6), 16)
             : style.perFrame;
         for (let i = 0; i < count && this._particles.length < MAX_PARTICLES; i++) {
             // The first of them always at the tip, so it burns where the pointer is.
@@ -227,10 +227,13 @@ export class GestureTrail {
         const remaining = this._remaining();
         cr.setOperator(Cairo.Operator.ADD);
         // The glow, then the flame, then the hot core, each narrower and brighter.
+        // The flame wavers, so the line never sits still.
+        const waver = 1 + 0.25 * Math.sin(GLib.get_monotonic_time() / 45000);
         for (const [width, r, g, b, alpha] of [
-            [LINE_WIDTH * 3.2, 0.9, 0.15, 0.0, 0.18],
-            [LINE_WIDTH * 1.8, 1.0, 0.45, 0.0, 0.4],
-            [LINE_WIDTH * 0.8, 1.0, 0.85, 0.35, 0.8],
+            [LINE_WIDTH * 7 * waver, 0.8, 0.1, 0.0, 0.1],
+            [LINE_WIDTH * 4.5 * waver, 0.95, 0.2, 0.0, 0.2],
+            [LINE_WIDTH * 2.6 * waver, 1.0, 0.45, 0.0, 0.45],
+            [LINE_WIDTH * 1.2, 1.0, 0.85, 0.35, 0.85],
         ]) {
             cr.setSourceRGBA(r, g, b, alpha * remaining);
             cr.setLineWidth(width);
@@ -239,8 +242,12 @@ export class GestureTrail {
         }
         for (const p of this._particles) {
             const heat = 1 - p.age / p.life;
+            const radius = p.size * (0.4 + 0.6 * heat);
+            cr.setSourceRGBA(1, 0.2 + 0.5 * heat, 0.3 * heat * heat, 0.25 * heat);
+            cr.arc(p.x, p.y, radius * 2, 0, 2 * Math.PI);
+            cr.fill();
             cr.setSourceRGBA(1, 0.25 + 0.6 * heat, 0.35 * heat * heat, 0.9 * heat);
-            cr.arc(p.x, p.y, p.size * (0.4 + 0.6 * heat), 0, 2 * Math.PI);
+            cr.arc(p.x, p.y, radius, 0, 2 * Math.PI);
             cr.fill();
         }
     }
