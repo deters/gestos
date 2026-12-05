@@ -38,7 +38,7 @@ for arch in $archs; do
     swiftc -O -swift-version 5 -parse-as-library -target "$arch-apple-macos14.0" \
         -import-objc-header include/gestos.h Sources/*.swift "$library" \
         -framework AppKit -framework Carbon -framework JavaScriptCore -framework ApplicationServices \
-        -framework CoreGraphics -framework CoreFoundation -framework CoreAudio -framework IOKit -framework Security -liconv -lobjc \
+        -framework CoreGraphics -framework CoreFoundation -framework CoreAudio -framework IOKit -liconv -lobjc \
         -o "target/gestos-$arch"
     binaries="$binaries target/gestos-$arch"
 done

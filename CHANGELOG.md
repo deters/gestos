@@ -21,7 +21,6 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New option "Touchpad Gestures" in Settings: draws gestures with three or four fingers on the trackpad. With "Four Fingers" in "Move Windows", four fingers move the window under the pointer while three draw gestures. Gestos shows which macOS gestures use the same fingers, to change them in Trackpad settings. (macOS)
 - Gestos tiles windows on macOS as the GNOME extension does. Control+Option+T tiles the windows of the Space in front, or untiles them. "Tile Automatically" in Settings tiles every Space, also new ones. (macOS)
 - New actions: "Left Half", "Right Half", "Top Half" and "Bottom Half", "Center", "Move Window to Next Display", "Screenshot Options", "Brightness Up" and "Brightness Down" for the screen and the keyboard, "Toggle Microphone", "Turn Off Display", "Start Screen Saver" and "Sleep". Running a half's action again puts the window back where it was. (macOS)
-- New actions "Summarize with Claude", "Explain with Claude" and "Fix Spelling and Grammar with Claude", for the selected text. They need an Anthropic API key, which goes in the new field "Anthropic API Key" in Settings. (macOS)
 - New actions for Finder: "Copy Path", "Open in Terminal", "New Text File" and "Show or Hide Hidden Files". (macOS)
 - New step "AppleScript" in "Advanced Action": runs an AppleScript. (macOS)
 - A window snapped to a side or a corner of the screen, by macOS or by an app like Rectangle, keeps its place while tiling, and the other windows are tiled beside it. (macOS)
