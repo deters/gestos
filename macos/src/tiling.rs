@@ -130,6 +130,9 @@ pub struct Tiler {
     snapped_resized: bool,
     dragged: Option<WindowId>,
     pub mouse_down: bool,
+    /// Whether four fingers resize the window, rather than move it, while the button counts as
+    /// down: it keeps the size they give it from the start.
+    pub resizing: bool,
     pointer_x: f64,
 }
 
@@ -162,6 +165,7 @@ impl Tiler {
             snapped_resized: false,
             dragged: None,
             mouse_down: false,
+            resizing: false,
             pointer_x: 0.0,
         })
     }
@@ -785,7 +789,7 @@ impl Tiler {
         let window = self.windows.get_mut(&id).expect("tracked");
         let (Some(frame), Some(tile)) = (window.element.frame(), window.tile) else { return };
         println!("gestos: Window {id} is being dragged.");
-        let moving = self.layout.has_size(frame, tile.size());
+        let moving = self.layout.has_size(frame, tile.size()) && !self.resizing;
         if moving && !self.layout.has_size(frame, window.original.size()) {
             let restored = self.layout.restore_rect(frame, window.original.size(), pointer_x);
             window.asked_at = Some(Instant::now());
@@ -802,6 +806,7 @@ impl Tiler {
     /// Returns whether a drag ended, or a snapped window was resized, which the tiles follow.
     pub fn mouse_released(&mut self) -> bool {
         self.mouse_down = false;
+        self.resizing = false;
         let resized = std::mem::take(&mut self.snapped_resized);
         let Some(id) = self.dragged.take() else { return resized };
         if let Some(window) = self.windows.get_mut(&id) {

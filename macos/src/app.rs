@@ -78,6 +78,9 @@ struct Tiles {
     /// the move, to turn it on again; how many steps it took and how long they took altogether.
     moving_app: Option<windows::Element>,
     moving_steps: (u32, std::time::Duration),
+    /// While four fingers resize the window they move, its frame when they landed, and the room
+    /// on its screen.
+    resizing: Option<(Rect, Rect)>,
 }
 
 thread_local! {
@@ -159,6 +162,7 @@ fn start_tiling_thread() -> Result<(), String> {
                     moving: None,
                     moving_app: None,
                     moving_steps: (0, std::time::Duration::ZERO),
+                    resizing: None,
                 })
             });
             TILE_LOOP.store(unsafe { CFRunLoopGetCurrent() } as *mut c_void, std::sync::atomic::Ordering::Release);
@@ -400,7 +404,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
         hold_back(state);
         register_shortcut(state, &settings.tile_shortcut);
         crate::trackpad::set_fingers(settings.trackpad_fingers);
-        crate::trackpad::set_moving(settings.move_windows_with_four_fingers);
+        crate::trackpad::set_four_fingers(settings.four_fingers);
         let trackpads = crate::trackpad::start();
         println!("gestos: Trackpads that can draw gestures: {trackpads}.");
         crate::trackpad::watch_devices(|| read_trackpads_again("The trackpads changed", 1.0));
@@ -493,7 +497,7 @@ pub struct SettingsView {
     #[serde(default)]
     pub trackpad_fingers: u8,
     #[serde(default)]
-    pub move_windows_with_four_fingers: bool,
+    pub four_fingers: settings::FourFingers,
     #[serde(default)]
     pub shortcut_label: String,
     #[serde(flatten)]
@@ -509,7 +513,7 @@ pub fn settings_view() -> SettingsView {
         window_gap: settings.window_gap,
         tile_automatically: settings.tile_automatically,
         trackpad_fingers: settings.trackpad_fingers,
-        move_windows_with_four_fingers: settings.move_windows_with_four_fingers,
+        four_fingers: settings.four_fingers,
         tile_shortcut: settings.tile_shortcut,
         gestures: gestures.unwrap_or_else(|| crate::gestures::Gestures::new().options()),
     }
@@ -524,12 +528,12 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
         tile_shortcut: view.tile_shortcut.clone(),
         tile_automatically: view.tile_automatically,
         trackpad_fingers: view.trackpad_fingers,
-        move_windows_with_four_fingers: view.move_windows_with_four_fingers,
+        four_fingers: view.four_fingers,
         // Not one of the window's settings; it's kept as it is.
         gestures_stopped: settings::load().gestures_stopped,
     };
     crate::trackpad::set_fingers(saved.trackpad_fingers);
-    crate::trackpad::set_moving(saved.move_windows_with_four_fingers);
+    crate::trackpad::set_four_fingers(saved.four_fingers);
     settings::save(&saved).map_err(|e| format!("Couldn't save the settings: {e}"))?;
     let mut result = Ok(());
     with_state(|state| {
@@ -734,11 +738,16 @@ fn on_moving(drawing: Drawing) {
             with_tiles(|tiles| {
                 if let Some((window, (x, y), (px, py))) = &tiles.moving {
                     let started = std::time::Instant::now();
-                    window.move_to(x + dx, y + dy);
+                    if let Some((frame, area)) = tiles.resizing {
+                        // Up makes it bigger, as the fingers go up the trackpad.
+                        window.set_frame(resized(frame, -dy, area));
+                    } else {
+                        window.move_to(x + dx, y + dy);
+                        // The pointer comes along, so the window is still under it when it's let go.
+                        unsafe { CGWarpMouseCursorPosition(CGPointValue { x: px + dx, y: py + dy }) };
+                    }
                     tiles.moving_steps.0 += 1;
                     tiles.moving_steps.1 += started.elapsed();
-                    // The pointer comes along, so the window is still under it when it's let go.
-                    unsafe { CGWarpMouseCursorPosition(CGPointValue { x: px + dx, y: py + dy }) };
                 }
             });
             crate::trackpad::moved();
@@ -748,8 +757,9 @@ fn on_moving(drawing: Drawing) {
                 if let Some((window, ..)) = tiles.moving.take() {
                     let (steps, took) = std::mem::take(&mut tiles.moving_steps);
                     let each = if steps > 0 { took.as_millis() / steps as u128 } else { 0 };
+                    let how = if tiles.resizing.take().is_some() { "resized" } else { "moved" };
                     println!(
-                        "gestos: Window {} was moved with the trackpad, in {steps} steps of {each} ms.",
+                        "gestos: Window {} was {how} with the trackpad, in {steps} steps of {each} ms.",
                         window.window_id().unwrap_or(0)
                     );
                 }
@@ -841,6 +851,23 @@ extern "C" {
     fn CGWarpMouseCursorPosition(point: CGPointValue) -> i32;
 }
 
+/// The smallest four fingers make a window, unless it was smaller already.
+const SMALLEST_RESIZED: f64 = 200.0;
+
+/// A window four fingers resize: bigger on every side by how far they went up, or smaller by how
+/// far they went down, around its middle. It stays on its screen, so it grows towards the room
+/// there is once it reaches an edge, and gets no bigger than the screen.
+fn resized(frame: Rect, by: f64, area: Rect) -> Rect {
+    let size = |own: f64, most: f64| {
+        let least = SMALLEST_RESIZED.min(own);
+        (own + 2.0 * by).clamp(least, most.max(least))
+    };
+    let (width, height) = (size(frame.width, area.width), size(frame.height, area.height));
+    let (cx, cy) = frame.center();
+    let place = |middle: f64, size: f64, start: f64, span: f64| (middle - size / 2.0).min(start + span - size).max(start);
+    Rect::new(place(cx, width, area.x, area.width), place(cy, height, area.y, area.height), width, height)
+}
+
 /// Finds the window under the pointer for the trackpad to move. One that's full screen, or that
 /// can't be moved, is left alone. Tiling takes it as one moved with the mouse: the others make
 /// room for it as it goes.
@@ -863,7 +890,11 @@ fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
         }
     }
     tiles.moving_steps = (0, std::time::Duration::ZERO);
+    tiles.resizing = crate::trackpad::resizes_windows()
+        .then(|| crate::tiling::area_of(frame, &screen_areas()).map(|area| (frame, area)))
+        .flatten();
     tiles.tiler.mouse_pressed(pointer_x);
+    tiles.tiler.resizing = tiles.resizing.is_some();
     tiles.moving = Some((window, (frame.x, frame.y), (px, py)));
 }
 
@@ -1391,4 +1422,25 @@ fn watch_own_windows() -> Vec<Retained<AnyObject>> {
         observe(NSWindowWillCloseNotification, "AXUIElementDestroyed");
     }
     keep
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Size;
+
+    #[test]
+    fn four_fingers_resize_a_window_around_its_middle_and_on_its_screen() {
+        let area = Rect::new(0.0, 25.0, 1440.0, 875.0);
+        let frame = Rect::new(400.0, 300.0, 600.0, 400.0);
+        // Up makes it bigger on every side, and down smaller.
+        assert_eq!(resized(frame, 50.0, area), Rect::new(350.0, 250.0, 700.0, 500.0));
+        assert_eq!(resized(frame, -50.0, area), Rect::new(450.0, 350.0, 500.0, 300.0));
+        // No smaller than 200, and no bigger than the screen.
+        assert_eq!(resized(frame, -500.0, area).size(), Size { width: 200.0, height: 200.0 });
+        assert_eq!(resized(frame, 2000.0, area), area);
+        // At an edge, it grows towards the room there is.
+        let left = Rect::new(0.0, 25.0, 600.0, 400.0);
+        assert_eq!(resized(left, 50.0, area), Rect::new(0.0, 25.0, 700.0, 500.0));
+    }
 }

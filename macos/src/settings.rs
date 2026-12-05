@@ -22,13 +22,14 @@ fn file_text(settings: &Settings) -> String {
          # How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.\n\
          trackpad_fingers: {}\n\
          \n\
-         # Whether four fingers move the window under the pointer, while three draw gestures.\n\
-         move_windows_with_four_fingers: {}\n\
+         # What four fingers do while three draw gestures: off, move the window under the\n\
+         # pointer, or resize it, bigger as they go up and smaller as they go down.\n\
+         four_fingers: {}\n\
          \n\
          # Whether mouse gestures are off, so the mouse works as without Gestos.\n\
          gestures_stopped: {}\n",
         settings.window_gap, settings.tile_shortcut, settings.tile_automatically, settings.trackpad_fingers,
-        settings.move_windows_with_four_fingers, settings.gestures_stopped
+        settings.four_fingers.name(), settings.gestures_stopped
     )
 }
 
@@ -51,10 +52,32 @@ pub struct Settings {
     pub tile_automatically: bool,
     /// How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.
     pub trackpad_fingers: u8,
-    /// Whether four fingers move the window under the pointer, while three draw gestures.
-    pub move_windows_with_four_fingers: bool,
+    /// What four fingers do with the window under the pointer, while three draw gestures.
+    pub four_fingers: FourFingers,
     /// Whether the user turned mouse gestures off, with "Off" in "Mouse Gestures".
     pub gestures_stopped: bool,
+}
+
+/// What four fingers do with the window under the pointer, while three draw gestures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FourFingers {
+    #[default]
+    Off,
+    /// They move it.
+    Move,
+    /// They make it bigger on every side as they go up, and smaller as they go down.
+    Resize,
+}
+
+impl FourFingers {
+    fn name(self) -> &'static str {
+        match self {
+            FourFingers::Off => "off",
+            FourFingers::Move => "move",
+            FourFingers::Resize => "resize",
+        }
+    }
 }
 
 impl Default for Settings {
@@ -64,7 +87,7 @@ impl Default for Settings {
             tile_shortcut: "Control+Alt+T".to_string(),
             tile_automatically: false,
             trackpad_fingers: 0,
-            move_windows_with_four_fingers: false,
+            four_fingers: FourFingers::Off,
             gestures_stopped: false,
         }
     }
@@ -100,7 +123,15 @@ fn parse(text: &str) -> Result<Settings, String> {
     if text.trim().is_empty() {
         return Ok(Settings::default());
     }
-    serde_yaml::from_str(text).map_err(|e| e.to_string())
+    let mut value: serde_yaml::Value = serde_yaml::from_str(text).map_err(|e| e.to_string())?;
+    // Before four fingers could resize windows, they could only move them, or not.
+    if let Some(map) = value.as_mapping_mut() {
+        let old = map.remove("move_windows_with_four_fingers");
+        if let (Some(serde_yaml::Value::Bool(moving)), false) = (old, map.contains_key("four_fingers")) {
+            map.insert("four_fingers".into(), (if moving { "move" } else { "off" }).into());
+        }
+    }
+    serde_yaml::from_value(value).map_err(|e| e.to_string())
 }
 
 /// A shortcut as Carbon takes it: the key's virtual key code, and the modifier flags.
@@ -126,6 +157,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_whether_four_fingers_moved_windows() {
+        assert_eq!(parse("move_windows_with_four_fingers: true\n").unwrap().four_fingers, FourFingers::Move);
+        assert_eq!(parse("move_windows_with_four_fingers: false\n").unwrap().four_fingers, FourFingers::Off);
+        assert_eq!(parse("four_fingers: resize\n").unwrap().four_fingers, FourFingers::Resize);
+    }
+
+    #[test]
     fn reads_the_default_file() {
         assert_eq!(parse(&file_text(&Settings::default())).unwrap(), Settings::default());
         let changed = Settings {
@@ -133,7 +171,7 @@ mod tests {
             tile_shortcut: "Super+Shift+F5".to_string(),
             tile_automatically: true,
             trackpad_fingers: 3,
-            move_windows_with_four_fingers: true,
+            four_fingers: FourFingers::Resize,
             gestures_stopped: true,
         };
         assert_eq!(parse(&file_text(&changed)).unwrap(), changed);

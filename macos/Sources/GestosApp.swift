@@ -185,8 +185,9 @@ struct GestosSettings: Codable, Equatable {
     var tileAutomatically: Bool
     /// How many fingers draw on the trackpad: 3 or 4, or 0 for none.
     var trackpadFingers: Int
-    /// Whether four fingers move the window under the pointer, while three draw gestures.
-    var moveWindowsWithFourFingers: Bool
+    /// What four fingers do with the window under the pointer while three draw gestures:
+    /// "off", "move" or "resize".
+    var fourFingers: String
     var shortcutLabel: String
     var showPath: Bool
     /// The button that draws, numbered as on Linux: 3 right, 2 middle, 8 back, 9 forward.
@@ -203,7 +204,7 @@ final class GestosModel: ObservableObject {
     @Published private(set) var tiling = false
     /// Whether gestures run, or the user stopped them.
     @Published private(set) var running = true
-    @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, trackpadFingers: 0, moveWindowsWithFourFingers: false, shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false, hideGestures: false)
+    @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, trackpadFingers: 0, fourFingers: "off", shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false, hideGestures: false)
     /// What went wrong when settings were last saved, if anything did.
     @Published var problem: String?
 
