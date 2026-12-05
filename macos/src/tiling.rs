@@ -991,6 +991,25 @@ fn is_snapped(frame: Rect, areas: &[Rect]) -> bool {
     })
 }
 
+/// Which side of its screen a window is snapped to, as on the left or right half: `Some(true)` on
+/// the left, `Some(false)` on the right.
+pub fn snapped_side(frame: Rect, areas: &[Rect]) -> Option<bool> {
+    let area = area_of(frame, areas)?;
+    let near = |a: f64, b: f64| (a - b).abs() <= SNAP_MARGIN;
+    let (middle, end) = (area.x + area.width / 2.0, area.x + area.width);
+    if !near(frame.y, area.y) || !near(frame.y + frame.height, area.y + area.height) {
+        return None;
+    }
+    let right_edge = frame.x + frame.width;
+    if near(frame.x, area.x) && near(right_edge, middle) {
+        Some(true)
+    } else if near(frame.x, middle) && near(right_edge, end) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// What a window's change calls for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Change {
@@ -1019,6 +1038,16 @@ mod tests {
         assert!(!is_snapped(Rect::new(0.0, 25.0, 1440.0, 875.0), &areas));
         assert!(!is_snapped(Rect::new(100.0, 100.0, 720.0, 600.0), &areas));
         assert!(!is_snapped(Rect::new(0.0, 25.0, 900.0, 875.0), &areas));
+    }
+
+    #[test]
+    fn tells_which_side_a_window_is_snapped_to() {
+        let areas = [Rect::new(0.0, 25.0, 1440.0, 875.0)];
+        assert_eq!(snapped_side(Rect::new(0.0, 25.0, 720.0, 875.0), &areas), Some(true));
+        assert_eq!(snapped_side(Rect::new(728.0, 33.0, 704.0, 859.0), &areas), Some(false));
+        // A quarter, or anything else, isn't on a side.
+        assert_eq!(snapped_side(Rect::new(0.0, 25.0, 720.0, 437.5), &areas), None);
+        assert_eq!(snapped_side(Rect::new(100.0, 100.0, 720.0, 600.0), &areas), None);
     }
 
     #[test]

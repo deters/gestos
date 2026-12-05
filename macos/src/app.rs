@@ -83,6 +83,9 @@ struct Tiles {
     resizing: Option<(Rect, Rect)>,
     /// How far four fingers moved the window they move, when it was last moved.
     moved_by: (f64, f64),
+    /// While four fingers resize a window: whether they went up or down first, and resize it,
+    /// or sideways, and snapped it, after which they do nothing more.
+    resize_way: Option<ResizeWay>,
 }
 
 thread_local! {
@@ -166,6 +169,7 @@ fn start_tiling_thread() -> Result<(), String> {
                     moving_steps: (0, std::time::Duration::ZERO),
                     resizing: None,
                     moved_by: (0.0, 0.0),
+                    resize_way: None,
                 })
             });
             TILE_LOOP.store(unsafe { CFRunLoopGetCurrent() } as *mut c_void, std::sync::atomic::Ordering::Release);
@@ -742,6 +746,19 @@ fn on_moving(drawing: Drawing) {
                 if let Some((window, (x, y), (px, py))) = &tiles.moving {
                     let started = std::time::Instant::now();
                     if let Some((frame, area)) = tiles.resizing {
+                        match tiles.resize_way {
+                            Some(ResizeWay::Snapped) => return,
+                            Some(ResizeWay::Resizing) => {}
+                            // Which way they went first, once they've gone far enough to tell.
+                            None if dx.abs().max(dy.abs()) < RESIZE_WAY_DISTANCE => return,
+                            None if dx.abs() > dy.abs() => {
+                                tiles.resize_way = Some(ResizeWay::Snapped);
+                                let window = window.clone();
+                                snap_side(tiles, &window, dx < 0.0);
+                                return;
+                            }
+                            None => tiles.resize_way = Some(ResizeWay::Resizing),
+                        }
                         // Up makes it bigger, as the fingers go up the trackpad.
                         window.set_frame(resized(frame, -dy, area));
                     } else {
@@ -766,7 +783,11 @@ fn on_moving(drawing: Drawing) {
                 if let Some((window, ..)) = tiles.moving.take() {
                     let (steps, took) = std::mem::take(&mut tiles.moving_steps);
                     let each = if steps > 0 { took.as_millis() / steps as u128 } else { 0 };
-                    let how = if tiles.resizing.take().is_some() { "resized" } else { "moved" };
+                    let how = match (tiles.resizing.take(), tiles.resize_way.take()) {
+                        (Some(_), Some(ResizeWay::Snapped)) => "snapped",
+                        (Some(_), _) => "resized",
+                        _ => "moved",
+                    };
                     println!(
                         "gestos: Window {} was {how} with the trackpad, in {steps} steps of {each} ms.",
                         window.window_id().unwrap_or(0)
@@ -863,6 +884,44 @@ extern "C" {
 /// How far four fingers move a window at a time.
 const MOVE_STEP: f64 = 12.0;
 
+/// What four fingers do with the window they resize, found by which way they go first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResizeWay {
+    Resizing,
+    Snapped,
+}
+
+/// How far four fingers go before which way they went tells what they do, in points on the screen.
+const RESIZE_WAY_DISTANCE: f64 = 24.0;
+
+/// Four fingers going left or right snap the window to that half of its screen, as macOS does, or
+/// put it back to its previous size when it's snapped to that side already. Tiling sets it apart
+/// while it's snapped, and tiles it again once it's back.
+fn snap_side(tiles: &mut Tiles, window: &Win, left: bool) {
+    // Not a window moved by hand anymore, so tiling sees it snapped, as by macOS.
+    if tiles.tiler.mouse_released() {
+        arrange(tiles);
+    }
+    let id = window.window_id().unwrap_or(0);
+    match crate::mac_actions::snap_side(window, left) {
+        Ok(done) => {
+            println!("gestos: Window {id} was {done} with the trackpad.");
+            // Once macOS has put it back, it's tiled again.
+            if done.starts_with("put back") {
+                let window = window.clone();
+                after(0.5, move || {
+                    with_tiles(|tiles| {
+                        if tiles.tiler.window_shown(&window) {
+                            arrange(tiles);
+                        }
+                    })
+                });
+            }
+        }
+        Err(e) => println!("gestos: Window {id} wasn't snapped: {e}."),
+    }
+}
+
 /// The smallest four fingers make a window, unless it was smaller already.
 const SMALLEST_RESIZED: f64 = 200.0;
 
@@ -903,6 +962,7 @@ fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
     }
     tiles.moving_steps = (0, std::time::Duration::ZERO);
     tiles.moved_by = (0.0, 0.0);
+    tiles.resize_way = None;
     tiles.resizing = crate::trackpad::resizes_windows()
         .then(|| crate::tiling::area_of(frame, &screen_areas()).map(|area| (frame, area)))
         .flatten();
