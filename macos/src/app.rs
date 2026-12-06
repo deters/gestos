@@ -999,7 +999,12 @@ fn show_notice(state: &State, symbol: &str, text: &str, failed: bool) {
 fn run_gesture(state: &State, gesture: crate::config::Gesture, app: Option<String>) {
     println!("gestos: \"{}\" in {}.", gesture.name, app.as_deref().unwrap_or("an unknown app"));
     let options = crate::catalog::options();
-    let symbol = crate::catalog::gesture_category(&gesture, &options).map_or("hand.draw", |category| category.symbol());
+    // As its row shows it: its action's own symbol, or its category's.
+    let symbol = match (crate::catalog::gesture_category(&gesture, &options), gesture.actions.first()) {
+        (Some(category), Some(action)) => crate::catalog::action_symbol(action, category),
+        (Some(category), None) => category.symbol(),
+        (None, _) => "hand.draw",
+    };
     show_notice(state, symbol, &gesture.name, false);
     let context = crate::actions::Context { gesture: gesture.name.clone(), app };
     crate::actions::run(gesture.actions, context);

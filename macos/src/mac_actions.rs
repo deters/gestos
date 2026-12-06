@@ -101,6 +101,26 @@ pub fn run(key: &str) -> Result<(), String> {
     }
 }
 
+/// The SF Symbol an action is shown with, as macOS's Window menu shows where each puts the
+/// window.
+pub fn symbol(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "center-window" => "rectangle.center.inset.filled",
+        "left-half" => "rectangle.lefthalf.inset.filled",
+        "right-half" => "rectangle.righthalf.inset.filled",
+        "top-half" => "rectangle.tophalf.inset.filled",
+        "bottom-half" => "rectangle.bottomhalf.inset.filled",
+        "arrange-left-right" | "arrange-right-left" => "rectangle.split.2x1",
+        "arrange-top-bottom" | "arrange-bottom-top" => "rectangle.split.1x2",
+        "arrange-left-quarters" | "arrange-right-quarters" | "arrange-top-quarters" | "arrange-bottom-quarters" => {
+            "rectangle.split.2x2"
+        }
+        "previous-size" => "arrow.uturn.backward.square",
+        "next-display" => "display.2",
+        _ => return None,
+    })
+}
+
 /// Chooses the item with these keys in the menus of the app in front.
 fn choose_in_window_menu(keys: &str) -> Result<(), String> {
     let front = NSWorkspace::sharedWorkspace().frontmostApplication().ok_or("No app is in front")?;

@@ -242,10 +242,18 @@ pub fn shortcut_symbol(keys: &str) -> Option<&'static str> {
     SHORTCUT_SYMBOLS.iter().find(|(own, _)| own == name).map(|(_, symbol)| *symbol)
 }
 
-/// The symbol an action is shown with: a standard shortcut's own, or its category's.
+/// The symbol an action is shown with: a standard shortcut's own, a window action's, showing
+/// where it puts the window, or its category's.
 pub fn action_symbol(action: &ActionType, category: Category) -> &'static str {
     match action {
         ActionType::Keypress(keys) => shortcut_symbol(keys).unwrap_or(category.symbol()),
+        ActionType::Mac(key) => crate::mac_actions::symbol(key).unwrap_or(category.symbol()),
+        ActionType::Kill => "xmark.square",
+        ActionType::ToggleMaximized | ActionType::Maximize => "rectangle.inset.filled",
+        ActionType::Iconify => "minus.square",
+        ActionType::Raise => "macwindow.on.rectangle",
+        ActionType::ToggleFullscreen => "arrow.up.left.and.arrow.down.right",
+        ActionType::ToggleTileWindows => "square.grid.2x2",
         _ => category.symbol(),
     }
 }
