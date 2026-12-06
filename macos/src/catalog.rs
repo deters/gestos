@@ -155,6 +155,29 @@ const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Zoom In", "Super+equal"),
 ];
 
+/// Shortcuts many apps have, though not all, so they aren't standard shortcuts: offered on an
+/// app's page until its menus are read, which then say which it has, under its own names.
+pub const COMMON_APP_SHORTCUTS: &[(&str, &str)] = &[
+    // Tabs
+    ("New Tab", "Super+T"),
+    ("Reopen Closed Tab", "Shift+Super+T"),
+    ("Next Tab", "Control+Tab"),
+    ("Previous Tab", "Control+Shift+Tab"),
+    ("Show All Tabs", "Shift+Super+backslash"),
+    // The window's parts
+    ("Show Sidebar", "Control+Super+S"),
+    ("Show Toolbar", "Alt+Super+T"),
+    ("Actual Size", "Super+0"),
+    // Finding
+    ("Use Selection for Find", "Super+E"),
+    // Browsers
+    ("Add Bookmark", "Super+D"),
+    ("Show History", "Super+Y"),
+    ("Show Downloads", "Alt+Super+L"),
+    // Documents
+    ("Save As", "Shift+Alt+Super+S"),
+];
+
 /// The SF Symbol of each standard shortcut, by its name, as macOS's menus and toolbars show those
 /// actions.
 const SHORTCUT_SYMBOLS: &[(&str, &str)] = &[

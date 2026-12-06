@@ -570,33 +570,42 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
     if menus.is_none() {
         page.add(None, vec![reads_menus.clone()], false);
     }
-    match menus {
-        Some(menus) => {
-            for menu in menus {
-                let mut rows = Vec::new();
-                for shortcut in &menu.shortcuts {
-                    let its = take_gestures(&mut inside, |g| {
-                        matches!(g.actions.first(), Some(ActionType::Keypress(keys)) if catalog::same_keys(keys, &shortcut.keys))
-                    });
-                    if its.is_empty() {
-                        if let Some(custom) = custom {
-                            rows.push(Row::option(OptionShown {
-                                name: shortcut.title.clone(),
-                                apps: vec![app.to_string()],
-                                detail: Some(shortcut.keys.clone()),
-                                keys: crate::keycodes::label(&shortcut.keys),
-                                ..option_shown(custom, gestures, "")
-                            }));
-                        }
-                    }
-                    rows.extend(its.iter().map(|g| Row::gesture(g, options, false)));
-                }
-                if !rows.is_empty() {
-                    page.sections.push(Section { heading: Some(menu.title), rows, apart: false, minor: true });
+    // Until they're read, the shortcuts many apps have, under a heading of Gestos's own.
+    let common = || crate::menus::Section {
+        title: "Common Shortcuts".to_string(),
+        shortcuts: catalog::COMMON_APP_SHORTCUTS
+            .iter()
+            .map(|(title, keys)| crate::menus::Shortcut { title: title.to_string(), keys: keys.to_string() })
+            .collect(),
+    };
+    let from_menus = menus.is_some();
+    for menu in menus.unwrap_or_else(|| vec![common()]) {
+        let mut rows = Vec::new();
+        for shortcut in &menu.shortcuts {
+            let its = take_gestures(&mut inside, |g| {
+                matches!(g.actions.first(), Some(ActionType::Keypress(keys)) if catalog::same_keys(keys, &shortcut.keys))
+            });
+            // A standard shortcut, like Copy, is in "Keyboard Shortcuts", whose gestures
+            // work in every app, so it's only here once it has a gesture made inside it.
+            if its.is_empty() && catalog::standard_shortcut_name(&shortcut.keys).is_some() {
+                continue;
+            }
+            if its.is_empty() {
+                if let Some(custom) = custom {
+                    rows.push(Row::option(OptionShown {
+                        name: shortcut.title.clone(),
+                        apps: vec![app.to_string()],
+                        detail: Some(shortcut.keys.clone()),
+                        keys: crate::keycodes::label(&shortcut.keys),
+                        ..option_shown(custom, gestures, "")
+                    }));
                 }
             }
+            rows.extend(its.iter().map(|g| Row::gesture(g, options, false)));
         }
-        None => {}
+        if !rows.is_empty() {
+            page.sections.push(Section { heading: Some(menu.title), rows, apart: false, minor: from_menus });
+        }
     }
     // The action templates for this app, like Finder's for the selected files, first, as on Linux,
     // each with its gesture's drawing if it has one.
@@ -1079,6 +1088,8 @@ mod tests {
         let new_tab = file.rows[0].option.as_ref().unwrap();
         assert_eq!((new_tab.name.as_str(), new_tab.detail.as_deref()), ("New Tab", Some("Super+T")));
         assert_eq!(new_tab.apps, ["com.apple.Safari"]);
+        // Close Tab's ⌘W is the standard Close, which works in every app, so it isn't offered here.
+        assert_eq!(file.rows.len(), 1);
 
         let made = made("New Tab", ActionType::Keypress("Super+T".to_string()), &["com.apple.Safari"]);
         let page = app_page_with("com.apple.Safari", &[made], &options, menus());
@@ -1088,6 +1099,10 @@ mod tests {
         // Reading them comes first until they're read, then with the other things to do.
         let unread = app_page_with("com.apple.Safari", &[], &options, None);
         assert!(unread.sections[0].rows[0].reads_menus);
+        // Until then, the shortcuts many apps have are offered.
+        let common = &unread.sections[1];
+        assert_eq!((common.heading.as_deref(), common.minor), (Some("Common Shortcuts"), false));
+        assert_eq!(common.rows[0].option.as_ref().unwrap().name, "New Tab");
         let read = app_page_with("com.apple.Safari", &[], &options, menus());
         assert!(!read.sections[0].rows[0].reads_menus);
         assert!(read.sections.last().unwrap().rows.iter().any(|row| row.reads_menus));
