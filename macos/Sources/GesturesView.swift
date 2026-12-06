@@ -251,9 +251,34 @@ final class GesturesWindowModel: ObservableObject {
         didSet { if path != oldValue { pageSearch = "" } }
     }
 
+    /// Whether the window is too narrow for the sidebar beside the page. They take turns then, as
+    /// on Linux: the sidebar's list is a page of its own, which opens the page picked in it.
+    @Published var narrow = false
+    /// While the window is narrow, whether the list is in front, rather than the page.
+    @Published var listShown = false
+
+    /// Whether there's a page to go back to: an app's page's category, or the list, while the
+    /// window is narrow.
+    var canGoBack: Bool {
+        !path.isEmpty || (narrow && !listShown)
+    }
+
+    /// Goes back a page, if there's one to go back to.
+    @discardableResult
+    func goBack() -> Bool {
+        if !path.isEmpty {
+            path.removeLast()
+        } else if narrow && !listShown {
+            listShown = true
+        } else {
+            return false
+        }
+        return true
+    }
+
     /// Whether "Your Gestures" is in front, whose search is the window's, rather than a page's.
     var onGesturesPage: Bool {
-        path.isEmpty && (selection ?? .gestures) == .gestures
+        path.isEmpty && (selection ?? .gestures) == .gestures && !(narrow && listShown)
     }
     @Published var search = ""
     /// The search of the category's or app's page in front.
@@ -373,6 +398,7 @@ final class GesturesWindowModel: ObservableObject {
     /// given.
     func open(category: String, app: String? = nil) {
         selection = .category(category)
+        listShown = false
         if let app { path = [.app(app)] }
     }
 }
@@ -407,40 +433,54 @@ struct GesturesView: View {
         gestos.running || gestos.settings.trackpadFingers != 0 ? "Running" : "Stopped"
     }
 
-    /// Below this width, the sidebar is hidden, so the page has the room. Its button in the toolbar
-    /// shows it, over the page, until a page is picked.
+    /// Below this width, the sidebar and the page take turns, as on Linux.
     private static let narrowWidth: CGFloat = 620
-    @State private var narrow = false
-    @State private var columns = NavigationSplitViewVisibility.all
+
+    /// The page the sidebar picks, with an app's page over its category's.
+    private var pages: some View {
+        NavigationStack(path: $model.path) {
+            Group {
+                switch model.selection ?? .gestures {
+                case .gestures:
+                    PageView(route: nil)
+                        // The search of "Your Gestures" finds gestures and actions, as on Linux.
+                        .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
+                case .category(let category):
+                    PageView(route: .category(category))
+                        // A category's page has its own search, which only looks in that page.
+                        .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
+                        .id(category)
+                }
+            }
+            .navigationSubtitle(status)
+            .navigationDestination(for: Route.self) { route in
+                PageView(route: route)
+                    // An app's page has its own search, which only looks in that page.
+                    .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
+                    .navigationSubtitle(status)
+                    // The window's own back button is the one, as on Linux.
+                    .navigationBarBackButtonHidden(true)
+            }
+        }
+    }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            SidebarView()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 300)
-        } detail: {
-            NavigationStack(path: $model.path) {
-                Group {
-                    switch model.selection ?? .gestures {
-                    case .gestures:
-                        PageView(route: nil)
-                            // The search of "Your Gestures" finds gestures and actions, as on Linux.
-                            .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
-                    case .category(let category):
-                        PageView(route: .category(category))
-                            // A category's page has its own search, which only looks in that page.
-                            .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
-                            .id(category)
-                    }
+        Group {
+            if !model.narrow {
+                NavigationSplitView {
+                    SidebarView(asPage: false)
+                        .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 300)
+                } detail: {
+                    pages
                 }
-                .navigationSubtitle(status)
-                .navigationDestination(for: Route.self) { route in
-                    PageView(route: route)
-                        // An app's page has its own search, which only looks in that page.
-                        .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
+            } else if model.listShown {
+                NavigationStack {
+                    SidebarView(asPage: true)
+                        .navigationTitle("Gestos")
                         .navigationSubtitle(status)
-                        // The window's own back button is the one, as on Linux.
-                        .navigationBarBackButtonHidden(true)
                 }
+            } else {
+                pages
             }
         }
         .sheet(isPresented: $model.settingsShown) {
@@ -465,12 +505,12 @@ struct GesturesView: View {
                 HStack(spacing: 0) {
                     Color.clear.frame(width: 8, height: 1)
                     Button {
-                        model.path.removeLast()
+                        model.goBack()
                     } label: {
                         Label("Back", systemImage: "chevron.left")
                     }
                     .help("Back")
-                    .disabled(model.path.isEmpty)
+                    .disabled(!model.canGoBack)
                 }
             }
             // At the end of the header, as Linux has its Preferences button, which macOS calls
@@ -503,13 +543,11 @@ struct GesturesView: View {
         .background {
             GeometryReader { geometry in
                 Color.clear.onChange(of: geometry.size.width < Self.narrowWidth, initial: true) { _, isNarrow in
-                    narrow = isNarrow
-                    columns = isNarrow ? .detailOnly : .all
+                    // Narrowed, the list is the window's first page, as the main page was.
+                    model.narrow = isNarrow
+                    model.listShown = isNarrow
                 }
             }
-        }
-        .onChange(of: model.selection) { _, _ in
-            if narrow { columns = .detailOnly }
         }
         .onAppear {
             InstalledApps.share()
@@ -552,7 +590,7 @@ enum WindowKeys {
             return event.buttonNumber == 3 && goBack()
         }
         switch (event.keyCode, mods) {
-        case (53, []) where !model.path.isEmpty, (33, .command):
+        case (53, []) where model.canGoBack, (33, .command):
             return goBack()
         case (3, .command):
             focusSearch(in: window, typing: nil)
@@ -563,9 +601,10 @@ enum WindowKeys {
         default:
             break
         }
-        // Typing goes to the search of the page in front, unless something else takes text.
+        // Typing goes to the search of the page in front, unless something else takes text. The
+        // list of a narrow window has no search.
         let typing = window.firstResponder is NSText || window.firstResponder is NSTextView
-        if !typing, mods.subtracting(.shift).isEmpty,
+        if !typing, !(model.narrow && model.listShown), mods.subtracting(.shift).isEmpty,
            let characters = event.characters, let first = characters.unicodeScalars.first,
            !CharacterSet.controlCharacters.contains(first), first.value < 0xF700 {
             focusSearch(in: window, typing: characters)
@@ -575,10 +614,7 @@ enum WindowKeys {
     }
 
     private static func goBack() -> Bool {
-        let model = GesturesWindowModel.shared
-        guard !model.path.isEmpty else { return false }
-        model.path.removeLast()
-        return true
+        GesturesWindowModel.shared.goBack()
     }
 
     private static func focusSearch(in window: NSWindow, typing: String?) {
@@ -687,24 +723,50 @@ struct FlowSheet: View {
 /// "Your Gestures", then the categories, each with how many gestures are in it, as the Linux app's
 /// sidebar lists them.
 struct SidebarView: View {
+    /// Whether it's the window's page, while the window is too narrow for it beside the page it
+    /// picks: each row then opens its page, with an arrow, as rows that open a page have.
+    let asPage: Bool
     @ObservedObject private var model = GesturesWindowModel.shared
     @State private var content: SidebarContent?
 
     var body: some View {
-        List(selection: $model.selection) {
-            Label("Your Gestures", systemImage: "hand.draw")
-                .badge(content?.all ?? 0)
-                .tag(SidebarItem.gestures)
+        List(selection: asPage ? nil : $model.selection) {
+            row("Your Gestures", symbol: "hand.draw", count: content?.all ?? 0, item: .gestures)
             Section("Actions") {
                 ForEach(content?.categories ?? [], id: \.self) { category in
-                    Label(category.name, systemImage: category.symbol)
-                        .badge(category.count)
-                        .tag(SidebarItem.category(category.category))
+                    row(category.name, symbol: category.symbol, count: category.count,
+                        item: .category(category.category))
                 }
             }
         }
         .onChange(of: model.revision) { _, _ in load() }
         .onAppear { load() }
+    }
+
+    @ViewBuilder
+    private func row(_ name: String, symbol: String, count: Int, item: SidebarItem) -> some View {
+        if asPage {
+            Button {
+                model.selection = item
+                model.listShown = false
+            } label: {
+                HStack {
+                    Label(name, systemImage: symbol)
+                    Spacer()
+                    if count > 0 {
+                        Text("\(count)").foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, 4)
+        } else {
+            Label(name, systemImage: symbol)
+                .badge(count)
+                .tag(item)
+        }
     }
 
     private func load() {
