@@ -370,7 +370,7 @@ pub fn options() -> Vec<ActionOption> {
         option(Abort, "Abort Gesture", Other),
     ]);
     // macOS's own actions, as GNOME's are offered on Linux.
-    for (key, category) in crate::mac_actions::OFFERED {
+    for (key, category) in crate::mac_actions::OFFERED.iter().filter(|(key, _)| crate::mac_actions::available(key)) {
         let name = crate::config::mac_action_name(key).unwrap_or(key);
         options.push(option(Mac(key.to_string()), name, *category));
     }

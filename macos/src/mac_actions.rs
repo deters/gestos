@@ -16,6 +16,11 @@ pub const OFFERED: &[(&str, crate::catalog::Category)] = {
         ("right-half", Windows),
         ("top-half", Windows),
         ("bottom-half", Windows),
+        ("arrange-left-right", Windows),
+        ("arrange-right-left", Windows),
+        ("arrange-top-bottom", Windows),
+        ("arrange-bottom-top", Windows),
+        ("previous-size", Windows),
         ("next-display", Navigation),
         ("screenshot-options", Screenshots),
         ("toggle-microphone", SoundAndMedia),
@@ -35,8 +40,32 @@ const BRIGHTNESS_DOWN: i64 = 3;
 const KEYBOARD_BRIGHTNESS_UP: i64 = 21;
 const KEYBOARD_BRIGHTNESS_DOWN: i64 = 22;
 
+/// The actions that press macOS's own shortcuts for windows, which it has from macOS 15 on, in
+/// the Window menu of apps that have one, under "Move & Resize".
+const FROM_MACOS_15: &[&str] =
+    &["arrange-left-right", "arrange-right-left", "arrange-top-bottom", "arrange-bottom-top", "previous-size"];
+
+/// Whether an action works on this Mac's macOS, so it's offered.
+pub fn available(key: &str) -> bool {
+    !FROM_MACOS_15.contains(&key) || macos_version() >= 15
+}
+
+fn macos_version() -> isize {
+    objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion
+}
+
 pub fn run(key: &str) -> Result<(), String> {
+    if !available(key) {
+        return Err("This action needs macOS 15 or later".to_string());
+    }
     match key {
+        // The window in front on one side and the one behind it on the other, as macOS arranges
+        // them. The arrow keys come with the Globe key's flag already.
+        "arrange-left-right" => crate::actions::press("Control+Shift+Left"),
+        "arrange-right-left" => crate::actions::press("Control+Shift+Right"),
+        "arrange-top-bottom" => crate::actions::press("Control+Shift+Up"),
+        "arrange-bottom-top" => crate::actions::press("Control+Shift+Down"),
+        "previous-size" => crate::actions::press_with_globe("Control+R"),
         "center-window" => place(|frame, area, _| {
             let (width, height) = (frame.width.min(area.width), frame.height.min(area.height));
             Rect::new(area.x + (area.width - width) / 2.0, area.y + (area.height - height) / 2.0, width, height)
