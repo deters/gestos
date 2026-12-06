@@ -110,6 +110,8 @@ git tag "v$NEW_VERSION"
 
 echo "------------------------------------------------------------"
 echo "Successfully bumped version to $NEW_VERSION!"
+# This machine's name for the remote that master pushes to: it differs between checkouts.
+PUSH_REMOTE=$(git config --get branch.master.remote || echo origin)
 echo "To publish, run:"
-echo "  git push gestos master v$NEW_VERSION"
+echo "  git push $PUSH_REMOTE master v$NEW_VERSION"
 echo "------------------------------------------------------------"
