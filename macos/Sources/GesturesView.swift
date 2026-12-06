@@ -407,8 +407,14 @@ struct GesturesView: View {
         gestos.running || gestos.settings.trackpadFingers != 0 ? "Running" : "Stopped"
     }
 
+    /// Below this width, the sidebar is hidden, so the page has the room. Its button in the toolbar
+    /// shows it, over the page, until a page is picked.
+    private static let narrowWidth: CGFloat = 620
+    @State private var narrow = false
+    @State private var columns = NavigationSplitViewVisibility.all
+
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 300)
         } detail: {
@@ -493,7 +499,18 @@ struct GesturesView: View {
             Text(model.problem ?? "")
         }
 
-        .frame(minWidth: 640, minHeight: 480)
+        .frame(minWidth: 360, minHeight: 480)
+        .background {
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size.width < Self.narrowWidth, initial: true) { _, isNarrow in
+                    narrow = isNarrow
+                    columns = isNarrow ? .detailOnly : .all
+                }
+            }
+        }
+        .onChange(of: model.selection) { _, _ in
+            if narrow { columns = .detailOnly }
+        }
         .onAppear {
             InstalledApps.share()
             model.changed()

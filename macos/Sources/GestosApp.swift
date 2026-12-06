@@ -60,8 +60,8 @@ final class AppWindow {
             // last on.
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             if resizable {
-                // As the Linux app opens its window.
-                window.setContentSize(NSSize(width: 700, height: 700))
+                // As the Linux app opens its window: wide enough for the sidebar beside a page.
+                window.setContentSize(NSSize(width: 880, height: 700))
                 window.toolbarStyle = .unified
             }
             window.center()
