@@ -16,7 +16,7 @@ struct Draft: Encodable, Equatable {
     var points: [[Double]] = []
     var held = HeldKeys()
     var apps: [String] = []
-    /// Made from the main page, so it's shown where it's kept once saved.
+    /// Made from the search of "Your Gestures", which is cleared once it's saved, so it's seen.
     var madeOnMainPage = false
 
     enum CodingKeys: String, CodingKey {
@@ -25,7 +25,7 @@ struct Draft: Encodable, Equatable {
 
     static func new(option: OptionShown, query: String) -> Draft {
         var draft = Draft(option: option.key, detail: option.detail ?? "", apps: option.apps,
-                          madeOnMainPage: GesturesWindowModel.shared.path.isEmpty)
+                          madeOnMainPage: GesturesWindowModel.shared.onGesturesPage)
         // An advanced action or a custom shortcut made from a search is named after it.
         let info = draft.info
         if info?.ownName == true, let name = nameFromSearch(query, actionName: info?.name ?? "") {

@@ -48,7 +48,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A new gesture is now saved as soon as its drawing is set. The editor only opens for "Run Command in Shell" and "Advanced Action", to fill in the command or steps.
 - The main window now has a sidebar. Its first page, "Your Gestures", lists all your gestures and has the search. The categories, like "Windows", are listed under it, each with the number of gestures it has. A category's page opens beside the sidebar.
 - The main window now opens on the page that was open when you last closed it.
-- In a narrow window, the sidebar and the page now take turns. Pick a page in the sidebar to open it, and go back to the sidebar with the back button.
+- In a narrow window, the sidebar and the page now take turns. Pick a page in the sidebar to open it, and go back to the sidebar with the back button. (GNOME, KDE, Sway, Hyprland, X11)
 - Actions are now in categories even when there are only a few of them. Before, fewer than 20 actions were listed without categories.
 
 ### Removed

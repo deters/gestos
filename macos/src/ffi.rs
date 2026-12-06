@@ -133,6 +133,12 @@ pub extern "C" fn gestos_page(json: *const c_char) -> *mut c_char {
     answer(read::<crate::editing::PageRequest>(json).and_then(|request| crate::editing::page(&request)))
 }
 
+/// The Gestures window's sidebar: "Your Gestures" and the categories, with their counts, as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_sidebar() -> *mut c_char {
+    answer(crate::editing::sidebar())
+}
+
 /// Reads an app's menus again, if it's running, as its page is shown, or as asked. The windows
 /// are told once they're read, if they changed, or always, when asked.
 #[no_mangle]

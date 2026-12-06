@@ -158,10 +158,6 @@ struct SettingsView: View {
                 SettingsRow(title: "Show Gesture Path") {
                     RowSwitch(label: "Show Gesture Path", isOn: setting(\.showPath))
                 }
-                RowDivider()
-                SettingsRow(title: "Hide Gesture List in the Main Page", subtitle: "Show only the categories") {
-                    RowSwitch(label: "Hide Gesture List in the Main Page", isOn: setting(\.hideGestures))
-                }
             }
         }
     }

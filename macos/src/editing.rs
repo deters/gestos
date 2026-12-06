@@ -385,22 +385,25 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
         })
         .cloned()
         .collect();
-    let categorized = catalog::find_suggestions(&options, &gestures, "").len() >= catalog::FEWEST_TO_CATEGORIZE;
-    let shows_categories = !searching && categorized;
-    let mut page = Page::default();
-    // Above the categories too, unless Settings ask for only the categories. With none, the
-    // categories are all there is.
-    let gestures_shown = !(shows_categories && (config.hide_gestures || visible.is_empty()));
-    if gestures_shown {
-        match by_category(&visible, &options) {
-            Some(groups) => {
-                for (category, in_it) in groups {
-                    let rows = in_it.iter().map(|g| Row::gesture(g, &options, true)).collect();
-                    page.add(Some(category.name().to_string()), rows, false);
-                }
+    let mut page = Page { title: Some(GESTURES_PAGE_TITLE.to_string()), ..Page::default() };
+    match by_category(&visible, &options) {
+        Some(groups) => {
+            for (category, in_it) in groups {
+                let rows = in_it.iter().map(|g| Row::gesture(g, &options, true)).collect();
+                page.add(Some(category.name().to_string()), rows, false);
             }
-            None => page.add(None, visible.iter().map(|g| Row::gesture(g, &options, true)).collect(), false),
         }
+        None => page.add(None, visible.iter().map(|g| Row::gesture(g, &options, true)).collect(), false),
+    }
+    // Without a search, the actions are in their categories, in the sidebar.
+    if !searching {
+        if visible.is_empty() {
+            page.empty = Some((
+                "No Gestures".to_string(),
+                Some("Pick a category and give one of its actions a gesture.".to_string()),
+            ));
+        }
+        return Ok(page);
     }
 
     let found = catalog::find_suggestions(&options, &gestures, query);
@@ -429,21 +432,46 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
         }
     }
     let none_shown = visible.is_empty();
-    if none_shown && searching {
+    if none_shown {
         page.no_match = Some(format!("No gestures match \u{201c}{query}\u{201d}."));
     }
     page.add(None, apart.iter().map(|o| Row::option(option_shown(o, &gestures, query))).collect(), true);
-    // The categories alone need no heading, as they're all the page has.
-    let heading = (!shows_categories).then(|| "Create New Gesture".to_string());
+    let heading = Some("Create New Gesture".to_string());
     page.add(heading, found.iter().map(|s| suggestion_row(s, &gestures, query, &config.gestures_paused)).collect(), false);
-    if gestures_shown && none_shown && found.is_empty() && apart.is_empty() {
-        page.empty = Some(if searching {
-            ("Nothing Found".to_string(), Some("Try different words.".to_string()))
-        } else {
-            ("No Gestures".to_string(), None)
-        });
+    if none_shown && found.is_empty() && apart.is_empty() {
+        page.empty = Some(("Nothing Found".to_string(), Some("Try different words.".to_string())));
     }
     Ok(page)
+}
+
+/// The first page in the sidebar, of every gesture made, without categories.
+const GESTURES_PAGE_TITLE: &str = "Your Gestures";
+
+/// The Gestures window's sidebar: how many gestures there are, for "Your Gestures", then the
+/// categories, each with how many gestures are in it, as the Linux app lists them.
+#[derive(Serialize)]
+pub struct Sidebar {
+    pub all: usize,
+    pub categories: Vec<SidebarCategory>,
+}
+
+#[derive(Serialize)]
+pub struct SidebarCategory {
+    pub category: Category,
+    pub name: &'static str,
+    pub symbol: &'static str,
+    pub count: usize,
+}
+
+pub fn sidebar() -> Result<Sidebar, String> {
+    let config = load()?;
+    let gestures: Vec<Gesture> = config.gestures.iter().filter(|g| !g.is_deleted).cloned().collect();
+    let options = catalog::options();
+    let categories = catalog::sidebar_categories(&options, &gestures)
+        .into_iter()
+        .map(|(category, count)| SidebarCategory { category, name: category.name(), symbol: category.symbol(), count })
+        .collect();
+    Ok(Sidebar { all: gestures.len(), categories })
 }
 
 /// A category's or an app's page with only the rows that match its own search, under their

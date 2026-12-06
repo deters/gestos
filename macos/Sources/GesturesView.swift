@@ -1,5 +1,6 @@
-// The Gestures window, page by page as the Linux app has it: the main page, a category's page and
-// an app's page, with the gestures on each and the actions to make new ones from. What each page
+// The Gestures window, as the Linux app has it: a sidebar with "Your Gestures" and the categories,
+// beside the page picked in it, and an app's page over its category's, with the gestures on each
+// and the actions to make new ones from. What each page
 // shows is worked out in Rust (editing.rs), as Linux works it out.
 
 import ServiceManagement
@@ -202,13 +203,57 @@ enum Route: Hashable {
     case app(String)
 }
 
+/// What the sidebar picks: the page of every gesture, or a category's, by its key, like "Windows".
+enum SidebarItem: Hashable {
+    case gestures
+    case category(String)
+
+    /// As it's kept between launches: empty for "Your Gestures".
+    var kept: String {
+        if case .category(let category) = self { return category }
+        return ""
+    }
+
+    init(kept: String) {
+        self = kept.isEmpty ? .gestures : .category(kept)
+    }
+}
+
+/// The sidebar, as Rust lists it.
+struct SidebarContent: Decodable {
+    struct Category: Decodable, Hashable {
+        var category: String
+        var name: String
+        var symbol: String
+        var count: Int
+    }
+
+    var all: Int
+    var categories: [Category]
+}
+
 /// The Gestures window: its pages, what's being made, and the gesture deleted last, for Undo.
 final class GesturesWindowModel: ObservableObject {
     static let shared = GesturesWindowModel()
 
-    /// The pages open, each with its own search, which starts empty on every page opened.
+    /// The page the sidebar picks, which the window opens on next time.
+    @Published var selection: SidebarItem? = SidebarItem(kept: UserDefaults.standard.string(forKey: "page") ?? "") {
+        didSet {
+            guard selection != oldValue else { return }
+            path = []
+            pageSearch = ""
+            if let selection { UserDefaults.standard.set(selection.kept, forKey: "page") }
+        }
+    }
+    /// The pages open over the one the sidebar picks, like an app's over "Actions inside Apps",
+    /// each with its own search, which starts empty on every page opened.
     @Published var path: [Route] = [] {
         didSet { if path != oldValue { pageSearch = "" } }
+    }
+
+    /// Whether "Your Gestures" is in front, whose search is the window's, rather than a page's.
+    var onGesturesPage: Bool {
+        path.isEmpty && (selection ?? .gestures) == .gestures
     }
     @Published var search = ""
     /// The search of the category's or app's page in front.
@@ -231,7 +276,7 @@ final class GesturesWindowModel: ObservableObject {
     /// Starts making a gesture from an action, as Linux does: a custom shortcut's keys first, then
     /// the drawing, then the editor.
     func create(from option: OptionShown) {
-        let draft = Draft.new(option: option, query: path.isEmpty ? search : "")
+        let draft = Draft.new(option: option, query: onGesturesPage ? search : "")
         // One of an app's shortcuts has its keys already.
         flow = option.key == "keypress" && option.detail == nil ? .shortcut(draft) : drawOrOpen(draft)
     }
@@ -313,21 +358,22 @@ final class GesturesWindowModel: ObservableObject {
         }
     }
 
-    /// Shows a gesture just saved where it's kept, as Linux does: one made from the main page goes
-    /// to its category's page, and an app's to its app's page. The search, which may hide it, is
-    /// cleared.
+    /// Selects a gesture just saved on its page, as Linux does. One made from the search of "Your
+    /// Gestures" is shown in its list there, which the search would hide, so it's cleared.
     func saved(_ at: SavedAt, madeOnMainPage: Bool) {
         flow = nil
         selected = at.name
         if madeOnMainPage {
             search = ""
-            if let category = at.category {
-                var path: [Route] = [.category(category)]
-                if let app = at.app { path.append(.app(app)) }
-                self.path = path
-            }
         }
         changed()
+    }
+
+    /// Opens a category's page, picking it in the sidebar, and an app's page over it, if one is
+    /// given.
+    func open(category: String, app: String? = nil) {
+        selection = .category(category)
+        if let app { path = [.app(app)] }
     }
 }
 
@@ -362,20 +408,34 @@ struct GesturesView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $model.path) {
-            PageView(route: nil)
-                // The main page's search, as on Linux.
-                .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
+        NavigationSplitView {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 300)
+        } detail: {
+            NavigationStack(path: $model.path) {
+                Group {
+                    switch model.selection ?? .gestures {
+                    case .gestures:
+                        PageView(route: nil)
+                            // The search of "Your Gestures" finds gestures and actions, as on Linux.
+                            .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
+                    case .category(let category):
+                        PageView(route: .category(category))
+                            // A category's page has its own search, which only looks in that page.
+                            .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
+                            .id(category)
+                    }
+                }
                 .navigationSubtitle(status)
                 .navigationDestination(for: Route.self) { route in
                     PageView(route: route)
-                        // A category's or an app's page has its own search, which only looks in
-                        // that page.
+                        // An app's page has its own search, which only looks in that page.
                         .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
                         .navigationSubtitle(status)
                         // The window's own back button is the one, as on Linux.
                         .navigationBarBackButtonHidden(true)
                 }
+            }
         }
         .sheet(isPresented: $model.settingsShown) {
             VStack(spacing: 0) {
@@ -433,7 +493,7 @@ struct GesturesView: View {
             Text(model.problem ?? "")
         }
 
-        .frame(minWidth: 480, minHeight: 480)
+        .frame(minWidth: 640, minHeight: 480)
         .onAppear {
             InstalledApps.share()
             model.changed()
@@ -507,7 +567,7 @@ enum WindowKeys {
     private static func focusSearch(in window: NSWindow, typing: String?) {
         let model = GesturesWindowModel.shared
         if let typing {
-            if model.path.isEmpty { model.search += typing } else { model.pageSearch += typing }
+            if model.onGesturesPage { model.search += typing } else { model.pageSearch += typing }
         }
         DispatchQueue.main.async {
             guard let item = window.toolbar?.items.compactMap({ $0 as? NSSearchToolbarItem }).first else { return }
@@ -605,6 +665,46 @@ struct FlowSheet: View {
     }
 }
 
+// MARK: - Sidebar
+
+/// "Your Gestures", then the categories, each with how many gestures are in it, as the Linux app's
+/// sidebar lists them.
+struct SidebarView: View {
+    @ObservedObject private var model = GesturesWindowModel.shared
+    @State private var content: SidebarContent?
+
+    var body: some View {
+        List(selection: $model.selection) {
+            Label("Your Gestures", systemImage: "hand.draw")
+                .badge(content?.all ?? 0)
+                .tag(SidebarItem.gestures)
+            Section("Actions") {
+                ForEach(content?.categories ?? [], id: \.self) { category in
+                    Label(category.name, systemImage: category.symbol)
+                        .badge(category.count)
+                        .tag(SidebarItem.category(category.category))
+                }
+            }
+        }
+        .onChange(of: model.revision) { _, _ in load() }
+        .onAppear { load() }
+    }
+
+    private func load() {
+        DispatchQueue.main.async {
+            guard case .success(let sidebar) = answer(gestos_sidebar(), as: SidebarContent.self) else { return }
+            let first = content == nil
+            content = sidebar
+            // A category with nothing left in it, like one kept from before, opens "Your Gestures".
+            // Not on the first reading, which may come before the apps are known.
+            if !first, case .category(let category) = model.selection,
+               !sidebar.categories.contains(where: { $0.category == category }) {
+                model.selection = .gestures
+            }
+        }
+    }
+}
+
 // MARK: - Pages
 
 private struct PageRequest: Encodable {
@@ -626,7 +726,9 @@ struct PageView: View {
                 Clamped {
                     VStack(alignment: .leading, spacing: 0) {
                         if let content {
-                            if route != nil {
+                            // The sidebar and the title name a category, so only an app's page has a
+                            // heading, with its icon.
+                            if case .app = route {
                                 PageHeading(content: content)
                             }
                             if let noMatch = content.noMatch {
@@ -693,14 +795,18 @@ struct PageView: View {
         }
     }
 
-    /// A category opens its page, and an app its own, as on Linux. Any other action makes a
-    /// gesture.
+    /// A category opens its page, picking it in the sidebar, and an app its own, over "Actions
+    /// inside Apps", as on Linux. Any other action makes a gesture.
     private func open(_ option: OptionShown) {
         model.selected = nil
         if let category = option.category {
-            model.path.append(.category(category))
+            model.open(category: category)
         } else if option.opensPage, let app = option.app {
-            model.path.append(.app(app))
+            if route == nil {
+                model.open(category: "InsideApps", app: app)
+            } else {
+                model.path.append(.app(app))
+            }
         } else {
             model.create(from: option)
         }

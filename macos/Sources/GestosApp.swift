@@ -193,7 +193,6 @@ struct GestosSettings: Codable, Equatable {
     /// The button that draws, numbered as on Linux: 3 right, 2 middle, 8 back, 9 forward.
     var drawButton: Int
     var overviewClick: Bool
-    var hideGestures: Bool
 }
 
 /// What the menu and the Settings window show, read from Rust again whenever it changes.
@@ -204,7 +203,7 @@ final class GestosModel: ObservableObject {
     @Published private(set) var tiling = false
     /// Whether gestures run, or the user stopped them.
     @Published private(set) var running = true
-    @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, trackpadFingers: 0, fourFingers: "off", shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false, hideGestures: false)
+    @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, trackpadFingers: 0, fourFingers: "off", shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false)
     /// What went wrong when settings were last saved, if anything did.
     @Published var problem: String?
 

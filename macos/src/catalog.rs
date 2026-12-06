@@ -523,10 +523,6 @@ pub fn find_suggestions(options: &[ActionOption], gestures: &[Gesture], query: &
         .collect()
 }
 
-/// Below this many actions to offer, they're listed as they are, as sorting so few into
-/// categories would only hide them.
-pub const FEWEST_TO_CATEGORIZE: usize = 20;
-
 /// An entry in the list of what to create a gesture for.
 #[derive(Debug, Clone)]
 pub enum Suggestion {
@@ -552,8 +548,8 @@ pub fn is_advanced(option: &ActionOption) -> bool {
     matches!(&option.action, ActionType::Keyboard(steps) if steps.is_empty())
 }
 
-/// How the actions found are offered: as they are, or in their categories when there are many and
-/// nothing is searched for or picked out. In a category, the ones made one's own come apart,
+/// How the actions found are offered: in their categories while nothing is searched for or picked
+/// out, however few there are, and otherwise as they are. In a category, the ones made one's own come apart,
 /// first.
 pub fn arrange_suggestions(
     found: Vec<ActionOption>,
@@ -568,7 +564,7 @@ pub fn arrange_suggestions(
             .partition(|option| is_custom_shortcut(option) || is_build_your_own(option));
         return (apart, in_it.into_iter().map(Suggestion::Action).collect());
     }
-    if searching || found.len() < FEWEST_TO_CATEGORIZE {
+    if searching {
         return (Vec::new(), found.into_iter().map(Suggestion::Action).collect());
     }
     let mut categories: BTreeSet<Category> = found.iter().map(|option| option.category).collect();
@@ -582,6 +578,21 @@ pub fn arrange_suggestions(
         .map(|category| Suggestion::Category(category, gestures_in.get(&category).copied().unwrap_or(0)))
         .collect();
     (Vec::new(), categories)
+}
+
+/// The categories the Gestures window's sidebar lists, in their order, each with how many gestures
+/// are in it: those with actions to offer or gestures in them, however few actions there are.
+pub fn sidebar_categories(options: &[ActionOption], gestures: &[Gesture]) -> Vec<(Category, usize)> {
+    let found = find_suggestions(options, gestures, "");
+    let gestures_in = gestures_by_category(gestures, options);
+    arrange_suggestions(found, false, None, &gestures_in)
+        .1
+        .into_iter()
+        .filter_map(|suggestion| match suggestion {
+            Suggestion::Category(category, count) => Some((category, count)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The option a gesture's action is, if any is offered.
@@ -724,7 +735,6 @@ mod tests {
     #[test]
     fn many_actions_are_offered_by_category() {
         let found = find_suggestions(&options(), &[], "");
-        assert!(found.len() >= FEWEST_TO_CATEGORIZE);
         let (apart, shown) = arrange_suggestions(found.clone(), false, None, &BTreeMap::new());
         assert!(apart.is_empty() && shown.iter().all(|s| matches!(s, Suggestion::Category(_, _))));
         let (apart, _) = arrange_suggestions(found, false, Some(Category::KeyboardShortcuts), &BTreeMap::new());

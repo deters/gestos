@@ -19,6 +19,7 @@ char *gestos_shortcut_label(const char *text);
 void gestos_record_drawing(bool recording);
 void gestos_set_apps(const char *json);
 char *gestos_page(const char *json);
+char *gestos_sidebar(void);
 char *gestos_existing_gesture(const char *json);
 char *gestos_offered_variables(bool for_typing);
 bool gestos_gestures_running(void);
