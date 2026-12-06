@@ -103,25 +103,44 @@ pub fn run(key: &str) -> Result<(), String> {
 
 /// The SF Symbol an action is shown with, as macOS's Window menu shows where each puts the
 /// window.
+/// From macOS 15 on, those its own Window menu shows, with the window in front dark and the
+/// others light; before, the older ones, which only show where one window goes.
 pub fn symbol(key: &str) -> Option<&'static str> {
+    let own = macos_version() >= 15;
     Some(match key {
+        "center-window" if own => "inset.filled.center.rectangle",
+        "left-half" if own => "inset.filled.lefthalf.rectangle",
+        "right-half" if own => "inset.filled.righthalf.rectangle",
+        "top-half" if own => "inset.filled.tophalf.rectangle",
+        "bottom-half" if own => "inset.filled.bottomhalf.rectangle",
         "center-window" => "rectangle.center.inset.filled",
         "left-half" => "rectangle.lefthalf.inset.filled",
         "right-half" => "rectangle.righthalf.inset.filled",
         "top-half" => "rectangle.tophalf.inset.filled",
         "bottom-half" => "rectangle.bottomhalf.inset.filled",
-        // The half filled is the window in front's, and the other the window behind it's.
-        "arrange-left-right" => "rectangle.lefthalf.filled",
-        "arrange-right-left" => "rectangle.righthalf.filled",
-        "arrange-top-bottom" => "rectangle.tophalf.filled",
-        "arrange-bottom-top" => "rectangle.bottomhalf.filled",
-        "arrange-left-quarters" | "arrange-right-quarters" | "arrange-top-quarters" | "arrange-bottom-quarters" => {
-            "rectangle.split.2x2"
-        }
+        // Only offered from macOS 15 on.
+        "arrange-left-right" => "inset.filled.lefthalf.righthalf.rectangle",
+        "arrange-right-left" => "inset.filled.righthalf.lefthalf.rectangle",
+        "arrange-top-bottom" => "inset.filled.tophalf.bottomhalf.rectangle",
+        "arrange-bottom-top" => "inset.filled.bottomhalf.tophalf.rectangle",
+        "arrange-left-quarters" => "inset.filled.lefthalf.topright.bottomright.rectangle",
+        "arrange-right-quarters" => "inset.filled.topleft.bottomleft.righthalf.rectangle",
+        "arrange-top-quarters" => "inset.filled.tophalf.bottomleft.bottomright.rectangle",
+        "arrange-bottom-quarters" => "inset.filled.topleft.topright.bottomhalf.rectangle",
         "previous-size" => "arrow.uturn.backward.square",
         "next-display" => "display.2",
         _ => return None,
     })
+}
+
+/// Fill's symbol: macOS 15's own, or arrows to every corner before, which tell it apart from
+/// Center's.
+pub fn fill_symbol() -> &'static str {
+    if macos_version() >= 15 {
+        "inset.filled.rectangle"
+    } else {
+        "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left"
+    }
 }
 
 /// Chooses the item with these keys in the menus of the app in front.

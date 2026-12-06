@@ -60,6 +60,8 @@ struct NoticeView: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: notice.symbol)
+                // In shades, so a window layout's other windows show apart from the one in front.
+                .symbolRenderingMode(.hierarchical)
                 .font(.system(size: 17, weight: .medium))
             Text(notice.text)
                 .font(notice.printed == nil ? .headline : .body.monospaced())

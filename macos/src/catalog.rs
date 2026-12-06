@@ -249,9 +249,7 @@ pub fn action_symbol(action: &ActionType, category: Category) -> &'static str {
         ActionType::Keypress(keys) => shortcut_symbol(keys).unwrap_or(category.symbol()),
         ActionType::Mac(key) => crate::mac_actions::symbol(key).unwrap_or(category.symbol()),
         ActionType::Kill => "xmark.square",
-        ActionType::ToggleMaximized | ActionType::Maximize => {
-            "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left"
-        }
+        ActionType::ToggleMaximized | ActionType::Maximize => crate::mac_actions::fill_symbol(),
         ActionType::Iconify => "minus.square",
         ActionType::Raise => "macwindow.on.rectangle",
         ActionType::ToggleFullscreen => "arrow.up.left.and.arrow.down.right",

@@ -1023,6 +1023,8 @@ struct GestureRow: View {
                             AppIcon(bundleID: app, size: 16)
                         } else {
                             Image(systemName: gesture.symbol)
+                                // In shades, so a window layout's other windows show apart.
+                                .symbolRenderingMode(.hierarchical)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -1088,6 +1090,8 @@ struct OptionRow: View {
                     AppIcon(bundleID: app, size: 16)
                 } else {
                     Image(systemName: option.symbol)
+                        // In shades, so a window layout's other windows show apart.
+                        .symbolRenderingMode(.hierarchical)
                         .frame(width: 16)
                         .foregroundStyle(apart ? Color.accentColor : .secondary)
                 }
