@@ -580,11 +580,6 @@ pub struct YamlConfig {
     /// when it's off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_path: Option<bool>,
-    /// Whether the main page leaves out the list of every gesture, above the categories, and shows
-    /// only the categories. Only written when it's on. It was `all_gestures`, and the other way
-    /// around, while the list was hidden unless asked for, which is no longer read.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub hide_gestures: bool,
     /// The IDs of the action templates turned off, which aren't offered for new gestures.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_templates: Vec<String>,
@@ -661,8 +656,6 @@ pub struct Configuration {
     pub middle_button_windows: bool,
     /// Whether a gesture's path is drawn on screen, on X11. GNOME's extension has its own setting.
     pub show_path: bool,
-    /// Whether the main page leaves out the list of every gesture, and shows only the categories.
-    pub hide_gestures: bool,
     /// The IDs of the action templates turned off, which aren't offered for new gestures. Gestures
     /// made from one still run it.
     pub disabled_templates: Vec<String>,
@@ -1066,7 +1059,6 @@ impl Configuration {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
@@ -1092,7 +1084,6 @@ impl Configuration {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
@@ -1115,7 +1106,6 @@ impl Configuration {
         self.overview_click = parsed.overview_click;
         self.middle_button_windows = parsed.middle_button_windows;
         self.show_path = parsed.show_path.unwrap_or(true);
-        self.hide_gestures = parsed.hide_gestures;
         self.disabled_templates = parsed.disabled_templates;
         self.action_templates = parsed.action_templates;
         self.programs_on = parsed.programs_on;
@@ -1257,7 +1247,6 @@ impl Configuration {
             overview_click: self.overview_click,
             middle_button_windows: self.middle_button_windows,
             show_path: (!self.show_path).then_some(false),
-            hide_gestures: self.hide_gestures,
             disabled_templates: self.disabled_templates.clone(),
             action_templates: self.action_templates.clone(),
             programs_on: self.programs_on.clone(),
@@ -1528,15 +1517,10 @@ mod tests {
     }
 
     #[test]
-    fn the_gesture_list_is_shown_unless_hidden() {
-        let old = TempConfig::new("all-gestures", "all_gestures: true\n");
-        let mut config = Configuration::load_from_file(&old.0).unwrap();
-        assert!(!config.hide_gestures);
-        assert!(!config.to_yaml().unwrap().contains("hide_gestures"));
-        config.hide_gestures = true;
-        assert!(config.to_yaml().unwrap().contains("hide_gestures: true"));
+    fn the_option_to_hide_the_gesture_list_is_dropped() {
         let hidden = TempConfig::new("hide-gestures", "hide_gestures: true\n");
-        assert!(Configuration::load_from_file(&hidden.0).unwrap().hide_gestures);
+        let config = Configuration::load_from_file(&hidden.0).unwrap();
+        assert!(!config.to_yaml().unwrap().contains("hide_gestures"));
     }
 
     #[test]
@@ -1704,7 +1688,6 @@ mod tests {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
@@ -1727,7 +1710,6 @@ mod tests {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
@@ -1754,7 +1736,6 @@ mod tests {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
@@ -1856,7 +1837,6 @@ mod tests {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
@@ -1972,7 +1952,6 @@ mod tests {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
@@ -1994,7 +1973,6 @@ mod tests {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
@@ -2025,7 +2003,6 @@ mod tests {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
@@ -2052,7 +2029,6 @@ mod tests {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
@@ -2122,7 +2098,6 @@ mod tests {
             overview_click: false,
             middle_button_windows: false,
             show_path: true,
-            hide_gestures: false,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),

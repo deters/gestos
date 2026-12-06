@@ -11,7 +11,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - New category "Actions inside Apps": lists every app, like "Actions inside Files", each opening a page of what can be done inside it.
-- Searching for an app on the main page now also offers "Actions inside" and its name, like "Actions inside Files", which opens that app's page.
+- Searching for an app in "Your Gestures" now also offers "Actions inside" and its name, like "Actions inside Files", which opens that app's page.
 - New row "Shortcuts in Apps" on the "Keyboard Shortcuts" page: opens the list of apps, where each app's page has its own shortcuts.
 - New option "Report a Problem" in Settings, under "Troubleshooting". Its button "Open GitHub" opens a new issue for Gestos in your browser, where you can paste the debugging information.
 - "Debugging Information" in Settings now lists the Gestos processes that are running, each with the process that started it and its command line. When Gestos runs one process per mouse, this shows which mouse each one reads.
@@ -38,7 +38,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Renamed the category "Apps" to "Launch App". It now only has the actions that open each app, each with its gesture's drawing. What works inside an app moved to "Actions inside Apps".
 - Starting a gesture for an action that already has one, in the same apps, now opens that gesture.
 - Gesture rows no longer show the icons of the apps they work in.
-- The main page and its search now group gestures by category, like "Windows" or "Keyboard Shortcuts". Gestures that open an app are under "Launch App". Those that work inside an app are under "Actions inside Apps", with the app's name after the action's, like "New Tab · Ptyxis".
+- "Your Gestures" and its search now group gestures by category, like "Windows" or "Keyboard Shortcuts". Gestures that open an app are under "Launch App". Those that work inside an app are under "Actions inside Apps", with the app's name after the action's, like "New Tab · Ptyxis".
 - Gesture rows are now as tall as the other rows. Their icons and keys are smaller, and the gesture is drawn in the text color, without a dark box behind it.
 - Actions without a gesture now end in an ellipsis, like "Copy…", in place of an arrow. Only rows that open another page, like an app or a category, have an arrow.
 - "Debugging Information" in Settings now copies the report with the button "Copy", to paste in an issue. Before, "Create Report" saved it to a file and opened it in a text editor.
@@ -46,10 +46,15 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Draw Gesture" now stays open after a gesture is drawn, and shows it. Drawing again replaces it, "Set" keeps the one shown, and "Cancel" leaves the gesture as it was. It also says when a drawing is very similar to another gesture's.
 - Only gestures for "Run Command in Shell" and "Advanced Action" now open in the editor. Any other gesture opens "Draw Gesture" with its drawing, to draw it again or delete it.
 - A new gesture is now saved as soon as its drawing is set. The editor only opens for "Run Command in Shell" and "Advanced Action", to fill in the command or steps.
+- The main window now has a sidebar. Its first page, "Your Gestures", lists all your gestures and has the search. The categories, like "Windows", are listed under it, each with the number of gestures it has. A category's page opens beside the sidebar.
+- The main window now opens on the page that was open when you last closed it.
+- In a narrow window, the sidebar and the page now take turns. Pick a page in the sidebar to open it, and go back to the sidebar with the back button.
+- Actions are now in categories even when there are only a few of them. Before, fewer than 20 actions were listed without categories.
 
 ### Removed
 
 - Gestures can no longer be reordered by dragging them. The order never changed which gesture is recognized.
+- Removed the option "Hide Gesture List in the Main Page" from Preferences. The gestures and the categories are now on separate pages in the sidebar.
 
 ### Fixed
 

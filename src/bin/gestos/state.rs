@@ -34,7 +34,6 @@ pub struct AppState {
     pub visible_apart: Vec<EditorActionOption>,
     pub suggestion_box: gtk::Box,
     pub suggestion_no_match: gtk::Label,
-    pub suggestion_heading: gtk::Label,
     pub suggestion_list: gtk::ListBox,
     /// Whether the GNOME extension can run the actions that need it.
     pub extension_status: ExtensionStatus,
@@ -45,8 +44,20 @@ pub struct AppState {
     pub category_page: Option<crate::ui::main_window::CategoryPage>,
     /// An app's own shortcuts, on a page of their own, while open.
     pub app_page: Option<crate::ui::main_window::AppPage>,
-    /// The main page, and a category's or an app's page in its place.
+    /// The page of every gesture, and a category's or an app's page in its place.
     pub pages: gtk::Stack,
-    /// In the header while a category's or an app's page is shown, back to the one before.
+    /// In the content's header while there's a page to go back to: an app's page's category, or
+    /// the sidebar while it and the page take turns.
     pub back_button: gtk::Button,
+    /// The sidebar and the page it picks, side by side, or in turns in a narrow window.
+    pub leaflet: adw::Leaflet,
+    /// The name of the page shown, in the content's header.
+    pub content_title: adw::WindowTitle,
+    /// The page of every gesture, then the categories.
+    pub sidebar: gtk::ListBox,
+    /// What each row of the sidebar opens, None for the page of every gesture, and its count.
+    pub sidebar_rows: Vec<(Option<crate::suggestions::Category>, gtk::Label)>,
+    /// The category the window was showing when it was last closed, by name, to open once it's
+    /// listed.
+    pub restore_page: Option<String>,
 }
