@@ -110,8 +110,11 @@ pub fn symbol(key: &str) -> Option<&'static str> {
         "right-half" => "rectangle.righthalf.inset.filled",
         "top-half" => "rectangle.tophalf.inset.filled",
         "bottom-half" => "rectangle.bottomhalf.inset.filled",
-        "arrange-left-right" | "arrange-right-left" => "rectangle.split.2x1",
-        "arrange-top-bottom" | "arrange-bottom-top" => "rectangle.split.1x2",
+        // The half filled is the window in front's, and the other the window behind it's.
+        "arrange-left-right" => "rectangle.lefthalf.filled",
+        "arrange-right-left" => "rectangle.righthalf.filled",
+        "arrange-top-bottom" => "rectangle.tophalf.filled",
+        "arrange-bottom-top" => "rectangle.bottomhalf.filled",
         "arrange-left-quarters" | "arrange-right-quarters" | "arrange-top-quarters" | "arrange-bottom-quarters" => {
             "rectangle.split.2x2"
         }
