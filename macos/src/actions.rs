@@ -73,19 +73,6 @@ fn post(event: CGEventRef) {
 /// Presses keys together, like `Control+Shift+T`: the modifiers down, the key, then the
 /// modifiers up, each with the flags of what's held, so apps see them as typed.
 pub fn press(combo_text: &str) -> Result<(), String> {
-    press_with(combo_text, 0)
-}
-
-/// The flag of the Globe key, called Fn on older keyboards, held with a key.
-const GLOBE_FLAG: u64 = 0x80_0000;
-
-/// Presses keys together with the Globe key held, as macOS's own shortcuts for windows have it,
-/// like Globe+Control+R for "Return to Previous Size".
-pub fn press_with_globe(combo_text: &str) -> Result<(), String> {
-    press_with(combo_text, GLOBE_FLAG)
-}
-
-fn press_with(combo_text: &str, held: u64) -> Result<(), String> {
     let combo = keycodes::parse_combo(combo_text)?;
     let mut flags = 0;
     for modifier in &combo.modifiers {
@@ -93,7 +80,7 @@ fn press_with(combo_text: &str, held: u64) -> Result<(), String> {
         key_event(modifier.key_code(), true, flags);
     }
     if let Some(key) = combo.key {
-        let flags = flags | held | keycodes::key_flags(key);
+        let flags = flags | keycodes::key_flags(key);
         key_event(key, true, flags);
         key_event(key, false, flags);
     }
