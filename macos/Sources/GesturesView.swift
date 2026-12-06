@@ -543,9 +543,9 @@ struct GesturesView: View {
         .background {
             GeometryReader { geometry in
                 Color.clear.onChange(of: geometry.size.width < Self.narrowWidth, initial: true) { _, isNarrow in
-                    // Narrowed, the list is the window's first page, as the main page was.
+                    // Narrowed, the page shown stays, as on Linux, and Back goes to the list.
                     model.narrow = isNarrow
-                    model.listShown = isNarrow
+                    model.listShown = false
                 }
             }
         }
