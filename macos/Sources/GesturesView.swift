@@ -240,32 +240,39 @@ final class GesturesWindowModel: ObservableObject {
     /// one gesture: that one opens instead, as on Linux.
     func drawOrOpen(_ draft: Draft) -> Flow {
         if case .success(let existing?) = call(gestos_existing_gesture, draft, as: Shown?.self) {
-            return .editor(Draft.existing(existing))
+            let draft = Draft.existing(existing)
+            return draft.usesEditor ? .editor(draft) : .redraw(draft)
         }
         return .draw(draft)
     }
 
-    /// A new gesture's drawing is set: it's saved at once, unless something is left to fill in,
-    /// as an advanced action's steps or a command. Then the editor opens, as it does on Linux. One
-    /// very like another gesture is saved too, as "Draw Gesture" said so before it was set.
+    /// A new gesture's drawing is set: it's saved at once, unless it's "Run Command in Shell" or
+    /// "Advanced Action" and still has its command or steps to fill in. Then the editor opens, as
+    /// it does on Linux. One very like another gesture is saved too, as "Draw Gesture" said so
+    /// before it was set.
     func drawn(_ draft: Draft) {
-        guard draft.id == nil, draft.info?.missing == nil else {
+        guard !draft.usesEditor || draft.info?.missing == nil else {
             flow = .editor(draft)
             return
         }
         switch call(gestos_save_gesture, draft, as: SavedAt.self) {
         case .success(let at):
             saved(at, madeOnMainPage: draft.madeOnMainPage)
-        case .failure:
-            flow = .editor(draft)
+        case .failure(let problem):
+            if draft.usesEditor {
+                flow = .editor(draft)
+            } else {
+                flow = nil
+                self.problem = problem
+            }
         }
     }
 
-    /// Opens one of the user's own gestures in the editor. Any other only has its drawing, so
-    /// "Draw Gesture" opens, with it, to draw a new one or delete it.
+    /// Opens "Run Command in Shell" and "Advanced Action" in the editor. Any other gesture only
+    /// has its drawing, so "Draw Gesture" opens, with it, to draw a new one or delete it.
     func edit(_ gesture: Shown) {
         let draft = Draft.existing(gesture)
-        flow = draft.isCustom ? .editor(draft) : .redraw(draft)
+        flow = draft.usesEditor ? .editor(draft) : .redraw(draft)
     }
 
     /// Saves a gesture drawn again in "Draw Gesture".

@@ -44,8 +44,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Debugging Information" in Settings now copies the report with the button "Copy", to paste in an issue. Before, "Create Report" saved it to a file and opened it in a text editor.
 - The install script now also removes an older copy of Gestos installed from the source in `/usr/local`, which ran in place of the one it installed, and lists the files it removed.
 - "Draw Gesture" now stays open after a gesture is drawn, and shows it. Drawing again replaces it, "Set" keeps the one shown, and "Cancel" leaves the gesture as it was. It also says when a drawing is very similar to another gesture's.
-- A gesture that only has a drawing, like one for a standard shortcut, now opens "Draw Gesture" with its drawing, to draw it again or delete it. A gesture with keys, steps or a command of its own still opens in the editor.
-- A new gesture is now saved as soon as its drawing is set. The editor only opens when something is left to fill in, like a custom action's steps or a command.
+- Only gestures for "Run Command in Shell" and "Advanced Action" now open in the editor. Any other gesture opens "Draw Gesture" with its drawing, to draw it again or delete it.
+- A new gesture is now saved as soon as its drawing is set. The editor only opens for "Run Command in Shell" and "Advanced Action", to fill in the command or steps.
 
 ### Removed
 

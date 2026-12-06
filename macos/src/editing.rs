@@ -908,6 +908,8 @@ pub struct OptionInfo {
     pub default_name: String,
     /// What there is to fill in: "keys", "command", "steps", or nothing.
     pub detail: Option<&'static str>,
+    /// Whether this action uses the Edit Gesture dialog ("Run Command in Shell" or "Advanced Action").
+    pub uses_editor: bool,
     /// An app's own action can become an advanced action, to do more once the app is open.
     pub customizable: bool,
     pub works_here: bool,
@@ -927,6 +929,7 @@ pub fn option_info(edited: &Edited) -> Result<OptionInfo, String> {
         own_name: has_own_name(&option),
         default_name: name_for(&option, &edited.detail, &edited.apps),
         detail,
+        uses_editor: matches!(detail, Some("command" | "steps")),
         customizable: catalog::opened_app(&option.action).is_some(),
         // What it will do once filled in, as one waiting for its keys or steps does nothing yet.
         works_here: action_for(&option, &edited.detail, edited.variables)
@@ -1130,6 +1133,28 @@ mod tests {
         let held = Held { control: true, option: false, shift: true, command: true };
         let modifiers: Modifiers = held.into();
         assert_eq!(Held::from(modifiers), held);
+    }
+
+    #[test]
+    fn only_run_command_and_advanced_action_use_the_editor() {
+        let info = |option: &str| {
+            option_info(&Edited {
+                id: None,
+                name: String::new(),
+                option: option.into(),
+                detail: String::new(),
+                variables: false,
+                points: Vec::new(),
+                held: Held::default(),
+                apps: Vec::new(),
+            })
+            .unwrap()
+        };
+        assert!(info("exec").uses_editor);
+        assert!(info("keyboard").uses_editor);
+        assert!(!info("keypress").uses_editor);
+        assert!(!info("keypress Super+C").uses_editor);
+        assert!(!info("kill").uses_editor);
     }
 }
 
