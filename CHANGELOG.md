@@ -8,6 +8,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [10.0.0] - 2026-12-06
+
 ### Added
 
 - New styles for the gesture path, "Fire" and "Magic Powder", next to the plain line, chosen in Settings under "Gesture Path". (GNOME)
@@ -583,7 +585,8 @@ Rebuilt the packages, with no changes.
 - Rewritten in Rust, and built with Meson.
 - Gestures are now recognized whatever their size or proportions.
 
-[Unreleased]: https://github.com/deters/gestos/compare/v9.1.3...HEAD
+[Unreleased]: https://github.com/deters/gestos/compare/v10.0.0...HEAD
+[10.0.0]: https://github.com/deters/gestos/compare/v9.1.3...v10.0.0
 [9.1.3]: https://github.com/deters/gestos/compare/v9.1.2...v9.1.3
 [9.1.2]: https://github.com/deters/gestos/compare/v9.1.1...v9.1.2
 [9.1.1]: https://github.com/deters/gestos/compare/v9.1.0...v9.1.1

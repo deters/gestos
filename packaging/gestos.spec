@@ -1,5 +1,5 @@
 Name:           gestos
-Version:        9.1.3
+Version:        10.0.0
 Release:        1%{?dist}
 Summary:        Pure Wayland/Evdev mouse gestures for Linux
 License:        GPL-2.0-or-later
@@ -82,6 +82,8 @@ systemctl enable --now gestos-input.socket >/dev/null 2>&1 || :
 /usr/share/dbus-1/services/io.github.deters.Gestos.Daemon.service
 
 %changelog
+* Sun Dec 06 2026 Lucas Augusto Deters <lucasdeters@gmail.com> - 10.0.0-1
+- New release 10.0.0.
 * Sat Nov 21 2026 Lucas Augusto Deters <lucasdeters@gmail.com> - 9.1.3-1
 - New release 9.1.3.
 * Sat Nov 21 2026 Lucas Augusto Deters <lucasdeters@gmail.com> - 9.1.2-1

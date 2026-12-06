@@ -1,5 +1,5 @@
 project('gestos',
-  version: '9.1.3',
+  version: '10.0.0',
   meson_version: '>= 0.56.0'
 )
 
