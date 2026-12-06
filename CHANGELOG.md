@@ -35,10 +35,10 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Rows in Preferences no longer have a second line that only repeats their name, like the one under "Window Gap".
 - Renamed the page "Actions" in Preferences to "Custom Actions".
 - A category's page and an app's page now list each action once, with its gesture's drawing at the end of its row. Before, the gestures were listed apart, above the actions without one.
-- Renamed the category "Apps" to "Launch App". It now only has the actions that open each app, each with its gesture's drawing. What works inside an app moved to "Actions inside Apps".
+- Renamed the category "Apps" to "Open App". It now only has the actions that open each app, like "Open Files", each with its gesture's drawing. What works inside an app moved to "Actions inside Apps".
 - Starting a gesture for an action that already has one, in the same apps, now opens that gesture.
 - Gesture rows no longer show the icons of the apps they work in.
-- "Your Gestures" and its search now group gestures by category, like "Windows" or "Keyboard Shortcuts". Gestures that open an app are under "Launch App". Those that work inside an app are under "Actions inside Apps", with the app's name after the action's, like "New Tab · Ptyxis".
+- "Your Gestures" and its search now group gestures by category, like "Windows" or "Keyboard Shortcuts". Gestures that open an app are under "Open App". Those that work inside an app are under "Actions inside Apps", with the app's name after the action's, like "New Tab · Ptyxis".
 - Gesture rows are now as tall as the other rows. Their icons and keys are smaller, and the gesture is drawn in the text color, without a dark box behind it.
 - Actions without a gesture now end in an ellipsis, like "Copy…", in place of an arrow. Only rows that open another page, like an app or a category, have an arrow.
 - "Debugging Information" in Settings now copies the report with the button "Copy", to paste in an issue. Before, "Create Report" saved it to a file and opened it in a text editor.

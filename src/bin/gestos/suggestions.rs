@@ -324,7 +324,7 @@ impl Category {
             Category::Screenshots => "Screenshots",
             Category::SoundAndMedia => "Sound and Media",
             Category::Launchers => "Launchers",
-            Category::Apps => "Launch App",
+            Category::Apps => "Open App",
             Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::System => "System",

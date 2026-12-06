@@ -31,7 +31,7 @@ pub enum Category {
 impl Category {
     pub fn name(self) -> &'static str {
         match self {
-            Category::Apps => "Launch App",
+            Category::Apps => "Open App",
             Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::Windows => "Windows",
@@ -358,7 +358,7 @@ pub fn options() -> Vec<ActionOption> {
     }
     if let Ok(apps) = APPS.read() {
         for (id, name) in apps.iter() {
-            options.push(option(Keyboard(vec![KeyStep::Open(id.clone())]), name, Apps));
+            options.push(option(Keyboard(vec![KeyStep::Open(id.clone())]), &format!("Open {name}"), Apps));
         }
     }
     options
