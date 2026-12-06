@@ -521,8 +521,8 @@ struct GesturesView: View {
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
+                // ⌘, is the Settings item's, in the Gestos menu.
                 .help("Settings")
-                .keyboardShortcut(",", modifiers: .command)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -563,8 +563,8 @@ struct GesturesView: View {
 
 /// The Gestures window's keys, as the Linux app's: Back with Escape, ⌘[ (the Mac's Back, where
 /// Linux has Alt+Left) or the mouse's back button; ⌘F for the search of the page in front, and typing
-/// on a page goes to it; ⌘? for the Keyboard Shortcuts window; ⌘W closes a Gestos window. Gestos
-/// has no menu bar of its own, which would give it these otherwise.
+/// on a page goes to it. The menu bar Gestos has while a window is open has the others: ⌘, for
+/// Settings, ⌘? for the Keyboard Shortcuts window and ⌘Q to quit. ⌘W closes a Gestos window.
 enum WindowKeys {
     private static var monitor: Any?
 
@@ -578,8 +578,9 @@ enum WindowKeys {
     private static func handle(_ event: NSEvent) -> Bool {
         guard let window = event.window, window.isKeyWindow, window.attachedSheet == nil else { return false }
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        let isGestos = window.identifier?.rawValue.hasPrefix("gestos.") == true
-        if event.type == .keyDown, mods == .command, event.keyCode == 13, isGestos {
+        // ⌘W closes any Gestos window, whether or not the menu bar's Close item is there.
+        if event.type == .keyDown, mods == .command, event.keyCode == 13,
+           window.identifier?.rawValue.hasPrefix("gestos.") == true {
             window.performClose(nil)
             return true
         }
@@ -594,9 +595,6 @@ enum WindowKeys {
             return goBack()
         case (3, .command):
             focusSearch(in: window, typing: nil)
-            return true
-        case (44, [.command, .shift]):
-            AppWindow.shortcuts.show()
             return true
         default:
             break

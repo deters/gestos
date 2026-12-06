@@ -14,6 +14,23 @@ struct GestosApp: App {
             MenuContent()
                 .environmentObject(model)
         }
+        // The menu bar Gestos has while one of its windows is open. Quit stops gestures too, as
+        // they run in Gestos.
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    AppWindow.gestures.show()
+                    GesturesWindowModel.shared.settingsShown = true
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+            // Gestos has one Gestures window, which the menu bar icon opens.
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .help) {
+                Button("Keyboard Shortcuts") { AppWindow.shortcuts.show() }
+                    .keyboardShortcut("/", modifiers: [.command, .shift])
+            }
+        }
     }
 }
 
@@ -68,9 +85,34 @@ final class AppWindow {
             window.setFrameAutosaveName("Gestos \(title) window")
             self.window = window
         }
-        // Gestos has no Dock icon, so its window would otherwise open behind the app in front.
+        // While one of its windows is open, Gestos is an app like others, with a Dock icon, its
+        // own menu bar and a place in ⌘Tab. Otherwise it's only its menu bar icon.
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        if closing == nil, let window {
+            closing = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: window, queue: .main
+            ) { _ in
+                // Once it's closed, which is after this.
+                DispatchQueue.main.async { AppWindow.backToMenuBarIcon() }
+            }
+        }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    private var closing: NSObjectProtocol?
+
+    /// Goes back to being only the menu bar icon once none of Gestos's windows is open, nor in the
+    /// Dock.
+    private static func backToMenuBarIcon() {
+        let open = [gestures, shortcuts].contains { app in
+            app.window.map { $0.isVisible || $0.isMiniaturized } ?? false
+        }
+        if !open {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 }
 
