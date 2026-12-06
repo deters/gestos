@@ -63,7 +63,7 @@ jobs:
     container: fedora:latest
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Number as a beta
         if: inputs.beta != ''
@@ -73,7 +73,7 @@ jobs:
         run: sh packaging/mark-beta.sh "$VERSION" "$NUMBER"
 
       - name: Cache Cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo
@@ -96,7 +96,7 @@ jobs:
           rpmbuild -ba packaging/gestos.spec
 
       - name: Upload RPM Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fedora-rpm-${{ matrix.arch }}
           path: /github/home/rpmbuild/RPMS/*/*.rpm
@@ -104,7 +104,7 @@ jobs:
       # The source package is the same for both, and would clash in the release.
       - name: Upload Source RPM
         if: matrix.arch == 'x86_64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fedora-srpm
           path: /github/home/rpmbuild/SRPMS/*.rpm
@@ -118,7 +118,7 @@ jobs:
     container: debian:bookworm
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Number as a beta
         if: inputs.beta != ''
@@ -128,7 +128,7 @@ jobs:
         run: sh packaging/mark-beta.sh "$VERSION" "$NUMBER"
 
       - name: Cache Cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo
@@ -158,7 +158,7 @@ jobs:
           mv ../*.deb .
 
       - name: Upload Debian Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: debian-deb
           path: "*.deb"
@@ -179,7 +179,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Number as a beta
         if: inputs.beta != ''
@@ -189,7 +189,7 @@ jobs:
         run: sh packaging/mark-beta.sh "$VERSION" "$NUMBER"
 
       - name: Cache Cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .cargo
@@ -206,7 +206,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" .
 
       - name: Upload Alpine Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: alpine-apk-${{ matrix.arch }}
           path: apk/*.apk
@@ -219,13 +219,13 @@ jobs:
     runs-on: macos-15
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Add the Rust targets for both kinds of Mac
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Cache Cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -251,7 +251,7 @@ jobs:
           ditto -c -k --keepParent macos/target/Gestos.app "mac/Gestos-$file-macos.zip"
 
       - name: Upload macOS Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-app
           path: mac/*.zip
@@ -267,13 +267,13 @@ jobs:
       # For the release notes, and the script that adds which package to install. A beta lists
       # what changed since the last release, which takes the history.
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: source
           fetch-depth: 0
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: packages
           merge-multiple: true
@@ -328,7 +328,7 @@ jobs:
         run: gh release delete beta --cleanup-tag --yes -R "$GITHUB_REPOSITORY" || true
 
       - name: Publish Release with Assets
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.beta != '' && 'beta' || github.ref_name }}
           name: ${{ inputs.beta != '' && format('Gestos {0} beta {1}', inputs.beta, needs.beta.outputs.number) || github.ref_name }}
