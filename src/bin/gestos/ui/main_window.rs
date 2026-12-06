@@ -1,4 +1,4 @@
-use gtk::prelude::*;
+use adw::prelude::*;
 use gtk::{gdk, glib};
 use crate::ui::components::get_action_human_readable;
 use gtk4 as gtk;
@@ -64,34 +64,8 @@ pub fn extension_note(
     })
 }
 
-/// At the top of a category's page, so that it's plain which one it is: its icon, large, with its
-/// name.
-#[derive(Clone)]
-struct PageHeading {
-    area: gtk::Box,
-}
-
-impl PageHeading {
-    fn new(category: Category) -> Self {
-        let area = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        area.set_margin_top(12);
-        area.set_margin_bottom(18);
-        area.set_halign(gtk::Align::Center);
-        let icon = category.icon();
-        icon.set_pixel_size(64);
-        icon.add_css_class("dim-label");
-        area.append(&icon);
-        let title = gtk::Label::new(Some(category.name()));
-        title.add_css_class("title-1");
-        title.set_wrap(true);
-        title.set_justify(gtk::Justification::Center);
-        area.append(&title);
-        PageHeading { area }
-    }
-}
-
-/// A category's page, in place of the main page: the gestures in it, then its actions to make
-/// more, with the one to make its own of first.
+/// A category's page, beside the sidebar: the gestures in it, then its actions to make more, with
+/// the one to make its own of first.
 #[derive(Clone)]
 pub struct CategoryPage {
     page: gtk::Widget,
@@ -108,48 +82,72 @@ pub fn dialog_parent(state: &AppState) -> gtk::Window {
     state.window.clone().upcast()
 }
 
-/// Shows a category's or an app's page in place of the one shown, with the back button to go
-/// back to it. Typing goes to the page then, rather than to the main page's search.
-fn show_page(state_rc: &Rc<RefCell<AppState>>, page: &gtk::Widget) {
+/// Shows a category's or an app's page in place of the one shown: an app's slides in over its
+/// category's, with the back button to go back to it, and a category's takes the place of the page
+/// shown, as the sidebar picks it. Typing goes to the page then, rather than to the search of "Your
+/// Gestures".
+fn show_page(state_rc: &Rc<RefCell<AppState>>, page: &gtk::Widget, slide: bool) {
     let state = state_rc.borrow();
+    state.pages.set_transition_type(if slide {
+        gtk::StackTransitionType::SlideLeftRight
+    } else {
+        gtk::StackTransitionType::None
+    });
     state.pages.add_child(page);
     state.pages.set_visible_child(page);
-    state.back_button.set_visible(true);
     state.search_entry.set_key_capture_widget(None::<&gtk::Widget>);
+    update_header(&state);
     drop(state);
     // The keyboard goes on in the page, not in the one it replaced.
     page.child_focus(gtk::DirectionType::TabForward);
     drop_hidden_pages(state_rc);
 }
 
-/// Goes back a page: from an app's to the category's it was opened from, or else to the main
-/// page, and from a category's to the main page. Whether there was a page to go back from.
+/// The content's header, for the page shown: its title, and the back button while there's a page
+/// to go back to: the category's from an app's, or the sidebar, when the window is too narrow to
+/// show both.
+fn update_header(state: &AppState) {
+    state.back_button.set_visible(state.app_page.is_some() || state.leaflet.is_folded());
+    let title = match (&state.app_page, state.open_category) {
+        (Some(page), _) => crate::ui::app_picker::app_name(&page.app),
+        (None, Some(category)) => category.name().to_string(),
+        (None, None) => GESTURES_PAGE_TITLE.to_string(),
+    };
+    state.content_title.set_title(&title);
+}
+
+/// Goes back a page: from an app's to the category's it was opened from, or, when the window is
+/// too narrow to show the sidebar beside the page, to the sidebar. Whether there was a page to go
+/// back from.
 pub fn go_back(state_rc: &Rc<RefCell<AppState>>) -> bool {
     let mut state = state_rc.borrow_mut();
-    let target = if state.app_page.take().is_some() {
-        state.category_page.as_ref().map(|page| page.page.clone())
-    } else if state.category_page.take().is_some() {
-        state.open_category = None;
-        None
-    } else {
-        return false;
-    };
-    match target {
-        Some(page) => {
+    if state.app_page.take().is_some() {
+        if let Some(page) = state.category_page.as_ref().map(|page| page.page.clone()) {
+            state.pages.set_transition_type(gtk::StackTransitionType::SlideLeftRight);
             state.pages.set_visible_child(&page);
             page.child_focus(gtk::DirectionType::TabForward);
         }
-        None => {
-            state.pages.set_visible_child_name(MAIN_PAGE);
-            state.back_button.set_visible(false);
-            state.search_entry.set_key_capture_widget(Some(&state.window));
-            state.search_entry.grab_focus();
-        }
+        update_header(&state);
+        drop(state);
+        drop_hidden_pages(state_rc);
+        return true;
     }
-    drop(state);
-    drop_hidden_pages(state_rc);
-    true
+    if state.leaflet.is_folded() && state.leaflet.visible_child_name().as_deref() == Some(CONTENT) {
+        state.leaflet.set_visible_child_name(SIDEBAR);
+        if let Some(row) = state.sidebar.selected_row() {
+            row.grab_focus();
+        }
+        return true;
+    }
+    false
 }
+
+/// The leaflet's two sides, by name: the sidebar, and the page it picks.
+const SIDEBAR: &str = "sidebar";
+const CONTENT: &str = "content";
+
+/// The first page in the sidebar, of every gesture made, without categories.
+const GESTURES_PAGE_TITLE: &str = "Your Gestures";
 
 /// The main page's name among the pages.
 const MAIN_PAGE: &str = "main";
@@ -216,7 +214,7 @@ fn open_app_page(state_rc: &Rc<RefCell<AppState>>, app: &str) {
     state_rc.borrow_mut().app_page =
         Some(AppPage { page: scrolled.clone().upcast(), content, app: app.to_string() });
     refresh_app_page(state_rc, None);
-    show_page(state_rc, &scrolled.upcast());
+    show_page(state_rc, &scrolled.upcast(), true);
 }
 
 /// A list of rows on an app's page, each opening what it shows.
@@ -474,10 +472,11 @@ fn app_shortcut_row(shortcut: &gestos::app_shortcuts::AppShortcut) -> gtk::ListB
     row
 }
 
-/// Opens a category's page in place of the main page, or with None, goes back to the main page.
+/// Opens a category's page beside the sidebar, or with None, the page of every gesture, and picks
+/// it in the sidebar. The window opens on it next time.
 pub fn open_category(state_rc: &Rc<RefCell<AppState>>, category: Option<Category>) {
     let Some(category) = category else {
-        while go_back(state_rc) {}
+        open_gestures_page(state_rc);
         return;
     };
     {
@@ -485,10 +484,12 @@ pub fn open_category(state_rc: &Rc<RefCell<AppState>>, category: Option<Category
         state.app_page = None;
         state.category_page = None;
         state.open_category = Some(category);
+        state.restore_page = None;
     }
+    remember_page(Some(category));
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.append(&PageHeading::new(category).area);
+    content.set_margin_top(24);
     let list = || {
         let list = gtk::ListBox::new();
         list.add_css_class("boxed-list");
@@ -527,8 +528,155 @@ pub fn open_category(state_rc: &Rc<RefCell<AppState>>, category: Option<Category
 
     state_rc.borrow_mut().category_page = Some(page);
     refresh_category_page(state_rc, None);
-    show_page(state_rc, &scrolled.upcast());
+    show_page(state_rc, &scrolled.upcast(), false);
+    select_in_sidebar(state_rc);
 }
+
+/// Shows the page of every gesture, with its search, and picks it in the sidebar. The window opens
+/// on it next time.
+fn open_gestures_page(state_rc: &Rc<RefCell<AppState>>) {
+    {
+        let mut state = state_rc.borrow_mut();
+        state.app_page = None;
+        state.category_page = None;
+        state.open_category = None;
+        state.restore_page = None;
+        state.pages.set_transition_type(gtk::StackTransitionType::None);
+        state.pages.set_visible_child_name(MAIN_PAGE);
+        state.search_entry.set_key_capture_widget(Some(&state.window));
+        update_header(&state);
+    }
+    remember_page(None);
+    drop_hidden_pages(state_rc);
+    select_in_sidebar(state_rc);
+}
+
+/// Picks the page shown in the sidebar, which then does nothing more, as it's open already.
+fn select_in_sidebar(state_rc: &Rc<RefCell<AppState>>) {
+    let state = state_rc.borrow();
+    let open = state.open_category;
+    let index = state.sidebar_rows.iter().position(|(entry, _)| *entry == open);
+    let row = index.and_then(|index| state.sidebar.row_at_index(index as i32));
+    let sidebar = state.sidebar.clone();
+    drop(state);
+    match row {
+        Some(row) => sidebar.select_row(Some(&row)),
+        None => sidebar.unselect_all(),
+    }
+}
+
+/// Opens what a row of the sidebar picks, unless it's open already, as picking it again, or
+/// picking it in code, changes nothing.
+fn open_from_sidebar(state_rc: &Rc<RefCell<AppState>>, index: i32) {
+    let Ok(state) = state_rc.try_borrow() else { return };
+    let Some(entry) = state.sidebar_rows.get(index as usize).map(|(entry, _)| *entry) else { return };
+    let open = state.app_page.is_none() && state.open_category == entry
+        && (entry.is_some() || state.pages.visible_child_name().as_deref() == Some(MAIN_PAGE));
+    drop(state);
+    if !open {
+        open_category(state_rc, entry);
+    }
+}
+
+/// Where the page the window opens on next is kept: what's shown, rather than a setting, so not
+/// with the gestures.
+fn page_file() -> Option<std::path::PathBuf> {
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state")))?;
+    Some(state.join("gestos").join("page"))
+}
+
+/// Keeps the page shown, a category's by its name, or none for the page of every gesture.
+fn remember_page(category: Option<Category>) {
+    let Some(file) = page_file() else { return };
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&file, category.map(Category::name).unwrap_or_default());
+}
+
+/// The category the window was showing when it was last closed, by its name, if it was one.
+fn remembered_page() -> Option<String> {
+    let name = std::fs::read_to_string(page_file()?).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// One of the sidebar's rows: the page of every gesture or a category, with how many gestures
+/// there are in it, if any.
+fn sidebar_row(category: Option<Category>, count: usize) -> (gtk::ListBoxRow, gtk::Label) {
+    let row = gtk::ListBoxRow::new();
+    let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let icon = match category {
+        Some(category) => category.icon(),
+        None => gtk::Image::from_icon_name("input-mouse-symbolic"),
+    };
+    row_box.append(&icon);
+    let name = gtk::Label::new(Some(category.map(Category::name).unwrap_or(GESTURES_PAGE_TITLE)));
+    name.set_xalign(0.0);
+    name.set_hexpand(true);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    row_box.append(&name);
+    let count_label = gtk::Label::new(Some(&count.to_string()));
+    count_label.add_css_class("dim-label");
+    count_label.set_visible(count > 0);
+    row_box.append(&count_label);
+    row.set_child(Some(&row_box));
+    (row, count_label)
+}
+
+/// Lists the page of every gesture and the categories in the sidebar, each with how many gestures
+/// are in it. Only the counts change while the categories stay the same, so the row picked, and the
+/// keyboard's place, stay too. The page the window was last closed on opens once its category is
+/// listed.
+fn refresh_sidebar(state_rc: &Rc<RefCell<AppState>>) {
+    let state = state_rc.borrow();
+    let categories = crate::suggestions::sidebar_categories(&state.action_options, &state.config.gestures);
+    let all = state.config.gestures.iter().filter(|g| !g.is_deleted).count();
+    let entries: Vec<(Option<Category>, usize)> = std::iter::once((None, all))
+        .chain(categories.iter().map(|(category, count)| (Some(*category), *count)))
+        .collect();
+    let same = state.sidebar_rows.len() == entries.len()
+        && state.sidebar_rows.iter().zip(&entries).all(|((shown, _), (entry, _))| shown == entry);
+    if same {
+        for ((_, label), (_, count)) in state.sidebar_rows.iter().zip(&entries) {
+            label.set_text(&count.to_string());
+            label.set_visible(*count > 0);
+        }
+    } else {
+        let sidebar = state.sidebar.clone();
+        drop(state);
+        state_rc.borrow_mut().sidebar_rows.clear();
+        while let Some(child) = sidebar.first_child() {
+            sidebar.remove(&child);
+        }
+        let mut rows = Vec::new();
+        for (entry, count) in &entries {
+            let (row, label) = sidebar_row(*entry, *count);
+            sidebar.append(&row);
+            rows.push((*entry, label));
+        }
+        state_rc.borrow_mut().sidebar_rows = rows;
+        select_in_sidebar(state_rc);
+    }
+
+    let state = state_rc.borrow();
+    let (restore, loaded, open) = (state.restore_page.clone(), !state.action_options.is_empty(), state.open_category);
+    drop(state);
+    if let Some(name) = restore {
+        if let Some((category, _)) = categories.iter().find(|(category, _)| category.name() == name) {
+            open_category(state_rc, Some(*category));
+        } else if loaded {
+            state_rc.borrow_mut().restore_page = None;
+        }
+    } else if loaded && open.is_some_and(|open| !categories.iter().any(|(category, _)| *category == open)) {
+        // A category with nothing left in it, like one whose actions were all turned off.
+        open_gestures_page(state_rc);
+    }
+}
+
 
 /// What a row in a list of actions is: a gesture, which is an action with its drawing, an action
 /// without one yet, or a page of them.
@@ -629,8 +777,8 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
                 add_gesture_row(state_rc, &page.apart, &mut apart_shown, gesture, select_name);
             }
         }
-        // The apps' own shortcuts are on their pages, which the "Launch App" page leads to, after the
-        // custom shortcut, as both are for shortcuts this page doesn't list.
+        // The apps' own shortcuts are on their pages, which "Actions inside Apps" leads to, after
+        // the custom shortcut, as both are for shortcuts this page doesn't list.
         if category == Category::KeyboardShortcuts {
             let row = category_row_named(Category::InsideApps, "Shortcuts in Apps", 0);
             row.add_css_class("build-your-own");
@@ -868,22 +1016,9 @@ fn scroll_to(row: &gtk::ListBoxRow) {
     });
 }
 
-/// Whether the main page shows only the categories, each with its gestures on its own page: while
-/// nothing is searched for and there are enough actions to sort into categories.
-fn shows_categories(state: &AppState) -> bool {
-    state.search_entry.text().trim().is_empty()
-        && find_suggestions(&state.action_options, &state.config.gestures, "").len()
-            >= crate::suggestions::FEWEST_TO_CATEGORIZE
-}
-
-/// Below the search results, offers actions that match the search but no gesture uses yet.
+/// Below the gestures found, offers the actions that match the search but no gesture uses yet.
 fn refresh_suggestions(state_rc: &Rc<RefCell<AppState>>, no_gestures_shown: bool) {
     let state = state_rc.borrow();
-    // The categories alone need no heading, as they're all the page has. They keep the room it
-    // took under the search, so they don't crowd it.
-    let categories = shows_categories(&state);
-    state.suggestion_heading.set_visible(!categories);
-    state.suggestion_box.set_margin_top(if categories { 12 } else { 0 });
     for list in [&state.suggestion_list, &state.apart_list] {
         while let Some(child) = list.first_child() {
             list.remove(&child);
@@ -891,8 +1026,17 @@ fn refresh_suggestions(state_rc: &Rc<RefCell<AppState>>, no_gestures_shown: bool
     }
 
     let query = state.search_entry.text().to_string();
-    let found = find_suggestions(&state.action_options, &state.config.gestures, &query);
     let searching = !query.trim().is_empty();
+    // Without a search, the actions are in their categories, in the sidebar.
+    if !searching {
+        state.suggestion_box.set_visible(false);
+        drop(state);
+        let mut state = state_rc.borrow_mut();
+        state.visible_apart = Vec::new();
+        state.visible_suggestions = Vec::new();
+        return;
+    }
+    let found = find_suggestions(&state.action_options, &state.config.gestures, &query);
     let gestures_in = gestures_by_category(&state.config.gestures, &state.action_options);
     let (apart, mut found) = arrange_suggestions(found, searching, None, &gestures_in);
     // An app searched for by its name leads to what's done inside it, after opening it, if that's
@@ -964,9 +1108,8 @@ pub fn refresh_extension_status(state_rc: &Rc<RefCell<AppState>>) {
     }
 }
 
-/// Shows a gesture just made from the main page where it's kept: on its category's page, when
-/// the page shows categories, or in the page's own list. The search that found its action is
-/// cleared, as it would hide the gesture.
+/// Shows a gesture just made from the search of "Your Gestures" in its list there, which the search
+/// that found its action would hide, so it's cleared.
 pub fn show_new_gesture(state_rc: &Rc<RefCell<AppState>>, name: &str) {
     let search = state_rc.borrow().search_entry.clone();
     if !search.text().is_empty() {
@@ -974,31 +1117,13 @@ pub fn show_new_gesture(state_rc: &Rc<RefCell<AppState>>, name: &str) {
         state_rc.borrow_mut().show_after_search = Some(name.to_string());
         search.set_text("");
     }
-    let (category, app) = {
-        let state = state_rc.borrow();
-        let categorized = find_suggestions(&state.action_options, &state.config.gestures, "").len()
-            >= crate::suggestions::FEWEST_TO_CATEGORIZE;
-        let gesture = state.config.gestures.iter().find(|g| g.name == name).filter(|_| categorized);
-        let category = gesture.and_then(|g| gesture_category(g, &state.action_options));
-        // One made inside an app is on that app's page. One that opens an app is among the apps.
-        let app = gesture.filter(|_| category == Some(Category::InsideApps)).and_then(|g| match g.apps.as_slice() {
-            [app] => Some(app.clone()),
-            _ => None,
-        });
-        (category, app)
-    };
-    if category.is_some() {
-        open_category(state_rc, category);
-    }
-    if let Some(app) = app {
-        open_app_page(state_rc, &app);
-    }
     refresh_gesture_list(state_rc, Some(name));
 }
 
 pub fn refresh_gesture_list(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&str>) {
     let no_gestures_shown = show_gestures(state_rc, select_name);
     refresh_suggestions(state_rc, no_gestures_shown);
+    refresh_sidebar(state_rc);
     refresh_category_page(state_rc, select_name);
     refresh_app_page(state_rc, select_name);
 }
@@ -1038,19 +1163,17 @@ fn show_gestures(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&str>) ->
         state.gesture_groups.remove(&child);
     }
     let visible = get_visible_gestures(&state, None);
-    // Above the categories too, unless Preferences ask for only the categories. With none, the
-    // categories are all there is.
-    if shows_categories(&state) && (state.config.hide_gestures || visible.is_empty()) {
-        state.main_list.set_visible(false);
-        state.empty_state_box.set_visible(false);
-        return true;
-    }
     let mut focused = false;
 
     if visible.is_empty() {
         let searching = !state.search_entry.text().trim().is_empty();
+        state.empty_state_box.set_icon_name(Some(if searching { "edit-find-symbolic" } else { "input-mouse-symbolic" }));
         state.empty_state_box.set_title(if searching { "Nothing Found" } else { "No Gestures" });
-        state.empty_state_box.set_description(searching.then_some("Try different words."));
+        state.empty_state_box.set_description(Some(if searching {
+            "Try different words."
+        } else {
+            "Pick a category and give one of its actions a gesture."
+        }));
         state.empty_state_box.set_visible(true);
         state.main_list.set_visible(false);
     } else if let Some(groups) = by_category(&state, &visible) {
@@ -1183,10 +1306,17 @@ fn show_shortcuts_window(parent: &gtk::ApplicationWindow) {
 fn add_actions(app: &gtk::Application, state: &Rc<RefCell<AppState>>) {
     let window = state.borrow().window.clone();
 
+    // The search is on the page of every gesture, which it shows first.
     let search = gtk::gio::SimpleAction::new("search", None);
-    let search_entry = state.borrow().search_entry.clone();
+    let state_search = Rc::downgrade(state);
     search.connect_activate(move |_, _| {
-        search_entry.grab_focus();
+        let Some(state) = state_search.upgrade() else { return };
+        if state.borrow().open_category.is_some() {
+            open_category(&state, None);
+        }
+        let state = state.borrow();
+        state.leaflet.set_visible_child_name(CONTENT);
+        state.search_entry.grab_focus();
     });
     window.add_action(&search);
 
@@ -1259,35 +1389,84 @@ pub fn load_action_options(state: &Rc<RefCell<AppState>>) {
 }
 
 pub fn build_ui(app: &gtk::Application) {
-    let window = gtk::ApplicationWindow::new(app);
+    let window = adw::ApplicationWindow::new(app);
     window.set_title(Some("Gestos"));
-    // Wide enough for the header to keep its title centered with any status.
-    window.set_default_size(700, 700);
+    // Wide enough for the sidebar beside a page as wide as it reads best at. Narrower, the sidebar
+    // and the page take turns, as in GNOME's Settings.
+    window.set_default_size(880, 700);
 
-    let header = gtk::HeaderBar::new();
-    window.set_titlebar(Some(&header));
+    // The sidebar: the page of every gesture, then the categories, as GNOME's Settings lists its
+    // pages. Its header has the gestures' status, and Preferences, which are for the whole app.
+    let sidebar_header = adw::HeaderBar::new();
+    let settings_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
+    settings_btn.set_tooltip_text(Some("Preferences"));
+    settings_btn.update_property(&[gtk::accessible::Property::Label("Preferences")]);
+    sidebar_header.pack_end(&settings_btn);
+    let sidebar = gtk::ListBox::new();
+    sidebar.add_css_class("navigation-sidebar");
+    sidebar.set_selection_mode(gtk::SelectionMode::Single);
+    // The categories under a heading of their own, apart from the gestures.
+    sidebar.set_header_func(|row, _| {
+        if row.index() == 1 {
+            let heading = gtk::Label::new(Some("Actions"));
+            heading.add_css_class("caption-heading");
+            heading.add_css_class("dim-label");
+            heading.set_xalign(0.0);
+            heading.set_margin_start(12);
+            heading.set_margin_top(12);
+            heading.set_margin_bottom(6);
+            row.set_header(Some(&heading));
+        } else {
+            row.set_header(None::<&gtk::Widget>);
+        }
+    });
+    let sidebar_scrolled = gtk::ScrolledWindow::new();
+    sidebar_scrolled.set_hscrollbar_policy(gtk::PolicyType::Never);
+    sidebar_scrolled.set_vexpand(true);
+    sidebar_scrolled.set_child(Some(&sidebar));
+    let sidebar_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    sidebar_box.set_width_request(240);
+    sidebar_box.append(&sidebar_header);
+    sidebar_box.append(&sidebar_scrolled);
+
+    // The page the sidebar picks, with its name in the header, and the back button: from an app's
+    // page to its category's, or to the sidebar while they take turns.
+    let content_header = adw::HeaderBar::new();
+    let content_title = adw::WindowTitle::new(GESTURES_PAGE_TITLE, "");
+    content_header.set_title_widget(Some(&content_title));
     let back_button = gtk::Button::from_icon_name("go-previous-symbolic");
     back_button.set_tooltip_text(Some("Back"));
     back_button.update_property(&[gtk::accessible::Property::Label("Back")]);
     back_button.set_visible(false);
-    header.pack_start(&back_button);
+    content_header.pack_start(&back_button);
 
-    // Preferences button
-    let settings_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
-    settings_btn.set_tooltip_text(Some("Preferences"));
-    settings_btn.update_property(&[gtk::accessible::Property::Label("Preferences")]);
-    header.pack_end(&settings_btn);
-
-    // Content VBox
+    // The page of every gesture, with the search.
     let content_vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content_vbox.add_css_class("main-window-content");
-    // A category's page, and an app's, slide in over the main page, and back out.
+    // A category's page takes its place, and an app's slides in over its category's, and back out.
     let pages = gtk::Stack::new();
-    pages.set_transition_type(gtk::StackTransitionType::SlideLeftRight);
+    pages.set_vexpand(true);
     pages.add_named(&content_vbox, Some(MAIN_PAGE));
+    let content_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content_box.set_hexpand(true);
+    content_box.set_width_request(360);
+    content_box.add_css_class("main-window-content");
+    content_box.append(&content_header);
+    content_box.append(&pages);
+
+    let leaflet = adw::Leaflet::new();
+    leaflet.set_can_navigate_back(true);
+    leaflet.append(&sidebar_box).set_name(Some(SIDEBAR));
+    leaflet.append(&gtk::Separator::new(gtk::Orientation::Vertical)).set_navigatable(false);
+    leaflet.append(&content_box).set_name(Some(CONTENT));
+    leaflet.set_visible_child(&content_box);
+    // The window's buttons are on the header of the side shown, or on both ends while side by side.
+    leaflet.bind_property("folded", &sidebar_header, "show-end-title-buttons").sync_create().build();
+    leaflet.bind_property("folded", &content_header, "show-start-title-buttons").sync_create().build();
     let toasts = adw::ToastOverlay::new();
-    toasts.set_child(Some(&pages));
-    window.set_child(Some(&toasts));
+    toasts.set_child(Some(&leaflet));
+    window.set_content(Some(&toasts));
+    let window: gtk::ApplicationWindow = window.upcast();
 
     // The search stays visible, since it's also how new gestures start. Typing anywhere in the
     // window goes to it.
@@ -1361,9 +1540,9 @@ pub fn build_ui(app: &gtk::Application) {
         }
     }
 
-    let gesture_status = GestureStatus::new("Gestures", dbus_conn.clone());
+    let gesture_status = GestureStatus::new("Gestos", dbus_conn.clone());
     let extension_status = crate::extension::status(dbus_conn.as_ref());
-    header.set_title_widget(Some(gesture_status.title()));
+    sidebar_header.set_title_widget(Some(gesture_status.title()));
     content_vbox.insert_child_after(&clamped(gesture_status.error_area()), Some(&search_clamp));
     let extension_banner = ExtensionBanner::new();
     extension_banner.show(&extension_status);
@@ -1387,7 +1566,6 @@ pub fn build_ui(app: &gtk::Application) {
         visible_apart: Vec::new(),
         suggestion_box,
         suggestion_no_match,
-        suggestion_heading,
         suggestion_list,
         extension_status,
         extension_banner: extension_banner.clone(),
@@ -1396,10 +1574,15 @@ pub fn build_ui(app: &gtk::Application) {
         app_page: None,
         pages,
         back_button,
+        leaflet,
+        content_title,
+        sidebar,
+        sidebar_rows: Vec::new(),
+        restore_page: remembered_page(),
     }));
 
     // Back with the header's button, Escape, Alt+Left or the mouse's back button, as in GNOME's
-    // own apps. Escape on the main page is left to its search.
+    // own apps. Escape is otherwise left to the search.
     let state_back = Rc::downgrade(&state);
     state.borrow().back_button.connect_clicked(move |_| {
         if let Some(state) = state_back.upgrade() {
@@ -1425,6 +1608,27 @@ pub fn build_ui(app: &gtk::Application) {
         }
     });
     state.borrow().window.add_controller(mouse_back);
+    // A row picked with the keyboard or the mouse opens its page, and while the sidebar and the page
+    // take turns, clicking it shows the page.
+    let state_sidebar = Rc::downgrade(&state);
+    state.borrow().sidebar.connect_row_selected(move |_, row| {
+        if let (Some(state), Some(row)) = (state_sidebar.upgrade(), row) {
+            open_from_sidebar(&state, row.index());
+        }
+    });
+    let state_sidebar = Rc::downgrade(&state);
+    state.borrow().sidebar.connect_row_activated(move |_, row| {
+        if let Some(state) = state_sidebar.upgrade() {
+            open_from_sidebar(&state, row.index());
+            state.borrow().leaflet.set_visible_child_name(CONTENT);
+        }
+    });
+    let state_folded = Rc::downgrade(&state);
+    state.borrow().leaflet.connect_folded_notify(move |_| {
+        if let Some(Ok(state)) = state_folded.upgrade().as_ref().map(|state| state.try_borrow()) {
+            update_header(&state);
+        }
+    });
     let state_pages = Rc::downgrade(&state);
     state.borrow().pages.connect_transition_running_notify(move |_| {
         if let Some(state) = state_pages.upgrade() {

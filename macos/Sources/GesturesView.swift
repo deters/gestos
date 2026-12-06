@@ -1,5 +1,6 @@
-// The Gestures window, page by page as the Linux app has it: the main page, a category's page and
-// an app's page, with the gestures on each and the actions to make new ones from. What each page
+// The Gestures window, as the Linux app has it: a sidebar with "Your Gestures" and the categories,
+// beside the page picked in it, and an app's page over its category's, with the gestures on each
+// and the actions to make new ones from. What each page
 // shows is worked out in Rust (editing.rs), as Linux works it out.
 
 import ServiceManagement
@@ -202,13 +203,82 @@ enum Route: Hashable {
     case app(String)
 }
 
+/// What the sidebar picks: the page of every gesture, or a category's, by its key, like "Windows".
+enum SidebarItem: Hashable {
+    case gestures
+    case category(String)
+
+    /// As it's kept between launches: empty for "Your Gestures".
+    var kept: String {
+        if case .category(let category) = self { return category }
+        return ""
+    }
+
+    init(kept: String) {
+        self = kept.isEmpty ? .gestures : .category(kept)
+    }
+}
+
+/// The sidebar, as Rust lists it.
+struct SidebarContent: Decodable {
+    struct Category: Decodable, Hashable {
+        var category: String
+        var name: String
+        var symbol: String
+        var count: Int
+    }
+
+    var all: Int
+    var categories: [Category]
+}
+
 /// The Gestures window: its pages, what's being made, and the gesture deleted last, for Undo.
 final class GesturesWindowModel: ObservableObject {
     static let shared = GesturesWindowModel()
 
-    /// The pages open, each with its own search, which starts empty on every page opened.
+    /// The page the sidebar picks, which the window opens on next time.
+    @Published var selection: SidebarItem? = SidebarItem(kept: UserDefaults.standard.string(forKey: "page") ?? "") {
+        didSet {
+            guard selection != oldValue else { return }
+            path = []
+            pageSearch = ""
+            if let selection { UserDefaults.standard.set(selection.kept, forKey: "page") }
+        }
+    }
+    /// The pages open over the one the sidebar picks, like an app's over "Actions inside Apps",
+    /// each with its own search, which starts empty on every page opened.
     @Published var path: [Route] = [] {
         didSet { if path != oldValue { pageSearch = "" } }
+    }
+
+    /// Whether the window is too narrow for the sidebar beside the page. They take turns then, as
+    /// on Linux: the sidebar's list is a page of its own, which opens the page picked in it.
+    @Published var narrow = false
+    /// While the window is narrow, whether the list is in front, rather than the page.
+    @Published var listShown = false
+
+    /// Whether there's a page to go back to: an app's page's category, or the list, while the
+    /// window is narrow.
+    var canGoBack: Bool {
+        !path.isEmpty || (narrow && !listShown)
+    }
+
+    /// Goes back a page, if there's one to go back to.
+    @discardableResult
+    func goBack() -> Bool {
+        if !path.isEmpty {
+            path.removeLast()
+        } else if narrow && !listShown {
+            listShown = true
+        } else {
+            return false
+        }
+        return true
+    }
+
+    /// Whether "Your Gestures" is in front, whose search is the window's, rather than a page's.
+    var onGesturesPage: Bool {
+        path.isEmpty && (selection ?? .gestures) == .gestures && !(narrow && listShown)
     }
     @Published var search = ""
     /// The search of the category's or app's page in front.
@@ -231,7 +301,7 @@ final class GesturesWindowModel: ObservableObject {
     /// Starts making a gesture from an action, as Linux does: a custom shortcut's keys first, then
     /// the drawing, then the editor.
     func create(from option: OptionShown) {
-        let draft = Draft.new(option: option, query: path.isEmpty ? search : "")
+        let draft = Draft.new(option: option, query: onGesturesPage ? search : "")
         // One of an app's shortcuts has its keys already.
         flow = option.key == "keypress" && option.detail == nil ? .shortcut(draft) : drawOrOpen(draft)
     }
@@ -240,32 +310,39 @@ final class GesturesWindowModel: ObservableObject {
     /// one gesture: that one opens instead, as on Linux.
     func drawOrOpen(_ draft: Draft) -> Flow {
         if case .success(let existing?) = call(gestos_existing_gesture, draft, as: Shown?.self) {
-            return .editor(Draft.existing(existing))
+            let draft = Draft.existing(existing)
+            return draft.usesEditor ? .editor(draft) : .redraw(draft)
         }
         return .draw(draft)
     }
 
-    /// A new gesture's drawing is set: it's saved at once, unless something is left to fill in,
-    /// as an advanced action's steps or a command. Then the editor opens, as it does on Linux. One
-    /// very like another gesture is saved too, as "Draw Gesture" said so before it was set.
+    /// A new gesture's drawing is set: it's saved at once, unless it's "Run Command in Shell" or
+    /// "Advanced Action" and still has its command or steps to fill in. Then the editor opens, as
+    /// it does on Linux. One very like another gesture is saved too, as "Draw Gesture" said so
+    /// before it was set.
     func drawn(_ draft: Draft) {
-        guard draft.id == nil, draft.info?.missing == nil else {
+        guard !draft.usesEditor || draft.info?.missing == nil else {
             flow = .editor(draft)
             return
         }
         switch call(gestos_save_gesture, draft, as: SavedAt.self) {
         case .success(let at):
             saved(at, madeOnMainPage: draft.madeOnMainPage)
-        case .failure:
-            flow = .editor(draft)
+        case .failure(let problem):
+            if draft.usesEditor {
+                flow = .editor(draft)
+            } else {
+                flow = nil
+                self.problem = problem
+            }
         }
     }
 
-    /// Opens one of the user's own gestures in the editor. Any other only has its drawing, so
-    /// "Draw Gesture" opens, with it, to draw a new one or delete it.
+    /// Opens "Run Command in Shell" and "Advanced Action" in the editor. Any other gesture only
+    /// has its drawing, so "Draw Gesture" opens, with it, to draw a new one or delete it.
     func edit(_ gesture: Shown) {
         let draft = Draft.existing(gesture)
-        flow = draft.isCustom ? .editor(draft) : .redraw(draft)
+        flow = draft.usesEditor ? .editor(draft) : .redraw(draft)
     }
 
     /// Saves a gesture drawn again in "Draw Gesture".
@@ -306,21 +383,23 @@ final class GesturesWindowModel: ObservableObject {
         }
     }
 
-    /// Shows a gesture just saved where it's kept, as Linux does: one made from the main page goes
-    /// to its category's page, and an app's to its app's page. The search, which may hide it, is
-    /// cleared.
+    /// Selects a gesture just saved on its page, as Linux does. One made from the search of "Your
+    /// Gestures" is shown in its list there, which the search would hide, so it's cleared.
     func saved(_ at: SavedAt, madeOnMainPage: Bool) {
         flow = nil
         selected = at.name
         if madeOnMainPage {
             search = ""
-            if let category = at.category {
-                var path: [Route] = [.category(category)]
-                if let app = at.app { path.append(.app(app)) }
-                self.path = path
-            }
         }
         changed()
+    }
+
+    /// Opens a category's page, picking it in the sidebar, and an app's page over it, if one is
+    /// given.
+    func open(category: String, app: String? = nil) {
+        selection = .category(category)
+        listShown = false
+        if let app { path = [.app(app)] }
     }
 }
 
@@ -354,21 +433,55 @@ struct GesturesView: View {
         gestos.running || gestos.settings.trackpadFingers != 0 ? "Running" : "Stopped"
     }
 
-    var body: some View {
+    /// Below this width, the sidebar and the page take turns, as on Linux.
+    private static let narrowWidth: CGFloat = 620
+
+    /// The page the sidebar picks, with an app's page over its category's.
+    private var pages: some View {
         NavigationStack(path: $model.path) {
-            PageView(route: nil)
-                // The main page's search, as on Linux.
-                .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
-                .navigationSubtitle(status)
-                .navigationDestination(for: Route.self) { route in
-                    PageView(route: route)
-                        // A category's or an app's page has its own search, which only looks in
-                        // that page.
+            Group {
+                switch model.selection ?? .gestures {
+                case .gestures:
+                    PageView(route: nil)
+                        // The search of "Your Gestures" finds gestures and actions, as on Linux.
+                        .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
+                case .category(let category):
+                    PageView(route: .category(category))
+                        // A category's page has its own search, which only looks in that page.
                         .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
-                        .navigationSubtitle(status)
-                        // The window's own back button is the one, as on Linux.
-                        .navigationBarBackButtonHidden(true)
+                        .id(category)
                 }
+            }
+            .navigationSubtitle(status)
+            .navigationDestination(for: Route.self) { route in
+                PageView(route: route)
+                    // An app's page has its own search, which only looks in that page.
+                    .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
+                    .navigationSubtitle(status)
+                    // The window's own back button is the one, as on Linux.
+                    .navigationBarBackButtonHidden(true)
+            }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if !model.narrow {
+                NavigationSplitView {
+                    SidebarView(asPage: false)
+                        .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 300)
+                } detail: {
+                    pages
+                }
+            } else if model.listShown {
+                NavigationStack {
+                    SidebarView(asPage: true)
+                        .navigationTitle("Gestos")
+                        .navigationSubtitle(status)
+                }
+            } else {
+                pages
+            }
         }
         .sheet(isPresented: $model.settingsShown) {
             VStack(spacing: 0) {
@@ -392,12 +505,12 @@ struct GesturesView: View {
                 HStack(spacing: 0) {
                     Color.clear.frame(width: 8, height: 1)
                     Button {
-                        model.path.removeLast()
+                        model.goBack()
                     } label: {
                         Label("Back", systemImage: "chevron.left")
                     }
                     .help("Back")
-                    .disabled(model.path.isEmpty)
+                    .disabled(!model.canGoBack)
                 }
             }
             // At the end of the header, as Linux has its Preferences button, which macOS calls
@@ -408,8 +521,8 @@ struct GesturesView: View {
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
+                // ⌘, is the Settings item's, in the Gestos menu.
                 .help("Settings")
-                .keyboardShortcut(",", modifiers: .command)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -426,7 +539,16 @@ struct GesturesView: View {
             Text(model.problem ?? "")
         }
 
-        .frame(minWidth: 480, minHeight: 480)
+        .frame(minWidth: 360, minHeight: 480)
+        .background {
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size.width < Self.narrowWidth, initial: true) { _, isNarrow in
+                    // Narrowed, the page shown stays, as on Linux, and Back goes to the list.
+                    model.narrow = isNarrow
+                    model.listShown = false
+                }
+            }
+        }
         .onAppear {
             InstalledApps.share()
             model.changed()
@@ -441,8 +563,8 @@ struct GesturesView: View {
 
 /// The Gestures window's keys, as the Linux app's: Back with Escape, ⌘[ (the Mac's Back, where
 /// Linux has Alt+Left) or the mouse's back button; ⌘F for the search of the page in front, and typing
-/// on a page goes to it; ⌘? for the Keyboard Shortcuts window; ⌘W closes a Gestos window. Gestos
-/// has no menu bar of its own, which would give it these otherwise.
+/// on a page goes to it. The menu bar Gestos has while a window is open has the others: ⌘, for
+/// Settings, ⌘? for the Keyboard Shortcuts window and ⌘Q to quit. ⌘W closes a Gestos window.
 enum WindowKeys {
     private static var monitor: Any?
 
@@ -456,8 +578,9 @@ enum WindowKeys {
     private static func handle(_ event: NSEvent) -> Bool {
         guard let window = event.window, window.isKeyWindow, window.attachedSheet == nil else { return false }
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        let isGestos = window.identifier?.rawValue.hasPrefix("gestos.") == true
-        if event.type == .keyDown, mods == .command, event.keyCode == 13, isGestos {
+        // ⌘W closes any Gestos window, whether or not the menu bar's Close item is there.
+        if event.type == .keyDown, mods == .command, event.keyCode == 13,
+           window.identifier?.rawValue.hasPrefix("gestos.") == true {
             window.performClose(nil)
             return true
         }
@@ -468,20 +591,18 @@ enum WindowKeys {
             return event.buttonNumber == 3 && goBack()
         }
         switch (event.keyCode, mods) {
-        case (53, []) where !model.path.isEmpty, (33, .command):
+        case (53, []) where model.canGoBack, (33, .command):
             return goBack()
         case (3, .command):
             focusSearch(in: window, typing: nil)
             return true
-        case (44, [.command, .shift]):
-            AppWindow.shortcuts.show()
-            return true
         default:
             break
         }
-        // Typing goes to the search of the page in front, unless something else takes text.
+        // Typing goes to the search of the page in front, unless something else takes text. The
+        // list of a narrow window has no search.
         let typing = window.firstResponder is NSText || window.firstResponder is NSTextView
-        if !typing, mods.subtracting(.shift).isEmpty,
+        if !typing, !(model.narrow && model.listShown), mods.subtracting(.shift).isEmpty,
            let characters = event.characters, let first = characters.unicodeScalars.first,
            !CharacterSet.controlCharacters.contains(first), first.value < 0xF700 {
             focusSearch(in: window, typing: characters)
@@ -491,16 +612,13 @@ enum WindowKeys {
     }
 
     private static func goBack() -> Bool {
-        let model = GesturesWindowModel.shared
-        guard !model.path.isEmpty else { return false }
-        model.path.removeLast()
-        return true
+        GesturesWindowModel.shared.goBack()
     }
 
     private static func focusSearch(in window: NSWindow, typing: String?) {
         let model = GesturesWindowModel.shared
         if let typing {
-            if model.path.isEmpty { model.search += typing } else { model.pageSearch += typing }
+            if model.onGesturesPage { model.search += typing } else { model.pageSearch += typing }
         }
         DispatchQueue.main.async {
             guard let item = window.toolbar?.items.compactMap({ $0 as? NSSearchToolbarItem }).first else { return }
@@ -598,6 +716,72 @@ struct FlowSheet: View {
     }
 }
 
+// MARK: - Sidebar
+
+/// "Your Gestures", then the categories, each with how many gestures are in it, as the Linux app's
+/// sidebar lists them.
+struct SidebarView: View {
+    /// Whether it's the window's page, while the window is too narrow for it beside the page it
+    /// picks: each row then opens its page, with an arrow, as rows that open a page have.
+    let asPage: Bool
+    @ObservedObject private var model = GesturesWindowModel.shared
+    @State private var content: SidebarContent?
+
+    var body: some View {
+        List(selection: asPage ? nil : $model.selection) {
+            row("Your Gestures", symbol: "hand.draw", count: content?.all ?? 0, item: .gestures)
+            Section("Actions") {
+                ForEach(content?.categories ?? [], id: \.self) { category in
+                    row(category.name, symbol: category.symbol, count: category.count,
+                        item: .category(category.category))
+                }
+            }
+        }
+        .onChange(of: model.revision) { _, _ in load() }
+        .onAppear { load() }
+    }
+
+    @ViewBuilder
+    private func row(_ name: String, symbol: String, count: Int, item: SidebarItem) -> some View {
+        if asPage {
+            Button {
+                model.selection = item
+                model.listShown = false
+            } label: {
+                HStack {
+                    Label(name, systemImage: symbol)
+                    Spacer()
+                    if count > 0 {
+                        Text("\(count)").foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, 4)
+        } else {
+            Label(name, systemImage: symbol)
+                .badge(count)
+                .tag(item)
+        }
+    }
+
+    private func load() {
+        DispatchQueue.main.async {
+            guard case .success(let sidebar) = answer(gestos_sidebar(), as: SidebarContent.self) else { return }
+            let first = content == nil
+            content = sidebar
+            // A category with nothing left in it, like one kept from before, opens "Your Gestures".
+            // Not on the first reading, which may come before the apps are known.
+            if !first, case .category(let category) = model.selection,
+               !sidebar.categories.contains(where: { $0.category == category }) {
+                model.selection = .gestures
+            }
+        }
+    }
+}
+
 // MARK: - Pages
 
 private struct PageRequest: Encodable {
@@ -619,7 +803,9 @@ struct PageView: View {
                 Clamped {
                     VStack(alignment: .leading, spacing: 0) {
                         if let content {
-                            if route != nil {
+                            // The sidebar and the title name a category, so only an app's page has a
+                            // heading, with its icon.
+                            if case .app = route {
                                 PageHeading(content: content)
                             }
                             if let noMatch = content.noMatch {
@@ -686,14 +872,18 @@ struct PageView: View {
         }
     }
 
-    /// A category opens its page, and an app its own, as on Linux. Any other action makes a
-    /// gesture.
+    /// A category opens its page, picking it in the sidebar, and an app its own, over "Actions
+    /// inside Apps", as on Linux. Any other action makes a gesture.
     private func open(_ option: OptionShown) {
         model.selected = nil
         if let category = option.category {
-            model.path.append(.category(category))
+            model.open(category: category)
         } else if option.opensPage, let app = option.app {
-            model.path.append(.app(app))
+            if route == nil {
+                model.open(category: "InsideApps", app: app)
+            } else {
+                model.path.append(.app(app))
+            }
         } else {
             model.create(from: option)
         }
@@ -831,6 +1021,8 @@ struct GestureRow: View {
                             AppIcon(bundleID: app, size: 16)
                         } else {
                             Image(systemName: gesture.symbol)
+                                // In shades, so a window layout's other windows show apart.
+                                .symbolRenderingMode(.hierarchical)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -896,6 +1088,8 @@ struct OptionRow: View {
                     AppIcon(bundleID: app, size: 16)
                 } else {
                     Image(systemName: option.symbol)
+                        // In shades, so a window layout's other windows show apart.
+                        .symbolRenderingMode(.hierarchical)
                         .frame(width: 16)
                         .foregroundStyle(apart ? Color.accentColor : .secondary)
                 }

@@ -16,7 +16,7 @@ struct Draft: Encodable, Equatable {
     var points: [[Double]] = []
     var held = HeldKeys()
     var apps: [String] = []
-    /// Made from the main page, so it's shown where it's kept once saved.
+    /// Made from the search of "Your Gestures", which is cleared once it's saved, so it's seen.
     var madeOnMainPage = false
 
     enum CodingKeys: String, CodingKey {
@@ -25,7 +25,7 @@ struct Draft: Encodable, Equatable {
 
     static func new(option: OptionShown, query: String) -> Draft {
         var draft = Draft(option: option.key, detail: option.detail ?? "", apps: option.apps,
-                          madeOnMainPage: GesturesWindowModel.shared.path.isEmpty)
+                          madeOnMainPage: GesturesWindowModel.shared.onGesturesPage)
         // An advanced action or a custom shortcut made from a search is named after it.
         let info = draft.info
         if info?.ownName == true, let name = nameFromSearch(query, actionName: info?.name ?? "") {
@@ -43,11 +43,10 @@ struct Draft: Encodable, Equatable {
         try? call(gestos_option_info, self, as: OptionInfo.self).get()
     }
 
-    /// Whether it's one of the user's own, with a name, keys, a command or steps to fill in, which
-    /// the editor is for. Any other only has its drawing, which is drawn again or deleted.
-    var isCustom: Bool {
-        guard let info else { return true }
-        return info.ownName || info.detail != nil
+    /// Whether it's "Run Command in Shell" or "Advanced Action", the only actions that use the
+    /// Edit Gesture dialog. Any other only has its drawing, which is drawn again or deleted.
+    var usesEditor: Bool {
+        info?.usesEditor ?? false
     }
 
     /// What the windows it's made in are titled: the name it has, or else the one its action
@@ -62,6 +61,7 @@ struct OptionInfo: Decodable, Equatable {
     var ownName: Bool
     var defaultName: String
     var detail: String?
+    var usesEditor: Bool
     var customizable: Bool
     var worksHere: Bool
     var missing: String?
@@ -95,13 +95,10 @@ struct GestureEditor: View {
     @State private var similar: String?
     @State private var redrawing = false
     @State private var editingCommand = false
-    @State private var recordingKeys = false
     @State private var problem: String?
 
     private var title: String {
-        guard let info else { return "" }
-        // A shortcut is named with its keys, which it can't be told from otherwise.
-        return draft.option == "keypress" ? info.defaultName : info.name
+        info?.name ?? ""
     }
 
     var body: some View {
@@ -172,14 +169,6 @@ struct GestureEditor: View {
                 redrawing = false
             }
         }
-        .sheet(isPresented: $recordingKeys) {
-            ShortcutSheet(title: draft.title, keys: draft.detail) { keys in
-                draft.detail = keys
-                recordingKeys = false
-            } cancel: {
-                recordingKeys = false
-            }
-        }
         .sheet(isPresented: $editingCommand) {
             CommandSheet(command: draft.detail, variables: draft.variables) { command, variables in
                 draft.detail = command
@@ -206,14 +195,6 @@ struct GestureEditor: View {
                 }
             }
             switch info.detail {
-            case "keys":
-                Boxed {
-                    SettingsRow(title: "Shortcut") {
-                        Text(draft.detail.isEmpty ? "None" : shortcutLabel(draft.detail))
-                            .foregroundStyle(draft.detail.isEmpty ? .tertiary : .secondary)
-                        Button("Record…") { recordingKeys = true }
-                    }
-                }
             case "command":
                 Boxed {
                     SettingsRow(title: "Command") {

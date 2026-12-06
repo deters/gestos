@@ -16,6 +16,15 @@ pub const OFFERED: &[(&str, crate::catalog::Category)] = {
         ("right-half", Windows),
         ("top-half", Windows),
         ("bottom-half", Windows),
+        ("arrange-left-right", Windows),
+        ("arrange-right-left", Windows),
+        ("arrange-top-bottom", Windows),
+        ("arrange-bottom-top", Windows),
+        ("arrange-left-quarters", Windows),
+        ("arrange-right-quarters", Windows),
+        ("arrange-top-quarters", Windows),
+        ("arrange-bottom-quarters", Windows),
+        ("previous-size", Windows),
         ("next-display", Navigation),
         ("screenshot-options", Screenshots),
         ("toggle-microphone", SoundAndMedia),
@@ -35,7 +44,39 @@ const BRIGHTNESS_DOWN: i64 = 3;
 const KEYBOARD_BRIGHTNESS_UP: i64 = 21;
 const KEYBOARD_BRIGHTNESS_DOWN: i64 = 22;
 
+/// The actions that choose macOS's own items for windows, which it has from macOS 15 on, in the
+/// Window menu of apps that have one, under "Move & Resize", by their keys.
+const FROM_MACOS_15: &[(&str, &str)] = &[
+    // The window in front on one side and the one behind it on the other, or the others in
+    // quarters.
+    ("arrange-left-right", "Control+Shift+Left"),
+    ("arrange-right-left", "Control+Shift+Right"),
+    ("arrange-top-bottom", "Control+Shift+Up"),
+    ("arrange-bottom-top", "Control+Shift+Down"),
+    ("arrange-left-quarters", "Control+Alt+Shift+Left"),
+    ("arrange-right-quarters", "Control+Alt+Shift+Right"),
+    ("arrange-top-quarters", "Control+Alt+Shift+Up"),
+    ("arrange-bottom-quarters", "Control+Alt+Shift+Down"),
+    ("previous-size", "Control+R"),
+];
+
+/// Whether an action works on this Mac's macOS, so it's offered.
+pub fn available(key: &str) -> bool {
+    !FROM_MACOS_15.iter().any(|(own, _)| *own == key) || macos_version() >= 15
+}
+
+fn macos_version() -> isize {
+    objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion
+}
+
 pub fn run(key: &str) -> Result<(), String> {
+    if !available(key) {
+        return Err("This action needs macOS 15 or later".to_string());
+    }
+    // Chosen in the menu, as the keys, held with the Globe key, don't come through from Gestos.
+    if let Some((_, keys)) = FROM_MACOS_15.iter().find(|(own, _)| *own == key) {
+        return choose_in_window_menu(keys);
+    }
     match key {
         "center-window" => place(|frame, area, _| {
             let (width, height) = (frame.width.min(area.width), frame.height.min(area.height));
@@ -57,6 +98,58 @@ pub fn run(key: &str) -> Result<(), String> {
         "sleep-display" => sleep_display(),
         "sleep" => sleep(),
         _ => Err(format!("\"{key}\" isn't one of macOS's actions")),
+    }
+}
+
+/// The SF Symbol an action is shown with, as macOS's Window menu shows where each puts the
+/// window.
+/// From macOS 15 on, those its own Window menu shows, with the window in front dark and the
+/// others light; before, the older ones, which only show where one window goes.
+pub fn symbol(key: &str) -> Option<&'static str> {
+    let own = macos_version() >= 15;
+    Some(match key {
+        "center-window" if own => "inset.filled.center.rectangle",
+        "left-half" if own => "inset.filled.lefthalf.rectangle",
+        "right-half" if own => "inset.filled.righthalf.rectangle",
+        "top-half" if own => "inset.filled.tophalf.rectangle",
+        "bottom-half" if own => "inset.filled.bottomhalf.rectangle",
+        "center-window" => "rectangle.center.inset.filled",
+        "left-half" => "rectangle.lefthalf.inset.filled",
+        "right-half" => "rectangle.righthalf.inset.filled",
+        "top-half" => "rectangle.tophalf.inset.filled",
+        "bottom-half" => "rectangle.bottomhalf.inset.filled",
+        // Only offered from macOS 15 on.
+        "arrange-left-right" => "inset.filled.lefthalf.righthalf.rectangle",
+        "arrange-right-left" => "inset.filled.righthalf.lefthalf.rectangle",
+        "arrange-top-bottom" => "inset.filled.tophalf.bottomhalf.rectangle",
+        "arrange-bottom-top" => "inset.filled.bottomhalf.tophalf.rectangle",
+        "arrange-left-quarters" => "inset.filled.lefthalf.topright.bottomright.rectangle",
+        "arrange-right-quarters" => "inset.filled.topleft.bottomleft.righthalf.rectangle",
+        "arrange-top-quarters" => "inset.filled.tophalf.bottomleft.bottomright.rectangle",
+        "arrange-bottom-quarters" => "inset.filled.topleft.topright.bottomhalf.rectangle",
+        "previous-size" => "arrow.uturn.backward.square",
+        "next-display" => "display.2",
+        _ => return None,
+    })
+}
+
+/// Fill's symbol: macOS 15's own, or arrows to every corner before, which tell it apart from
+/// Center's.
+pub fn fill_symbol() -> &'static str {
+    if macos_version() >= 15 {
+        "inset.filled.rectangle"
+    } else {
+        "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left"
+    }
+}
+
+/// Chooses the item with these keys in the menus of the app in front.
+fn choose_in_window_menu(keys: &str) -> Result<(), String> {
+    let front = NSWorkspace::sharedWorkspace().frontmostApplication().ok_or("No app is in front")?;
+    if crate::menus::choose_item(front.processIdentifier(), keys) {
+        Ok(())
+    } else {
+        Err("The app in front has no \u{201c}Move & Resize\u{201d} in its Window menu".to_string())
     }
 }
 

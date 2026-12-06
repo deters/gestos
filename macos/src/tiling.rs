@@ -123,8 +123,16 @@ pub struct Tiler {
     windows: HashMap<WindowId, Tiled>,
     /// Windows apart, the one set apart last first.
     apart: Vec<(WindowId, Apart)>,
+    /// Where each snapped window was last seen, to tell the user moving it away from resizing it.
+    snapped_at: HashMap<WindowId, Rect>,
+    /// Whether a snapped window was resized while the button was down, so the others are tiled
+    /// again in the room it leaves once it's let go.
+    snapped_resized: bool,
     dragged: Option<WindowId>,
     pub mouse_down: bool,
+    /// Whether four fingers resize the window, rather than move it, while the button counts as
+    /// down: it keeps the size they give it from the start.
+    pub resizing: bool,
     pointer_x: f64,
 }
 
@@ -153,8 +161,11 @@ impl Tiler {
             order: Vec::new(),
             windows: HashMap::new(),
             apart: Vec::new(),
+            snapped_at: HashMap::new(),
+            snapped_resized: false,
             dragged: None,
             mouse_down: false,
+            resizing: false,
             pointer_x: 0.0,
         })
     }
@@ -332,8 +343,9 @@ impl Tiler {
                         continue;
                     } else if is_snapped(frame, areas) {
                         // One snapped stays so, keeping its side, as the user put it there.
-                        println!("gestos: Window {} is snapped, and keeps its place until it isn't.", window.id);
+                        println!("gestos: Window {} is snapped, and keeps its place until it's moved.", window.id);
                         let space = windows::active_space();
+                        self.snapped_at.insert(window.id, frame);
                         self.apart.insert(0, (window.id, Apart { element, space, original: frame, why: Aside::Snapped, minimum: None }));
                         continue;
                     } else {
@@ -636,6 +648,7 @@ impl Tiler {
         let Some(id) = self.id_of(element) else { return false };
         let apart = self.apart.len();
         self.apart.retain(|(other, _)| *other != id);
+        self.snapped_at.remove(&id);
         let left = self.leave(id).is_some();
         if left {
             println!("gestos: Window {id} closed.");
@@ -703,12 +716,46 @@ impl Tiler {
             } else {
                 Aside::Snapped
             };
+            if let (Aside::Snapped, Some(frame)) = (why, frame) {
+                self.snapped_at.insert(id, frame);
+            }
             println!("gestos: Window {id} is {why:?}, and leaves the tiles until it's back.");
             self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why, minimum: window.minimum }));
             return Change::Arrange;
         }
         if !self.windows.contains_key(&id) {
             let apart = self.apart.iter().find(|(apart, a)| *apart == id && a.why != Aside::ForRoom);
+            // A snapped one only comes back when the user moves it, holding the button down or
+            // with four fingers: its place changes, and not its size. Resizing it, clicking it, or
+            // the small changes macOS and some apps make after snapping it keep it snapped, as
+            // macOS keeps it.
+            if apart.is_some_and(|(_, a)| a.why == Aside::Snapped) {
+                let Some(frame) = frame else { return Change::Nothing };
+                let last = self.snapped_at.get(&id).copied().unwrap_or(frame);
+                // Compared with where it was a moment ago, as it's told about in small steps.
+                let resized = !(close(frame.width, last.width) && close(frame.height, last.height));
+                // Four fingers resizing one snapped right move its left edge, which macOS tells
+                // as a move before it tells the new size: that isn't it moved away.
+                let moved = self.mouse_down
+                    && !self.resizing
+                    && !resized
+                    && !(close(frame.x, last.x) && close(frame.y, last.y));
+                if !moved {
+                    self.snapped_at.insert(id, frame);
+                    // Resized, it leaves the others more room or less: they're tiled again in it,
+                    // once it's let go.
+                    if !resized {
+                        return Change::Nothing;
+                    }
+                    if self.mouse_down {
+                        self.snapped_resized = true;
+                        return Change::Nothing;
+                    }
+                    return Change::Arrange;
+                }
+                self.snapped_at.remove(&id);
+                println!("gestos: Window {id} was moved away from its side.");
+            }
             if apart.is_some() && !full && !fills && !snapped && !element.is_minimized() {
                 return if self.window_shown(element) { Change::Arrange } else { Change::Nothing };
             }
@@ -730,7 +777,10 @@ impl Tiler {
     /// the room it leaves.
     fn set_snapped_aside(&mut self, id: WindowId) {
         let Some(window) = self.leave(id) else { return };
-        println!("gestos: Window {id} is snapped, and keeps its place until it isn't.");
+        println!("gestos: Window {id} is snapped, and keeps its place until it's moved.");
+        if let Some(frame) = window.element.frame() {
+            self.snapped_at.insert(id, frame);
+        }
         self.apart.insert(0, (id, Apart { element: window.element, space: window.space, original: window.original, why: Aside::Snapped, minimum: window.minimum }));
     }
 
@@ -744,7 +794,7 @@ impl Tiler {
         let window = self.windows.get_mut(&id).expect("tracked");
         let (Some(frame), Some(tile)) = (window.element.frame(), window.tile) else { return };
         println!("gestos: Window {id} is being dragged.");
-        let moving = self.layout.has_size(frame, tile.size());
+        let moving = self.layout.has_size(frame, tile.size()) && !self.resizing;
         if moving && !self.layout.has_size(frame, window.original.size()) {
             let restored = self.layout.restore_rect(frame, window.original.size(), pointer_x);
             window.asked_at = Some(Instant::now());
@@ -758,10 +808,12 @@ impl Tiler {
     }
 
     /// The mouse was let go of. Where a dragged window was left becomes its own size and place.
-    /// Returns whether a drag ended.
+    /// Returns whether a drag ended, or a snapped window was resized, which the tiles follow.
     pub fn mouse_released(&mut self) -> bool {
         self.mouse_down = false;
-        let Some(id) = self.dragged.take() else { return false };
+        self.resizing = false;
+        let resized = std::mem::take(&mut self.snapped_resized);
+        let Some(id) = self.dragged.take() else { return resized };
         if let Some(window) = self.windows.get_mut(&id) {
             if let Some(frame) = window.element.frame() {
                 println!("gestos: Window {id} was left at {frame:?}.");
@@ -944,6 +996,23 @@ fn is_snapped(frame: Rect, areas: &[Rect]) -> bool {
     })
 }
 
+/// Which side of its screen a window is snapped to: `Some(true)` on the left, `Some(false)` on the
+/// right. It's as high as the screen's room and against one side, as on a half, or narrower or
+/// wider once it's been resized there.
+pub fn snapped_side(frame: Rect, areas: &[Rect]) -> Option<bool> {
+    let area = area_of(frame, areas)?;
+    let near = |a: f64, b: f64| (a - b).abs() <= SNAP_MARGIN;
+    if !near(frame.y, area.y) || !near(frame.y + frame.height, area.y + area.height) {
+        return None;
+    }
+    let (left, right) = (near(frame.x, area.x), near(frame.x + frame.width, area.x + area.width));
+    match (left, right) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
 /// What a window's change calls for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Change {
@@ -972,6 +1041,19 @@ mod tests {
         assert!(!is_snapped(Rect::new(0.0, 25.0, 1440.0, 875.0), &areas));
         assert!(!is_snapped(Rect::new(100.0, 100.0, 720.0, 600.0), &areas));
         assert!(!is_snapped(Rect::new(0.0, 25.0, 900.0, 875.0), &areas));
+    }
+
+    #[test]
+    fn tells_which_side_a_window_is_snapped_to() {
+        let areas = [Rect::new(0.0, 25.0, 1440.0, 875.0)];
+        assert_eq!(snapped_side(Rect::new(0.0, 25.0, 720.0, 875.0), &areas), Some(true));
+        assert_eq!(snapped_side(Rect::new(728.0, 33.0, 704.0, 859.0), &areas), Some(false));
+        // Resized at its free edge, it's still on its side.
+        assert_eq!(snapped_side(Rect::new(0.0, 25.0, 500.0, 875.0), &areas), Some(true));
+        // A quarter, the whole width, or anything else, isn't on a side.
+        assert_eq!(snapped_side(Rect::new(0.0, 25.0, 720.0, 437.5), &areas), None);
+        assert_eq!(snapped_side(Rect::new(0.0, 25.0, 1440.0, 875.0), &areas), None);
+        assert_eq!(snapped_side(Rect::new(100.0, 100.0, 720.0, 600.0), &areas), None);
     }
 
     #[test]

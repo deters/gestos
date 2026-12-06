@@ -479,34 +479,15 @@ pub fn with_focused_window<R: Send>(act: impl FnOnce(&Element) -> R + Send) -> O
     }
 }
 
-/// The window on top under a point, from the top left of the main screen, as the window server
-/// has them, in front or not: one of Gestos's own, or another app's, as Accessibility has it.
-pub fn window_at(x: f64, y: f64) -> Option<Win> {
-    let found = on_screen().into_iter().find(|window| {
-        let f = window.frame;
-        x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height
-    })?;
-    // A sheet stays fixed to its window, which is the one that moves.
-    if found.pid == std::process::id() as i32 {
-        let id = found.id;
-        return on_main_sync(move || {
-            let mtm = objc2_foundation::MainThreadMarker::new().expect("on the main thread");
-            let window = objc2_app_kit::NSApplication::sharedApplication(mtm)
-                .windows()
-                .iter()
-                .find(|window| window.windowNumber() as WindowId == id)?;
-            Some(OwnWindow(window.sheetParent().unwrap_or(window)))
-        })?
-        .map(Win::Own);
-    }
-    let app = Element::app(found.pid);
-    if let Some(window) = app.windows().into_iter().find(|window| window.window_id() == Some(found.id)) {
-        return Some(Win::Ax(window));
-    }
-    // A sheet isn't among its app's windows: it's a child of the one it's on.
-    app.windows().into_iter().find(|window| {
-        window.elements("AXChildren").iter().any(|child| child.string("AXRole") == "AXSheet" && child.window_id() == Some(found.id))
-    }).map(Win::Ax)
+/// Gestos's own window with focus, or the one a sheet with focus is on, as that's the one that
+/// moves.
+pub fn own_key_window() -> Option<Win> {
+    on_main_sync(|| {
+        let mtm = objc2_foundation::MainThreadMarker::new().expect("on the main thread");
+        let window = objc2_app_kit::NSApplication::sharedApplication(mtm).keyWindow()?;
+        Some(OwnWindow(window.sheetParent().unwrap_or(window)))
+    })?
+    .map(Win::Own)
 }
 
 /// The text selected where the keyboard is, in any app, as Accessibility knows it, or nothing.
@@ -534,8 +515,6 @@ pub fn active_space() -> SpaceId {
 pub struct OnScreen {
     pub id: WindowId,
     pub pid: i32,
-    /// Where it is, from the top left of the main screen.
-    pub frame: Rect,
 }
 
 fn number(dict: CFDictionaryRef, key: &str) -> Option<i64> {
@@ -578,7 +557,6 @@ pub fn on_screen() -> Vec<OnScreen> {
             Some(OnScreen {
                 id: number(info, "kCGWindowNumber")? as WindowId,
                 pid: number(info, "kCGWindowOwnerPID")? as i32,
-                frame: Rect::new(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height),
             })
         })
         .collect()

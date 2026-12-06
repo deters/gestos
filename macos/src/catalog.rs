@@ -31,7 +31,7 @@ pub enum Category {
 impl Category {
     pub fn name(self) -> &'static str {
         match self {
-            Category::Apps => "Launch App",
+            Category::Apps => "Open App",
             Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::Windows => "Windows",
@@ -155,6 +155,109 @@ const STANDARD_SHORTCUTS: &[(&str, &str)] = &[
     ("Zoom In", "Super+equal"),
 ];
 
+/// Shortcuts many apps have, though not all, so they aren't standard shortcuts: offered on an
+/// app's page until its menus are read, which then say which it has, under its own names.
+pub const COMMON_APP_SHORTCUTS: &[(&str, &str)] = &[
+    // Tabs
+    ("New Tab", "Super+T"),
+    ("Reopen Closed Tab", "Shift+Super+T"),
+    ("Next Tab", "Control+Tab"),
+    ("Previous Tab", "Control+Shift+Tab"),
+    ("Show All Tabs", "Shift+Super+backslash"),
+    // The window's parts
+    ("Show Sidebar", "Control+Super+S"),
+    ("Show Toolbar", "Alt+Super+T"),
+    ("Actual Size", "Super+0"),
+    // Finding
+    ("Use Selection for Find", "Super+E"),
+    // Browsers
+    ("Add Bookmark", "Super+D"),
+    ("Show History", "Super+Y"),
+    ("Show Downloads", "Alt+Super+L"),
+    // Documents
+    ("Save As", "Shift+Alt+Super+S"),
+];
+
+/// The SF Symbol of each standard shortcut, by its name, as macOS's menus and toolbars show those
+/// actions.
+const SHORTCUT_SYMBOLS: &[(&str, &str)] = &[
+    ("Settings", "gearshape"),
+    ("Help", "questionmark.circle"),
+    ("Hide", "eye.slash"),
+    ("Hide Others", "eye.slash.circle"),
+    ("Quit", "power"),
+    ("Close", "xmark.square"),
+    ("Close File", "xmark.square"),
+    ("Close All", "xmark.rectangle"),
+    ("Minimize", "minus.square"),
+    ("Minimize All", "rectangle.stack.badge.minus"),
+    ("Next Window", "macwindow.on.rectangle"),
+    ("Previous Window", "macwindow.on.rectangle"),
+    ("Enter Full Screen", "arrow.up.left.and.arrow.down.right"),
+    ("Cancel", "xmark.circle"),
+    ("New", "doc.badge.plus"),
+    ("Open", "folder"),
+    ("Save", "square.and.arrow.down"),
+    ("Duplicate", "plus.square.on.square"),
+    ("Print", "printer"),
+    ("Page Setup", "doc.text"),
+    ("Undo", "arrow.uturn.backward"),
+    ("Redo", "arrow.uturn.forward"),
+    ("Cut", "scissors"),
+    ("Copy", "doc.on.doc"),
+    ("Paste", "doc.on.clipboard"),
+    ("Paste As", "list.clipboard"),
+    ("Select All", "checkmark.square"),
+    ("Deselect All", "square"),
+    ("Emoji & Symbols", "face.smiling"),
+    ("Find", "magnifyingglass"),
+    ("Find Next", "arrow.down.circle"),
+    ("Find Previous", "arrow.up.circle"),
+    ("Jump to Selection", "scope"),
+    ("Jump to Search Field", "magnifyingglass.circle"),
+    ("Bold", "bold"),
+    ("Italic", "italic"),
+    ("Underline", "underline"),
+    ("Bigger", "textformat.size.larger"),
+    ("Smaller", "textformat.size.smaller"),
+    ("Align Left", "text.alignleft"),
+    ("Center", "text.aligncenter"),
+    ("Align Right", "text.alignright"),
+    ("Back", "chevron.backward"),
+    ("Forward", "chevron.forward"),
+    ("Enclosing Folder", "arrow.turn.left.up"),
+    ("Home", "house"),
+    ("Reload Page", "arrow.clockwise"),
+    ("Page Up", "chevron.up"),
+    ("Page Down", "chevron.down"),
+    ("Scroll to Beginning", "arrow.up.to.line"),
+    ("Scroll to End", "arrow.down.to.line"),
+    ("Open Location", "link"),
+    ("Zoom In", "plus.magnifyingglass"),
+];
+
+/// The symbol of a standard shortcut, by its keys, as it's a standard action.
+pub fn shortcut_symbol(keys: &str) -> Option<&'static str> {
+    let (name, _) = STANDARD_SHORTCUTS.iter().find(|(_, shortcut)| same_keys(shortcut, keys))?;
+    SHORTCUT_SYMBOLS.iter().find(|(own, _)| own == name).map(|(_, symbol)| *symbol)
+}
+
+/// The symbol an action is shown with: a standard shortcut's own, a window action's, showing
+/// where it puts the window, or its category's.
+pub fn action_symbol(action: &ActionType, category: Category) -> &'static str {
+    match action {
+        ActionType::Keypress(keys) => shortcut_symbol(keys).unwrap_or(category.symbol()),
+        ActionType::Mac(key) => crate::mac_actions::symbol(key).unwrap_or(category.symbol()),
+        ActionType::Kill => "xmark.square",
+        ActionType::ToggleMaximized | ActionType::Maximize => crate::mac_actions::fill_symbol(),
+        ActionType::Iconify => "minus.square",
+        ActionType::Raise => "macwindow.on.rectangle",
+        ActionType::ToggleFullscreen => "arrow.up.left.and.arrow.down.right",
+        ActionType::ToggleTileWindows => "square.grid.2x2",
+        _ => category.symbol(),
+    }
+}
+
 /// A shortcut's name with its keys as macOS writes them: "Copy (⌘C)".
 pub fn labelled_shortcut_name(name: &str, keys: &str) -> String {
     format!("{name} ({})", crate::keycodes::label(keys).unwrap_or_else(|| keys.to_string()))
@@ -275,7 +378,7 @@ pub fn options() -> Vec<ActionOption> {
         option(Abort, "Abort Gesture", Other),
     ]);
     // macOS's own actions, as GNOME's are offered on Linux.
-    for (key, category) in crate::mac_actions::OFFERED {
+    for (key, category) in crate::mac_actions::OFFERED.iter().filter(|(key, _)| crate::mac_actions::available(key)) {
         let name = crate::config::mac_action_name(key).unwrap_or(key);
         options.push(option(Mac(key.to_string()), name, *category));
     }
@@ -286,7 +389,7 @@ pub fn options() -> Vec<ActionOption> {
     }
     if let Ok(apps) = APPS.read() {
         for (id, name) in apps.iter() {
-            options.push(option(Keyboard(vec![KeyStep::Open(id.clone())]), name, Apps));
+            options.push(option(Keyboard(vec![KeyStep::Open(id.clone())]), &format!("Open {name}"), Apps));
         }
     }
     options
@@ -451,10 +554,6 @@ pub fn find_suggestions(options: &[ActionOption], gestures: &[Gesture], query: &
         .collect()
 }
 
-/// Below this many actions to offer, they're listed as they are, as sorting so few into
-/// categories would only hide them.
-pub const FEWEST_TO_CATEGORIZE: usize = 20;
-
 /// An entry in the list of what to create a gesture for.
 #[derive(Debug, Clone)]
 pub enum Suggestion {
@@ -480,8 +579,8 @@ pub fn is_advanced(option: &ActionOption) -> bool {
     matches!(&option.action, ActionType::Keyboard(steps) if steps.is_empty())
 }
 
-/// How the actions found are offered: as they are, or in their categories when there are many and
-/// nothing is searched for or picked out. In a category, the ones made one's own come apart,
+/// How the actions found are offered: in their categories while nothing is searched for or picked
+/// out, however few there are, and otherwise as they are. In a category, the ones made one's own come apart,
 /// first.
 pub fn arrange_suggestions(
     found: Vec<ActionOption>,
@@ -496,7 +595,7 @@ pub fn arrange_suggestions(
             .partition(|option| is_custom_shortcut(option) || is_build_your_own(option));
         return (apart, in_it.into_iter().map(Suggestion::Action).collect());
     }
-    if searching || found.len() < FEWEST_TO_CATEGORIZE {
+    if searching {
         return (Vec::new(), found.into_iter().map(Suggestion::Action).collect());
     }
     let mut categories: BTreeSet<Category> = found.iter().map(|option| option.category).collect();
@@ -510,6 +609,21 @@ pub fn arrange_suggestions(
         .map(|category| Suggestion::Category(category, gestures_in.get(&category).copied().unwrap_or(0)))
         .collect();
     (Vec::new(), categories)
+}
+
+/// The categories the Gestures window's sidebar lists, in their order, each with how many gestures
+/// are in it: those with actions to offer or gestures in them, however few actions there are.
+pub fn sidebar_categories(options: &[ActionOption], gestures: &[Gesture]) -> Vec<(Category, usize)> {
+    let found = find_suggestions(options, gestures, "");
+    let gestures_in = gestures_by_category(gestures, options);
+    arrange_suggestions(found, false, None, &gestures_in)
+        .1
+        .into_iter()
+        .filter_map(|suggestion| match suggestion {
+            Suggestion::Category(category, count) => Some((category, count)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The option a gesture's action is, if any is offered.
@@ -603,6 +717,16 @@ mod tests {
     }
 
     #[test]
+    fn every_standard_shortcut_has_a_symbol() {
+        for (name, keys) in STANDARD_SHORTCUTS {
+            assert!(shortcut_symbol(keys).is_some(), "{name}");
+        }
+        for (name, _) in SHORTCUT_SYMBOLS {
+            assert!(STANDARD_SHORTCUTS.iter().any(|(own, _)| own == name), "{name}");
+        }
+    }
+
+    #[test]
     fn every_standard_shortcut_is_keys_gestos_can_press() {
         for (name, keys) in STANDARD_SHORTCUTS {
             assert!(crate::keycodes::parse_combo(keys).is_ok(), "{name}: {keys}");
@@ -642,7 +766,6 @@ mod tests {
     #[test]
     fn many_actions_are_offered_by_category() {
         let found = find_suggestions(&options(), &[], "");
-        assert!(found.len() >= FEWEST_TO_CATEGORIZE);
         let (apart, shown) = arrange_suggestions(found.clone(), false, None, &BTreeMap::new());
         assert!(apart.is_empty() && shown.iter().all(|s| matches!(s, Suggestion::Category(_, _))));
         let (apart, _) = arrange_suggestions(found, false, Some(Category::KeyboardShortcuts), &BTreeMap::new());

@@ -202,8 +202,8 @@ pub enum Suggestion {
     App(String),
 }
 
-/// How the actions found are offered: as they are, or in their categories when there are many and
-/// nothing is searched for or picked out. A category says how many gestures there are in it, by
+/// How the actions found are offered: in their categories while nothing is searched for or picked
+/// out, however few there are, and otherwise as they are. A category says how many gestures there are in it, by
 /// the categories of the gestures' actions, and shows when it has gestures or actions to offer. In
 /// a category, the ones to make one's own of, like a custom keyboard shortcut, a custom action or a
 /// command to run, are offered apart, before the rest.
@@ -223,11 +223,7 @@ pub fn arrange_suggestions(
     if searching {
         return (Vec::new(), found.into_iter().map(Suggestion::Action).collect());
     }
-    let ready = found;
-    if ready.len() < FEWEST_TO_CATEGORIZE {
-        return (Vec::new(), ready.into_iter().map(Suggestion::Action).collect());
-    }
-    let mut categories: BTreeSet<Category> = ready.iter().map(category_of).collect();
+    let mut categories: BTreeSet<Category> = found.iter().map(category_of).collect();
     categories.extend(gestures_in.keys());
     // What's done inside apps is on each app's page, which this leads to, as long as there are apps.
     if categories.contains(&Category::Apps) {
@@ -282,9 +278,20 @@ pub fn gestures_by_category(
     counts
 }
 
-/// Below this many actions to offer, they're listed as they are, as sorting so few into
-/// categories would only hide them.
-pub const FEWEST_TO_CATEGORIZE: usize = 20;
+/// The categories the main window's sidebar lists, in their order, each with how many gestures
+/// are in it: those with actions to offer or gestures in them, however few actions there are.
+pub fn sidebar_categories(options: &[EditorActionOption], gestures: &[Gesture]) -> Vec<(Category, usize)> {
+    let found = find_suggestions(options, gestures, "");
+    let gestures_in = gestures_by_category(gestures, options);
+    arrange_suggestions(found, false, None, &gestures_in)
+        .1
+        .into_iter()
+        .filter_map(|suggestion| match suggestion {
+            Suggestion::Category(category, count) => Some((category, count)),
+            _ => None,
+        })
+        .collect()
+}
 
 /// The groups the actions to create gestures for are offered in: GNOME's own, as its Settings
 /// list its shortcuts, and Gestos's for the apps and the shortcuts apps share.
@@ -317,7 +324,7 @@ impl Category {
             Category::Screenshots => "Screenshots",
             Category::SoundAndMedia => "Sound and Media",
             Category::Launchers => "Launchers",
-            Category::Apps => "Launch App",
+            Category::Apps => "Open App",
             Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::System => "System",
@@ -583,12 +590,12 @@ mod tests {
     }
 
     #[test]
-    fn a_few_actions_are_not_put_in_categories() {
+    fn a_few_actions_are_put_in_categories_too() {
         let mut few = many_actions();
         few.truncate(10);
         let (apart, others) = arrange_suggestions(few, false, None, &BTreeMap::new());
         assert!(apart.is_empty());
-        assert_eq!(names_of(&others)[..2], ["Advanced Action", "Workspace 0"]);
+        assert_eq!(names_of(&others), ["Navigation 0", "Advanced 0"]);
     }
 
     #[test]

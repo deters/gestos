@@ -388,10 +388,6 @@ fn run_command(shell_command: &ShellCommand, context: &Context, after_copy: Copy
     command
         .env("GESTOS_APP", context.app.clone().unwrap_or_default())
         .env("GESTOS_GESTURE", &context.gesture);
-    // The key set in Settings, for the actions that ask Claude, as the Anthropic tools read it.
-    if let Some(key) = anthropic_key() {
-        command.env("ANTHROPIC_API_KEY", key);
-    }
     if shell_command.variables {
         let copied = copied_for(after_copy)?;
         // The copied files are its arguments, after the name sh -c gives itself.
@@ -638,19 +634,6 @@ fn run_steps(steps: &[KeyStep], context: &Context) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// The Anthropic API key Settings keeps in the keychain, given by the Swift app.
-static ANTHROPIC_KEY: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
-
-pub fn set_anthropic_key(key: Option<String>) {
-    if let Ok(mut kept) = ANTHROPIC_KEY.write() {
-        *kept = key.filter(|key| !key.trim().is_empty());
-    }
-}
-
-fn anthropic_key() -> Option<String> {
-    ANTHROPIC_KEY.read().ok().and_then(|key| key.clone())
 }
 
 /// Runs an AppleScript with the system's own AppleScript, on the main thread, where it must run,

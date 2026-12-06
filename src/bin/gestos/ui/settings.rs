@@ -237,33 +237,6 @@ fn right_button_switch_row(
     (row, switch)
 }
 
-/// Whether the main page leaves out the list of every gesture, above the categories. It only
-/// changes what Gestos shows, so the daemon isn't told.
-fn hide_gestures_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
-    let title = "Hide Gesture List in the Main Page";
-    let description = "Show only the categories";
-    let (row, row_box, subtitle) = settings_row(title, description);
-    let switch = settings_switch(title);
-    switch.set_active(state_rc.borrow().config.hide_gestures);
-    let state_rc = Rc::clone(state_rc);
-    switch.connect_state_set(move |_, enabled| {
-        {
-            let mut state = state_rc.borrow_mut();
-            state.config.hide_gestures = enabled;
-            if let Err(e) = state.config.save_to_file() {
-                state.config.hide_gestures = !enabled;
-                subtitle.set_text(&format!("Could not change this setting: {e}"));
-                return glib::Propagation::Stop;
-            }
-        }
-        subtitle.set_text(description);
-        refresh_gesture_list(&state_rc, None);
-        glib::Propagation::Proceed
-    });
-    row_box.append(&switch);
-    row
-}
-
 /// How a gesture's path looks on GNOME, as the extension draws it, or "Off", chosen as the mouse
 /// button is.
 fn path_style_buttons(settings: Option<&gio::Settings>) -> gtk::Box {
@@ -1019,7 +992,6 @@ pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
     } else if gestos::active_app::is_x11_session() || gestos::active_app::is_kde() {
         gestures_list.add(&daemon_path_row(state_rc));
     }
-    gestures_list.add(&hide_gestures_row(state_rc));
 
     // --- Disable Gestures In ---
     page.add(&paused_apps_group(state_rc, &dialog));

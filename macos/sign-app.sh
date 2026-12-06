@@ -11,11 +11,25 @@ cd "$(dirname "$0")"
 identity=${1:-Gestos Local Signing}
 app=target/Gestos.app
 built=target/staging.noindex/Gestos.app
+# What the app put in place was signed from, and with which identity, to tell a build that's the
+# same from one that isn't.
+fingerprint_file=target/Gestos.app.fingerprint
 if [ ! -d "$built" ]; then
+    if [ -d "$app" ]; then
+        echo "Nothing new to sign: $app is the last one compiled."
+        exit 0
+    fi
     echo "There's no app in $built to sign; compile-app.sh compiles it." >&2
     exit 1
 fi
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$built/Contents/Info.plist")
+
+fingerprint=$( { echo "$identity"; cd "$built" && find . -type f | LC_ALL=C sort | xargs shasum; } | shasum | cut -d ' ' -f 1)
+if [ -d "$app" ] && [ "$(cat "$fingerprint_file" 2>/dev/null)" = "$fingerprint" ]; then
+    rm -rf "$built"
+    echo "Nothing new to sign: $app, version $version, is the same as the one compiled."
+    exit 0
+fi
 
 # The keychain sometimes refuses the first try with errSecInternalComponent, and not the next.
 sign() { codesign --force --sign "$identity" --identifier io.github.deters.Gestos --timestamp=none "$built"; }
@@ -30,7 +44,8 @@ if [ -n "$running" ]; then
     tries=0
     while kill -0 $running 2>/dev/null; do
         tries=$((tries + 1))
-        if [ $tries -gt 50 ]; then
+        # Quitting gives tiled windows their sizes back, which slow apps can take a while for.
+        if [ $tries -gt 150 ]; then
             echo "Gestos didn't quit, so $app wasn't replaced; the new one is in $built." >&2
             exit 1
         fi
@@ -40,6 +55,7 @@ if [ -n "$running" ]; then
 fi
 rm -rf "$app"
 mv "$built" "$app"
+echo "$fingerprint" > "$fingerprint_file"
 echo "Signed and put in place $app, version $version."
 if [ -n "$running" ]; then
     open "$app"

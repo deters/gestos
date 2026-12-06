@@ -144,6 +144,61 @@ pub fn labelled_shortcut_name(name: &str, keys: &str) -> String {
 }
 
 /// The name of the standard shortcut with these keys, if they are one.
+/// The icon of each standard shortcut, by its name, as the icon theme names those actions.
+const SHORTCUT_ICONS: &[(&str, &str)] = &[
+    ("Close", "window-close-symbolic"),
+    ("Quit", "application-exit-symbolic"),
+    ("Help", "help-browser-symbolic"),
+    ("Side Pane", "sidebar-show-symbolic"),
+    ("Menu", "open-menu-symbolic"),
+    ("Keyboard Shortcuts", "preferences-desktop-keyboard-shortcuts-symbolic"),
+    ("Preferences", "preferences-system-symbolic"),
+    ("New", "document-new-symbolic"),
+    ("Open", "document-open-symbolic"),
+    ("Save", "document-save-symbolic"),
+    ("Save As", "document-save-as-symbolic"),
+    ("Print", "printer-symbolic"),
+    ("Print Preview", "document-print-preview-symbolic"),
+    ("Send", "document-send-symbolic"),
+    ("Properties", "document-properties-symbolic"),
+    ("Undo", "edit-undo-symbolic"),
+    ("Redo", "edit-redo-symbolic"),
+    ("Cut", "edit-cut-symbolic"),
+    ("Copy", "edit-copy-symbolic"),
+    ("Paste", "edit-paste-symbolic"),
+    ("Paste Special", "edit-paste-symbolic"),
+    ("Select All", "edit-select-all-symbolic"),
+    ("Deselect All", "edit-clear-symbolic"),
+    ("Find", "edit-find-symbolic"),
+    ("Find Next", "go-down-symbolic"),
+    ("Find Previous", "go-up-symbolic"),
+    ("Replace", "edit-find-replace-symbolic"),
+    ("Zoom In", "zoom-in-symbolic"),
+    ("Zoom Out", "zoom-out-symbolic"),
+    ("Normal Size", "zoom-original-symbolic"),
+    ("Reload", "view-refresh-symbolic"),
+    ("Bold", "format-text-bold-symbolic"),
+    ("Italic", "format-text-italic-symbolic"),
+    ("Underline", "format-text-underline-symbolic"),
+    ("Add Bookmark", "bookmark-new-symbolic"),
+    ("Edit Bookmarks", "user-bookmarks-symbolic"),
+    ("Back", "go-previous-symbolic"),
+    ("Forward", "go-next-symbolic"),
+    ("Up", "go-up-symbolic"),
+    ("Home", "go-home-symbolic"),
+    ("Enter Location", "find-location-symbolic"),
+    ("Previous Page", "go-up-symbolic"),
+    ("Next Page", "go-down-symbolic"),
+    ("First Page", "go-top-symbolic"),
+    ("Last Page", "go-bottom-symbolic"),
+];
+
+/// The icon of a standard shortcut, by its keys, as it's a standard action.
+pub fn standard_shortcut_icon(keys: &str) -> Option<&'static str> {
+    let (name, _, _) = STANDARD_SHORTCUTS.iter().find(|(_, shortcut_keys, _)| same_keys(shortcut_keys, keys))?;
+    SHORTCUT_ICONS.iter().find(|(own, _)| own == name).map(|(_, icon)| *icon)
+}
+
 pub fn standard_shortcut_name(keys: &str) -> Option<String> {
     STANDARD_SHORTCUTS
         .iter()
@@ -625,6 +680,16 @@ pub fn fetch_gnome_action_options() -> Vec<EditorActionOption> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_standard_shortcut_has_an_icon() {
+        for (name, keys, _) in STANDARD_SHORTCUTS {
+            assert!(standard_shortcut_icon(keys).is_some(), "{name}");
+        }
+        for (name, _) in SHORTCUT_ICONS {
+            assert!(STANDARD_SHORTCUTS.iter().any(|(own, _, _)| own == name), "{name}");
+        }
+    }
 
     fn option(category: usize, action_type: ActionType) -> EditorActionOption {
         EditorActionOption {

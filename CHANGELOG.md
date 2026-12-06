@@ -12,17 +12,17 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - New styles for the gesture path, "Fire" and "Magic Powder", next to the plain line, chosen in Settings under "Gesture Path". (GNOME)
 - New category "Actions inside Apps": lists every app, like "Actions inside Files", each opening a page of what can be done inside it.
-- Searching for an app on the main page now also offers "Actions inside" and its name, like "Actions inside Files", which opens that app's page.
+- Searching for an app in "Your Gestures" now also offers "Actions inside" and its name, like "Actions inside Files", which opens that app's page.
 - New row "Shortcuts in Apps" on the "Keyboard Shortcuts" page: opens the list of apps, where each app's page has its own shortcuts.
 - New option "Report a Problem" in Settings, under "Troubleshooting". Its button "Open GitHub" opens a new issue for Gestos in your browser, where you can paste the debugging information.
 - "Debugging Information" in Settings now lists the Gestos processes that are running, each with the process that started it and its command line. When Gestos runs one process per mouse, this shows which mouse each one reads.
 - New page "Custom Apps" in Preferences, for apps that Gestos recognizes by their windows, such as games, which aren't in the list of installed apps. Gestos comes with "Steam Games" and "Windows Programs", turned off. One you turn on is listed in "Actions inside Apps" with your other apps, where you can make gestures that only work in it, and can be added to "Disable Gestures In". These apps can be exported to a file and imported, like actions. On GNOME, "Steam Games" only recognizes the Windows games that Steam runs with Proton. (GNOME, KDE, Sway, Hyprland, X11)
 - New group "Disable Gestures In" in Preferences: gestures are disabled while an app in it is in focus. "Add App…" adds an installed app or one turned on in "Custom Apps". On X11, the app gets the mouse button you draw with, as it would without Gestos. On other desktops, gestures drawn in the app don't run, but drawing still takes the button. These apps are marked "Paused" in "Actions inside Apps". (GNOME, KDE, Sway, Hyprland, X11)
-- Gestos now also runs on macOS 14 and later, and the install script installs it in Applications. Draw gestures with the right mouse button, and make and change them in the Gestures window, as on Linux. An app's page also lists the shortcuts in the app's menus, to make gestures for them. Some actions don't work on macOS yet, and the Gestures window marks them with a warning sign. (macOS)
-- New option "Touchpad Gestures" in Settings: draws gestures with three or four fingers on the trackpad. With "Four Fingers" in "Move Windows", four fingers move the window under the pointer while three draw gestures. Gestos shows which macOS gestures use the same fingers, to change them in Trackpad settings. (macOS)
+- Gestos now also runs on macOS 14 and later, and the install script installs it in Applications. Draw gestures with the right mouse button, and make and change them in the Gestures window, as on Linux. An app's page also lists the shortcuts in the app's menus, to make gestures for them, except standard shortcuts like "Copy", which are in "Keyboard Shortcuts". Until the menus are read, the page offers shortcuts that many apps have, like "New Tab" and "Show Sidebar". Some actions don't work on macOS yet, and the Gestures window marks them with a warning sign. (macOS)
+- New option "Touchpad Gestures" in Settings: draws gestures with three or four fingers on the trackpad. While three fingers draw gestures, the option "Four Fingers" lets four fingers move the active window, with "Move Windows", or resize it, with "Resize Windows". Moving them up makes the window bigger on every side, and moving them down makes it smaller. Moving them right makes it wider, and moving them left makes it narrower. A window snapped to a side only grows or shrinks at its edge away from that side, so it stays snapped. Gestos shows which macOS gestures use the same fingers, to change them in Trackpad settings. (macOS)
 - Gestos tiles windows on macOS as the GNOME extension does. Control+Option+T tiles the windows of the Space in front, or untiles them. "Tile Automatically" in Settings tiles every Space, also new ones. (macOS)
 - New actions: "Left Half", "Right Half", "Top Half" and "Bottom Half", "Center", "Move Window to Next Display", "Screenshot Options", "Brightness Up" and "Brightness Down" for the screen and the keyboard, "Toggle Microphone", "Turn Off Display", "Start Screen Saver" and "Sleep". Running a half's action again puts the window back where it was. (macOS)
-- New actions "Summarize with Claude", "Explain with Claude" and "Fix Spelling and Grammar with Claude", for the selected text. They need an Anthropic API key, which goes in the new field "Anthropic API Key" in Settings. (macOS)
+- New actions on macOS 15 and later: "Arrange Left and Right" puts the window in front on the left half of the screen and the window behind it on the right half. "Arrange Right and Left", "Arrange Top and Bottom" and "Arrange Bottom and Top" do the same on the other sides. "Arrange Left and Quarters" puts the window in front on the left half and the next windows in quarters on the right, and its other three do the same on the other sides. "Return to Previous Size" puts a window back where it was before macOS moved it. These actions work in apps whose Window menu has "Move & Resize". (macOS)
 - New actions for Finder: "Copy Path", "Open in Terminal", "New Text File" and "Show or Hide Hidden Files". (macOS)
 - New step "AppleScript" in "Advanced Action": runs an AppleScript. (macOS)
 - A window snapped to a side or a corner of the screen, by macOS or by an app like Rectangle, keeps its place while tiling, and the other windows are tiled beside it. (macOS)
@@ -31,27 +31,33 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The switch "Show Gesture Path" in Settings is now the choice "Gesture Path", with "Off", "Line", "Fire" and "Magic Powder". Turning it off works as the switch did. (GNOME)
+- Standard keyboard shortcuts, like "Copy" and "Undo", now show the icon of what they do, instead of a keyboard.
 - "Mouse Gestures" in Preferences now has "Off", which turns gestures off. They stay off when you log in again, until you pick a button there. It replaces the Start and Stop button.
 - Gestures now start when you log in whenever they're on, so "Start When I Log In" is gone from Preferences. On desktops where Gestos can't set this itself, like Sway, Preferences still shows the line to add to the desktop's settings.
 - Renamed "Draw With" in Preferences to "Mouse Gestures", "Export Configuration" and "Import Configuration" to "Export Gestures" and "Import Gestures", and "Command to Execute" in the gesture editor to "Command".
 - Rows in Preferences no longer have a second line that only repeats their name, like the one under "Window Gap".
 - Renamed the page "Actions" in Preferences to "Custom Actions".
 - A category's page and an app's page now list each action once, with its gesture's drawing at the end of its row. Before, the gestures were listed apart, above the actions without one.
-- Renamed the category "Apps" to "Launch App". It now only has the actions that open each app, each with its gesture's drawing. What works inside an app moved to "Actions inside Apps".
+- Renamed the category "Apps" to "Open App". It now only has the actions that open each app, like "Open Files", each with its gesture's drawing. What works inside an app moved to "Actions inside Apps".
 - Starting a gesture for an action that already has one, in the same apps, now opens that gesture.
 - Gesture rows no longer show the icons of the apps they work in.
-- The main page and its search now group gestures by category, like "Windows" or "Keyboard Shortcuts". Gestures that open an app are under "Launch App". Those that work inside an app are under "Actions inside Apps", with the app's name after the action's, like "New Tab · Ptyxis".
+- "Your Gestures" and its search now group gestures by category, like "Windows" or "Keyboard Shortcuts". Gestures that open an app are under "Open App". Those that work inside an app are under "Actions inside Apps", with the app's name after the action's, like "New Tab · Ptyxis".
 - Gesture rows are now as tall as the other rows. Their icons and keys are smaller, and the gesture is drawn in the text color, without a dark box behind it.
 - Actions without a gesture now end in an ellipsis, like "Copy…", in place of an arrow. Only rows that open another page, like an app or a category, have an arrow.
 - "Debugging Information" in Settings now copies the report with the button "Copy", to paste in an issue. Before, "Create Report" saved it to a file and opened it in a text editor.
 - The install script now also removes an older copy of Gestos installed from the source in `/usr/local`, which ran in place of the one it installed, and lists the files it removed.
 - "Draw Gesture" now stays open after a gesture is drawn, and shows it. Drawing again replaces it, "Set" keeps the one shown, and "Cancel" leaves the gesture as it was. It also says when a drawing is very similar to another gesture's.
-- A gesture that only has a drawing, like one for a standard shortcut, now opens "Draw Gesture" with its drawing, to draw it again or delete it. A gesture with keys, steps or a command of its own still opens in the editor.
-- A new gesture is now saved as soon as its drawing is set. The editor only opens when something is left to fill in, like a custom action's steps or a command.
+- Only gestures for "Run Command in Shell" and "Advanced Action" now open in the editor. Any other gesture opens "Draw Gesture" with its drawing, to draw it again or delete it.
+- A new gesture is now saved as soon as its drawing is set. The editor only opens for "Run Command in Shell" and "Advanced Action", to fill in the command or steps.
+- The main window now has a sidebar. Its first page, "Your Gestures", lists all your gestures and has the search. The categories, like "Windows", are listed under it, each with the number of gestures it has. A category's page opens beside the sidebar.
+- The main window now opens on the page that was open when you last closed it.
+- In a narrow window, the sidebar and the page now take turns. Pick a page in the sidebar to open it, and go back to the sidebar with the back button. (GNOME, KDE, Sway, Hyprland, X11)
+- Actions are now in categories even when there are only a few of them. Before, fewer than 20 actions were listed without categories.
 
 ### Removed
 
 - Gestures can no longer be reordered by dragging them. The order never changed which gesture is recognized.
+- Removed the option "Hide Gesture List in the Main Page" from Preferences. The gestures and the categories are now on separate pages in the sidebar.
 
 ### Fixed
 

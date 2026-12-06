@@ -220,6 +220,47 @@ pub fn read(pid: i32) -> Vec<Section> {
     sections
 }
 
+/// Chooses the menu item of the app running as `pid` that has these keys, as clicking it would,
+/// as some of macOS's shortcuts, like those of its Window menu, don't come through as keys sent
+/// by another app. The menus are looked through from the last, where the Window menu is, so it's
+/// found soon. Whether there was one.
+pub fn choose_item(pid: i32, wanted: &str) -> bool {
+    fn find(menu: &Element, wanted: &str, depth: usize, count: &mut usize) -> Option<Element> {
+        for item in menu.elements("AXChildren") {
+            *count += 1;
+            if *count > MAX_ITEMS {
+                return None;
+            }
+            let character = item.string("AXMenuItemCmdChar");
+            let code = item.integer("AXMenuItemCmdVirtualKey");
+            let glyph = item.integer("AXMenuItemCmdGlyph").filter(|glyph| *glyph != 0);
+            let modifiers = item.integer("AXMenuItemCmdModifiers").unwrap_or(0);
+            if keys(&character, code, glyph, modifiers).is_some_and(|keys| crate::catalog::same_keys(&keys, wanted)) {
+                return Some(item);
+            }
+            if depth < MAX_DEPTH {
+                for submenu in item.elements("AXChildren") {
+                    if let Some(found) = find(&submenu, wanted, depth + 1, count) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        None
+    }
+    let app = Element::app(pid);
+    let Some(bar) = app.child("AXMenuBar") else { return false };
+    let mut count = 0;
+    for menu in bar.elements("AXChildren").into_iter().skip(1).rev() {
+        for list in menu.elements("AXChildren") {
+            if let Some(item) = find(&list, wanted, 1, &mut count) {
+                return item.press();
+            }
+        }
+    }
+    false
+}
+
 /// When each app's menus were read last, so they aren't read again too soon, and the apps being
 /// read, so one isn't read twice at once.
 static READ_AT: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);

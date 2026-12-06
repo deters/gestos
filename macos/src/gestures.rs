@@ -53,7 +53,6 @@ pub struct GestureOptions {
     pub show_path: bool,
     pub draw_button: i32,
     pub overview_click: bool,
-    pub hide_gestures: bool,
 }
 
 pub fn path() -> PathBuf {
@@ -119,9 +118,8 @@ impl Gestures {
                 show_path: config.show_path,
                 draw_button: config.button.unwrap_or(DEFAULT_BUTTON),
                 overview_click: config.overview_click,
-                hide_gestures: config.hide_gestures,
             },
-            None => GestureOptions { show_path: true, draw_button: DEFAULT_BUTTON, overview_click: false, hide_gestures: false },
+            None => GestureOptions { show_path: true, draw_button: DEFAULT_BUTTON, overview_click: false },
         }
     }
 
@@ -133,14 +131,12 @@ impl Gestures {
         if config.show_path == options.show_path
             && config.button == button
             && config.overview_click == options.overview_click
-            && config.hide_gestures == options.hide_gestures
         {
             return Ok(());
         }
         config.show_path = options.show_path;
         config.button = button;
         config.overview_click = options.overview_click;
-        config.hide_gestures = options.hide_gestures;
         config.save_to_file().map_err(|e| format!("Couldn't save the gestures' file: {e}"))?;
         crate::mouse::set_options(options.draw_button, options.overview_click);
         self.modified = std::fs::metadata(path()).and_then(|m| m.modified()).ok();

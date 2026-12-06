@@ -218,18 +218,19 @@ pub fn open_gesture_editor(state_rc: &Rc<RefCell<AppState>>, gesture: Gesture) {
     open_editor(state_rc, Some(gesture), None, None, &[], None);
 }
 
-/// Whether a gesture with this action has something the user filled in, as a custom shortcut's
-/// keys, a custom action's steps or a command, which only the editor shows. Any other only has
-/// its drawing.
+/// Only "Run Command in Shell" and "Advanced Action" use the Edit Gesture dialog. Any other
+/// gesture only has its drawing.
 fn opens_in_editor(option: &EditorActionOption) -> bool {
-    action_needs_parameter(option)
+    is_custom_action(option)
+        || (matches!(option.action_type, ActionType::Execute(_)) && option.category == 7)
 }
 
-/// Opens a gesture from its row. One the user filled in opens in its editor. Any other only has its
-/// drawing, so "Draw Gesture" opens with it, to draw it again or delete it, as on macOS.
+/// Opens a gesture from its row. "Run Command in Shell" and "Advanced Action" open in the editor.
+/// Any other only has its drawing, so "Draw Gesture" opens with it, to draw it again or delete
+/// it, as on macOS.
 pub fn open_gesture(state_rc: &Rc<RefCell<AppState>>, gesture: Gesture) {
     let option = option_for_gesture(&gesture, &state_rc.borrow().action_options);
-    if option.as_ref().map_or(true, opens_in_editor) {
+    if option.as_ref().is_some_and(opens_in_editor) {
         open_gesture_editor(state_rc, gesture);
         return;
     }
@@ -464,14 +465,10 @@ fn draw_new_gesture(
     let state_set = Rc::downgrade(state_rc);
     let apps_set = apps.clone();
     let name_set = name.clone();
-    // The editor only opens for what's left to fill in, as a custom action's steps or a command.
-    // A drawing very like another gesture's is saved too, as "Draw Gesture" said so already.
-    let to_fill_in = match &action.action_type {
-        ActionType::Keyboard(steps) => steps.is_empty(),
-        ActionType::Execute(_) => action.category == 7,
-        ActionType::Keypress(own) => own.is_empty() && keys.as_deref().map_or(true, str::is_empty),
-        _ => false,
-    };
+    // Only "Run Command in Shell" and "Advanced Action" open the editor once drawn, to fill in
+    // their command or steps. A drawing very like another gesture's is saved too, as "Draw
+    // Gesture" said so already.
+    let to_fill_in = opens_in_editor(&action);
     let on_set: Rc<dyn Fn(Drawing)> = Rc::new(move |drawing| {
         if let Some(state_rc) = state_set.upgrade() {
             if to_fill_in {
@@ -1454,6 +1451,21 @@ mod tests {
     fn a_taken_name_gets_the_first_free_number() {
         let gestures = [gesture("a", "Close"), gesture("b", "Close (2)")];
         assert_eq!(unique_gesture_name("Close", &gestures, None), "Close (3)");
+    }
+
+    #[test]
+    fn only_run_command_and_advanced_action_open_in_editor() {
+        assert!(opens_in_editor(&option(7, ActionType::Execute(Default::default()), "Run Command in Shell")));
+        assert!(opens_in_editor(&option(0, ActionType::Keyboard(Vec::new()), "Advanced Action")));
+        assert!(!opens_in_editor(&option(0, ActionType::Keypress(String::new()), "Custom Keyboard Shortcut")));
+        assert!(!opens_in_editor(&option(0, ActionType::Keypress("Control+C".into()), "Copy")));
+        assert!(!opens_in_editor(&option(0, ActionType::Click(None), "Click")));
+        assert!(!opens_in_editor(&option(
+            0,
+            ActionType::Keyboard(vec![KeyStep::Open("firefox.desktop".into())]),
+            "Open Firefox",
+        )));
+        assert!(!opens_in_editor(&option(1, ActionType::Kill, "Close Window")));
     }
 
     #[test]

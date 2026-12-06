@@ -1,4 +1,4 @@
-use crate::actions::standard_shortcut_name;
+use crate::actions::{standard_shortcut_icon, standard_shortcut_name};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
 use gtk4 as gtk;
@@ -115,6 +115,17 @@ pub fn show_error_dialog_titled<W: IsA<gtk::Window>>(parent: &W, title: Option<&
 /// The icon an action is shown with, and the color behind it. A template's is the one it names, if
 /// the icon theme has it.
 pub fn get_action_category_icon(action: &ActionType) -> (std::borrow::Cow<'static, str>, &'static str) {
+    // A standard shortcut shows the icon of the action it is, if the icon theme has it.
+    if let Some(icon) = match action {
+        ActionType::Keypress(keys) => standard_shortcut_icon(keys),
+        _ => None,
+    } {
+        let in_theme = gtk::gdk::Display::default()
+            .is_some_and(|display| gtk::IconTheme::for_display(&display).has_icon(icon));
+        if in_theme {
+            return (icon.into(), "icon-bg-orange");
+        }
+    }
     if let ActionType::Template(_) = action {
         let icon = action.get_icon_name();
         let in_theme = gtk::gdk::Display::default()

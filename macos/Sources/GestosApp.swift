@@ -14,6 +14,23 @@ struct GestosApp: App {
             MenuContent()
                 .environmentObject(model)
         }
+        // The menu bar Gestos has while one of its windows is open. Quit stops gestures too, as
+        // they run in Gestos.
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    AppWindow.gestures.show()
+                    GesturesWindowModel.shared.settingsShown = true
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+            // Gestos has one Gestures window, which the menu bar icon opens.
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .help) {
+                Button("Keyboard Shortcuts") { AppWindow.shortcuts.show() }
+                    .keyboardShortcut("/", modifiers: [.command, .shift])
+            }
+        }
     }
 }
 
@@ -60,17 +77,42 @@ final class AppWindow {
             // last on.
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             if resizable {
-                // As the Linux app opens its window.
-                window.setContentSize(NSSize(width: 700, height: 700))
+                // As the Linux app opens its window: wide enough for the sidebar beside a page.
+                window.setContentSize(NSSize(width: 880, height: 700))
                 window.toolbarStyle = .unified
             }
             window.center()
             window.setFrameAutosaveName("Gestos \(title) window")
             self.window = window
         }
-        // Gestos has no Dock icon, so its window would otherwise open behind the app in front.
+        // While one of its windows is open, Gestos is an app like others, with a Dock icon, its
+        // own menu bar and a place in ⌘Tab. Otherwise it's only its menu bar icon.
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        if closing == nil, let window {
+            closing = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: window, queue: .main
+            ) { _ in
+                // Once it's closed, which is after this.
+                DispatchQueue.main.async { AppWindow.backToMenuBarIcon() }
+            }
+        }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    private var closing: NSObjectProtocol?
+
+    /// Goes back to being only the menu bar icon once none of Gestos's windows is open, nor in the
+    /// Dock.
+    private static func backToMenuBarIcon() {
+        let open = [gestures, shortcuts].contains { app in
+            app.window.map { $0.isVisible || $0.isMiniaturized } ?? false
+        }
+        if !open {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 }
 
@@ -119,7 +161,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
-        AnthropicKey.share()
         // Rust says when what's shown changed, like tiling switched on with the shortcut, or an
         // app's shortcuts read from its menus.
         gestos_start({
@@ -186,14 +227,14 @@ struct GestosSettings: Codable, Equatable {
     var tileAutomatically: Bool
     /// How many fingers draw on the trackpad: 3 or 4, or 0 for none.
     var trackpadFingers: Int
-    /// Whether four fingers move the window under the pointer, while three draw gestures.
-    var moveWindowsWithFourFingers: Bool
+    /// What four fingers do with the active window while three draw gestures:
+    /// "off", "move" or "resize".
+    var fourFingers: String
     var shortcutLabel: String
     var showPath: Bool
     /// The button that draws, numbered as on Linux: 3 right, 2 middle, 8 back, 9 forward.
     var drawButton: Int
     var overviewClick: Bool
-    var hideGestures: Bool
 }
 
 /// What the menu and the Settings window show, read from Rust again whenever it changes.
@@ -204,7 +245,7 @@ final class GestosModel: ObservableObject {
     @Published private(set) var tiling = false
     /// Whether gestures run, or the user stopped them.
     @Published private(set) var running = true
-    @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, trackpadFingers: 0, moveWindowsWithFourFingers: false, shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false, hideGestures: false)
+    @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, trackpadFingers: 0, fourFingers: "off", shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false)
     /// What went wrong when settings were last saved, if anything did.
     @Published var problem: String?
 

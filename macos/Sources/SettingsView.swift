@@ -1,6 +1,5 @@
 // The Settings window: what used to be in macos.yaml, and whether the path is drawn.
 
-import Security
 import ServiceManagement
 import SwiftUI
 
@@ -10,7 +9,6 @@ let drawButtons: [(String, Int)] = [("Right", 3), ("Middle", 2), ("Back", 8), ("
 /// The Settings window, as the Linux Preferences lay it out, with what only the Mac has: the
 /// Accessibility permission, and the shortcut that switches tiling.
 struct SettingsView: View {
-    @State private var anthropicKey = ""
     @EnvironmentObject private var model: GestosModel
     @State private var confirming: Confirmation?
     /// What macOS does itself with the fingers that draw, which runs as well.
@@ -42,7 +40,6 @@ struct SettingsView: View {
                     gestures
                     disabledIn
                     tiling
-                    claude
                     yourGestures
                     troubleshooting
                     Button("About Gestos", action: showAbout)
@@ -74,7 +71,7 @@ struct SettingsView: View {
             readTrackpad()
         }
         .onChange(of: model.settings.trackpadFingers) { _, _ in readTrackpad() }
-        .onChange(of: model.settings.moveWindowsWithFourFingers) { _, _ in readTrackpad() }
+        .onChange(of: model.settings.fourFingers) { _, _ in readTrackpad() }
         .alert(confirming?.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { confirmation in
             Button("Cancel", role: .cancel) { confirming = nil }
             switch confirmation {
@@ -134,16 +131,17 @@ struct SettingsView: View {
                     .fixedSize()
                 }
                 RowDivider()
-                SettingsRow(title: "Move Windows") {
-                    Picker("Move Windows", selection: setting(\.moveWindowsWithFourFingers)) {
-                        Text("Off").tag(false)
-                        Text("Four Fingers").tag(true)
+                SettingsRow(title: "Four Fingers") {
+                    Picker("Four Fingers", selection: setting(\.fourFingers)) {
+                        Text("Off").tag("off")
+                        Text("Move Windows").tag("move")
+                        Text("Resize Windows").tag("resize")
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
                 }
-                // Four fingers are free to move windows only while three draw gestures.
+                // Four fingers are free for windows only while three draw gestures.
                 .disabled(model.settings.trackpadFingers != 3)
                 if model.settings.trackpadFingers != 0 && !(trackpadConflicts.isEmpty && movingConflicts.isEmpty) {
                     TrackpadNote(fingers: model.settings.trackpadFingers, conflicts: trackpadConflicts, moving: movingConflicts)
@@ -159,10 +157,6 @@ struct SettingsView: View {
                 RowDivider()
                 SettingsRow(title: "Show Gesture Path") {
                     RowSwitch(label: "Show Gesture Path", isOn: setting(\.showPath))
-                }
-                RowDivider()
-                SettingsRow(title: "Hide Gesture List in the Main Page", subtitle: "Show only the categories") {
-                    RowSwitch(label: "Hide Gesture List in the Main Page", isOn: setting(\.hideGestures))
                 }
             }
         }
@@ -242,23 +236,6 @@ struct SettingsView: View {
         }
     }
 
-    /// The key the actions that ask Claude use, kept in the keychain.
-    private var claude: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Heading("Claude")
-            Boxed {
-                SettingsRow(title: "Anthropic API Key", subtitle: "For the actions that ask Claude, like “Summarize with Claude”") {
-                    SecureField("API Key", text: $anthropicKey, prompt: Text("sk-ant-…"))
-                        .labelsHidden()
-                        .frame(maxWidth: 200)
-                        .onSubmit { AnthropicKey.save(anthropicKey) }
-                        .onDisappear { AnthropicKey.save(anthropicKey) }
-                }
-            }
-        }
-        .onAppear { anthropicKey = AnthropicKey.read() ?? "" }
-    }
-
     private var yourGestures: some View {
         VStack(alignment: .leading, spacing: 0) {
             Heading("Your Gestures")
@@ -297,7 +274,7 @@ struct SettingsView: View {
     private func readTrackpad() {
         let fingers = UInt8(clamping: model.settings.trackpadFingers)
         trackpadConflicts = (try? answer(gestos_trackpad_conflicts(fingers), as: [TrackpadConflict].self).get()) ?? []
-        movingConflicts = fingers == 3 && model.settings.moveWindowsWithFourFingers
+        movingConflicts = fingers == 3 && model.settings.fourFingers != "off"
             ? (try? answer(gestos_trackpad_conflicts(4), as: [TrackpadConflict].self).get()) ?? []
             : []
     }
@@ -565,46 +542,5 @@ struct TrackpadNote: View {
 
     private func open(_ address: String) {
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
-    }
-}
-
-/// The Anthropic API key, in the keychain, where only Gestos reads it, and handed to Rust, which
-/// gives it to the commands of the actions that ask Claude.
-enum AnthropicKey {
-    private static let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "io.github.deters.Gestos",
-        kSecAttrAccount as String: "anthropic-api-key",
-    ]
-
-    static func read() -> String? {
-        var found: AnyObject?
-        var search = query
-        search[kSecReturnData as String] = true
-        guard SecItemCopyMatching(search as CFDictionary, &found) == errSecSuccess,
-              let data = found as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    /// Saves a key, or removes it when it's empty, and hands it to Rust.
-    static func save(_ key: String) {
-        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard key != (read() ?? "") else { return }
-        SecItemDelete(query as CFDictionary)
-        if !key.isEmpty {
-            var item = query
-            item[kSecValueData as String] = Data(key.utf8)
-            SecItemAdd(item as CFDictionary, nil)
-        }
-        share()
-    }
-
-    /// Hands the key to Rust, as Gestos starts and when it changes.
-    static func share() {
-        if let key = read() {
-            key.withCString { gestos_set_anthropic_key($0) }
-        } else {
-            gestos_set_anthropic_key(nil)
-        }
     }
 }
