@@ -396,6 +396,10 @@ pub fn open_gesture_editor_in_apps(
     action: EditorActionOption,
     apps: &[String],
 ) {
+    if crate::actions::is_other_folder(&action) {
+        choose_folder_to_draw(state_rc, apps.to_vec());
+        return;
+    }
     if !crate::suggestions::is_custom_shortcut(&action) {
         draw_new_gesture(state_rc, action, None, apps.to_vec());
         return;
@@ -412,6 +416,32 @@ pub fn open_gesture_editor_in_apps(
         }
     });
     open_shortcut_recorder(&window, "", &keys, on_set);
+}
+
+/// Asks for the folder "Other Folder" opens, then for the gesture that opens it.
+fn choose_folder_to_draw(state_rc: &Rc<RefCell<AppState>>, apps: Vec<String>) {
+    let window = crate::ui::main_window::dialog_parent(&state_rc.borrow());
+    let chooser = gtk::FileChooserNative::new(
+        Some("Choose a Folder"),
+        Some(&window),
+        gtk::FileChooserAction::SelectFolder,
+        Some("_Choose"),
+        Some("_Cancel"),
+    );
+    let state_set = Rc::downgrade(state_rc);
+    chooser.connect_response(move |chooser, response| {
+        let folder = chooser.file().filter(|_| response == gtk::ResponseType::Accept);
+        chooser.destroy();
+        let (Some(folder), Some(state_rc)) = (folder, state_set.upgrade()) else { return };
+        // Kept as a path where it has one, as bookmarks are, and otherwise by its address.
+        let location = folder.path().map_or_else(|| folder.uri().to_string(), |path| path.to_string_lossy().into_owned());
+        let option = crate::actions::folder_option(gestos::folders::Folder {
+            name: gestos::folders::folder_name(&location),
+            location,
+        });
+        draw_new_gesture(&state_rc, option, None, apps.clone());
+    });
+    crate::ui::settings::show_until_answered(chooser);
 }
 
 /// Opens the editor for a new gesture for one of an app's own shortcuts, in that app only, and

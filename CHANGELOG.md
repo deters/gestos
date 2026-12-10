@@ -11,7 +11,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - New option "Never Minimize" in Settings, under "Window Tiling". When there isn't room to tile every window, tiling minimizes some of them, but never those of the apps in this list. Their windows get smaller instead. (GNOME, macOS)
-- New category "Open Folder", after "Open App": a gesture can open a folder in the file manager. On Linux, it lists the folders bookmarked in Files, under the names Files shows, and follows changes to those bookmarks. On macOS, it lists Applications, Desktop, Documents, Downloads and iCloud Drive.
+- New category "Open Folder", after "Open App": a gesture can open a folder in the file manager. On Linux, it lists the folders bookmarked in Files, under the names Files shows, and follows changes to those bookmarks. On macOS, it lists Applications, Desktop, Documents, Downloads and iCloud Drive. "Other Folder" asks for any other folder before the gesture is drawn.
 
 ### Changed
 

@@ -115,7 +115,8 @@ impl ActionType {
             "media-prev" => Some(ActionType::MediaPrev),
             "www" => Some(ActionType::Www),
             "home" => Some(ActionType::Home),
-            "open-folder" if !arg.is_empty() => Some(ActionType::OpenFolder(arg)),
+            // With no folder, it's "Other Folder", before a folder is chosen for it.
+            "open-folder" => Some(ActionType::OpenFolder(arg)),
             "email" => Some(ActionType::Email),
             "search" => Some(ActionType::Search),
             "calculator" => Some(ActionType::Calculator),
@@ -1609,7 +1610,7 @@ mod tests {
         assert_eq!(action.to_string(), "open-folder /home/me/My Projects");
         assert_eq!(ActionType::from_string(&action.to_string()), Some(action.clone()));
         assert_eq!(action.get_description(), "Open My Projects");
-        assert_eq!(ActionType::from_string("open-folder"), None);
+        assert_eq!(ActionType::from_string("open-folder"), Some(ActionType::OpenFolder(String::new())));
     }
 
     #[test]

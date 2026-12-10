@@ -731,6 +731,9 @@ pub fn default_name(option: &ActionOption, detail: &str) -> String {
         ActionType::Execute(_) if catalog::is_open_ended(option) && !detail.is_empty() => {
             format!("{} ({})", option.name, crate::config::short_command(detail))
         }
+        ActionType::OpenFolder(location) if location.is_empty() && !detail.is_empty() => {
+            format!("Open {}", crate::folders::folder_name(detail))
+        }
         _ => option.name.clone(),
     }
 }
@@ -750,6 +753,9 @@ pub fn missing(edited: &Edited) -> Option<&'static str> {
             Some("Type the command to run first")
         }
         ActionType::Keypress(keys) if keys.is_empty() && edited.detail.trim().is_empty() => Some("Record the shortcut first"),
+        ActionType::OpenFolder(location) if location.is_empty() && edited.detail.trim().is_empty() => {
+            Some("Choose the folder first")
+        }
         _ => None,
     }
 }
@@ -775,6 +781,10 @@ fn action_for(option: &ActionOption, detail: &str, variables: bool) -> Result<Ac
             crate::keycodes::parse_combo(keys).map_err(|e| format!("The shortcut can't be pressed: {e}"))?;
             ActionType::Keypress(keys.to_string())
         }
+        ActionType::OpenFolder(location) if location.is_empty() => match detail {
+            "" => return Err("Choose the folder first".to_string()),
+            folder => ActionType::OpenFolder(folder.to_string()),
+        },
         other => other.clone(),
     })
 }
@@ -983,6 +993,18 @@ mod tests {
 
     fn option(key: &str) -> ActionOption {
         find_option(key, &catalog::options()).unwrap()
+    }
+
+    #[test]
+    fn other_folder_opens_the_folder_chosen_and_is_named_after_it() {
+        let other = option("open-folder");
+        assert_eq!(other.name, "Other Folder");
+        assert_eq!(default_name(&other, "/Users/me/My Projects"), "Open My Projects");
+        assert_eq!(
+            action_for(&other, "/Users/me/My Projects", false),
+            Ok(ActionType::OpenFolder("/Users/me/My Projects".to_string()))
+        );
+        assert!(action_for(&other, " ", false).is_err());
     }
 
     fn made(name: &str, action: ActionType, apps: &[&str]) -> Gesture {

@@ -15,6 +15,7 @@ fn action_identity(action: &ActionType) -> Option<String> {
             Some(format!("keyboard:{}", gestos::key_steps::format_steps(steps)))
         }
         ActionType::Click(_) => None,
+        ActionType::OpenFolder(location) if location.is_empty() => None,
         ActionType::Execute(command) if command.is_empty() => None,
         ActionType::Execute(command) => Some(format!("execute:{command}")),
         ActionType::Gnome(key) => Some(format!("gnome:{}", key.trim_end_matches("-static"))),
@@ -217,7 +218,9 @@ pub fn arrange_suggestions(
         let (apart, in_it): (Vec<_>, Vec<_>) = found
             .into_iter()
             .filter(|option| category_of(option) == category)
-            .partition(|option| is_custom_shortcut(option) || is_build_your_own(option));
+            .partition(|option| {
+                is_custom_shortcut(option) || is_build_your_own(option) || crate::actions::is_other_folder(option)
+            });
         return (apart, in_it.into_iter().map(Suggestion::Action).collect());
     }
     if searching {
@@ -470,6 +473,15 @@ mod tests {
         };
         assert_eq!(category_of(&option(ActionType::Home)), Category::Folders);
         assert_eq!(category_of(&option(ActionType::OpenFolder("/home/me/Music".into()))), Category::Folders);
+    }
+
+    #[test]
+    fn other_folder_comes_first_on_its_page_and_is_never_in_use() {
+        let options = crate::actions::folder_action_options();
+        assert!(crate::actions::is_other_folder(&options[0]));
+        let (apart, _) = arrange_suggestions(options, false, Some(Category::Folders), &BTreeMap::new());
+        assert_eq!(apart.iter().map(|option| option.name.as_str()).collect::<Vec<_>>(), ["Other Folder"]);
+        assert!(!same_action(&ActionType::OpenFolder(String::new()), &ActionType::OpenFolder(String::new())));
     }
 
     #[test]

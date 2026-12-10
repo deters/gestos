@@ -372,6 +372,8 @@ pub fn options() -> Vec<ActionOption> {
     for folder in crate::folders::mac_standard_folders(&home) {
         options.push(option(OpenFolder(folder.location), &format!("Open {}", folder.name), Folders));
     }
+    // Any other folder, chosen before the gesture is drawn.
+    options.push(option(OpenFolder(String::new()), "Other Folder", Folders));
     if let Ok(apps) = APPS.read() {
         for (id, name) in apps.iter() {
             options.push(option(Keyboard(vec![KeyStep::Open(id.clone())]), &format!("Open {name}"), Apps));
@@ -412,6 +414,7 @@ fn action_identity(action: &ActionType) -> Option<String> {
         ActionType::Click(_) => None,
         ActionType::Execute(command) if command.text.is_empty() => None,
         ActionType::Execute(command) => Some(format!("execute:{}", command.text)),
+        ActionType::OpenFolder(location) if location.is_empty() => None,
         ActionType::Maximize | ActionType::Restore => Some(ActionType::ToggleMaximized.to_string()),
         ActionType::WorkspaceUp => Some(ActionType::ShowOverview.to_string()),
         other => Some(other.to_string()),
@@ -552,6 +555,7 @@ fn is_build_your_own(option: &ActionOption) -> bool {
     match &option.action {
         ActionType::Keyboard(steps) => steps.is_empty(),
         ActionType::Execute(command) => command.text.is_empty(),
+        ActionType::OpenFolder(location) => location.is_empty(),
         _ => false,
     }
 }
@@ -707,7 +711,7 @@ mod tests {
         let options = options();
         let home = options.iter().find(|option| option.action == ActionType::Home).unwrap();
         assert_eq!((home.name.as_str(), home.category), ("Open Home Folder", Category::Folders));
-        for option in options.iter().filter(|option| matches!(option.action, ActionType::OpenFolder(_))) {
+        for option in options.iter().filter(|option| matches!(&option.action, ActionType::OpenFolder(l) if !l.is_empty())) {
             assert_eq!(option.category, Category::Folders);
             assert!(option.name.starts_with("Open "));
         }
