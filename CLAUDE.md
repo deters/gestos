@@ -36,6 +36,12 @@ Each release's page on GitHub is its section there.
 - When something doesn't work everywhere, the entry ends by saying where it does, in
   parentheses: "(GNOME)", "(GNOME, KDE, X11)". A change to how it works on one desktop starts
   with it: "On GNOME, …".
+- Write in simple English, for readers whose first language isn't English, as Google's
+  "Write for a global audience" and Microsoft's "Global communications" guides say: short
+  sentences with one idea each, common words, the same word for the same thing every time, and
+  the whole sentence, with its "the", "that" and "is". No idioms or phrasal verbs, like "takes
+  over" or "leaves out": "replaces", "doesn't show". "Such as" for examples, not "like", and
+  "because" for reasons, not "as" or "since".
 - Before committing any text for users, reread it for what makes text read as AI-written:
   claims and slogans, vague comparatives like "smoother" or "better" with nothing behind them,
   marketing phrases like "in one click" or "no more", and fragments used for punch.

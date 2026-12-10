@@ -10,31 +10,31 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- New option "Target App" in Settings, under "Gestures". With "App Under Pointer", a gesture applies to the app whose window is under the pointer where the gesture starts. That window becomes active before actions that act on an app, like "Close Window", keyboard shortcuts or typing. Actions like opening an app or changing the volume leave the active window as it is. (GNOME, macOS)
-- New button "Open in Script Editor" in "Edit AppleScript": opens the step's script in Script Editor, which colors it, checks it and runs it. Saving it there changes the script in Gestos. (macOS)
-- New option "Never Minimize" in Settings, under "Window Tiling". When there isn't room to tile every window, tiling minimizes some of them, but never those of the apps in this list. Their windows get smaller instead. (GNOME, macOS)
-- New category "Open Folder", after "Open App": a gesture can open a folder in the file manager. On Linux, it lists the folders bookmarked in Files, under the names Files shows, and follows changes to those bookmarks. On macOS, it lists Applications, Desktop, Documents, Downloads and iCloud Drive. "Other Folder" asks for any other folder before the gesture is drawn.
+- New option "Target App" in Settings, in the section "Gestures". With "App Under Pointer", a gesture acts on the app of the window that is under the pointer when the gesture starts. Before the action runs, Gestos makes that window active. This happens only for actions that use the active app, such as "Close Window", keyboard shortcuts and typing. (GNOME, macOS)
+- New button "Open in Script Editor" in "Edit AppleScript". It opens the script of the step in Script Editor. When you save the script in Script Editor, Gestos uses the new version. (macOS)
+- New option "Never Minimize" in Settings, in the section "Window Tiling". It is a list of apps. When there is not enough room for all windows, tiling minimizes some windows, but not the windows of these apps. It makes them smaller instead. (GNOME, macOS)
+- New category "Open Folder", after "Open App". Its actions open a folder in the file manager. On Linux, it shows the folders that are bookmarked in Files. On macOS, it shows Applications, Desktop, Documents, Downloads and iCloud Drive. The action "Other Folder" asks you to choose any other folder.
 
 ### Changed
 
-- The Preferences window is now a page of the main window, "Settings", last in the sidebar. Ctrl+Comma still opens it, or ⌘, on macOS. On Linux, "Custom Actions" and "Custom Apps" are also in the sidebar, above "Settings".
-- "Disable Gestures In" is now in Settings, under "Gestures". On Linux, its row lists the apps' names, and clicking it shows each app with its button to remove it.
-- Opening a newer copy of Gestos while an older one runs now quits the older one, and the newer one keeps running. Before, the copy already running stayed, and the one opened quit. (macOS)
-- "Four Fingers" now moves or resizes the window under the pointer when the fingers land, instead of the active window. (macOS)
-- "Home Folder" is now "Open Home Folder", in the new category "Open Folder" instead of "Launchers".
-- The switch "Tile Automatically" in Settings is now the option "Automatic Tiling", with the choices "Off" and "Tile Automatically". (GNOME, macOS)
+- Settings is now a page of the main window, not a separate window. It is the last item in the sidebar. Ctrl+Comma still opens it, or ⌘, on macOS. On Linux, "Custom Actions" and "Custom Apps" are also in the sidebar now.
+- "Disable Gestures In" is now in Settings, in the section "Gestures". On Linux, the row shows the names of the apps, and a click on the row shows the list.
+- When you open a newer copy of Gestos while an older copy is running, the older copy now quits. Before, the newer copy quit. (macOS)
+- "Four Fingers" now moves or resizes the window under the pointer, not the active window. (macOS)
+- "Home Folder" is now called "Open Home Folder". It is in the new category "Open Folder", not in "Launchers".
+- The switch "Tile Automatically" is now the option "Automatic Tiling", with two choices: "Off" and "Tile Automatically". (GNOME, macOS)
 
 ### Removed
 
-- The eight "Arrange" actions, like "Arrange Left and Right" and "Arrange Left and Quarters", are no longer in "Windows". Gestures already made with them still work. (macOS)
-- An app's page no longer lists "Common Shortcuts", like "New Tab" and "Show Sidebar", before its menus are read, as many apps don't have them. Its shortcuts are listed once "Read Shortcuts from Menus" has read them. (macOS)
+- The eight "Arrange" actions, such as "Arrange Left and Right", are no longer in "Windows". Gestures that use them still work. (macOS)
+- The page of an app no longer shows "Common Shortcuts" before Gestos reads the menus of the app, because many apps do not have these shortcuts. After "Read Shortcuts from Menus", the page shows the shortcuts of the app. (macOS)
 
 ### Fixed
 
-- Moving a snapped window to another side, like with "Right Half", left the other tiled windows where they were, even under it. They're now tiled again beside it. (macOS)
-- AppleScript steps that control another app, like `tell application "Music" to play`, failed with "Not authorized to send Apple events". macOS now asks whether Gestos may control the app the first time. (macOS)
-- Gestures made from menu items that use the Fn key, like "Fill" in the Window menu, pressed the keys without Fn, like Control+F. These items now press Fn too, and every app's menus are read again. Gestures made from them before need to be made again. (macOS)
-- Menu items that use Fn with an arrow or an F key, like "Left" in the Window menu, are no longer listed, as Gestos can't press them apart from the same keys without Fn. (macOS)
+- When a snapped window moved to the other side of the screen, for example with "Right Half", the other tiled windows did not move. They could stay under the snapped window. Now they move next to it. (macOS)
+- AppleScript steps that control another app, such as `tell application "Music" to play`, failed with the error "Not authorized to send Apple events". Now macOS asks for permission the first time. (macOS)
+- Menu shortcuts that use the Fn key, such as "Fill" in the Window menu, were read without Fn. Their gestures pressed other keys, for example Control+F. Now these gestures press Fn too, and Gestos reads the menus of all apps again. Gestures that you made from these shortcuts before must be made again. (macOS)
+- Menu shortcuts that use Fn with an arrow key or an F key, such as "Left" in the Window menu, are no longer shown, because Gestos cannot press them correctly. (macOS)
 
 ## [10.0.0] - 2026-12-06
 
