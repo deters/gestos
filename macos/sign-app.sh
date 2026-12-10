@@ -41,7 +41,11 @@ codesign --verify --strict "$built"
 # opened from the compiled one, as Spotlight can find that too.
 running=$(pgrep -f "$PWD/target/(staging(.noindex)?/)?Gestos.app/Contents/MacOS/gestos" || true)
 if [ -n "$running" ]; then
-    osascript -e 'quit app id "io.github.deters.Gestos"' >/dev/null 2>&1 || true
+    # Asked by its process, not by its bundle ID: with the compiled copy beside it, the ID can
+    # name that copy instead, which isn't running, and the one running is never asked.
+    for pid in $running; do
+        osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSRunningApplication.runningApplicationWithProcessIdentifier($pid).terminate" >/dev/null 2>&1 || true
+    done
     tries=0
     while kill -0 $running 2>/dev/null; do
         tries=$((tries + 1))
