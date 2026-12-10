@@ -1,6 +1,7 @@
 #!/bin/sh
 # Signs the Gestos.app compile-app.sh put in macos/target/staging.noindex, and puts it in place
-# of macos/target/Gestos.app, opening it again if it was running.
+# of macos/target/Gestos.app. A Gestos that was running quits first, and isn't opened again: the
+# command to open the new one is printed instead.
 #
 # Usage: macos/sign-app.sh [identity]
 #   identity  the signing identity, or - to sign it ad hoc, as a release is. "Gestos Local
@@ -56,8 +57,5 @@ fi
 rm -rf "$app"
 mv "$built" "$app"
 echo "$fingerprint" > "$fingerprint_file"
-echo "Signed and put in place $app, version $version."
-if [ -n "$running" ]; then
-    open "$app"
-    echo "Opened it again."
-fi
+echo "Signed and put in place $app, version $version. To run it:"
+echo "open $PWD/$app"
