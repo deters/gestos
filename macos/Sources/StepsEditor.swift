@@ -326,6 +326,18 @@ func chooseApp() -> String? {
     return Bundle(url: url)?.bundleIdentifier
 }
 
+/// A folder chosen for a gesture to open, by its path.
+func chooseFolder() -> String? {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.allowsMultipleSelection = false
+    panel.message = "Choose the folder the gesture opens."
+    panel.prompt = "Choose"
+    guard panel.runModal() == .OK, let url = panel.url else { return nil }
+    return url.path
+}
+
 /// Views in a row, going on to the next line when there's no more room, as the buttons that add a
 /// step do in the narrow column.
 struct WrappingRow: Layout {

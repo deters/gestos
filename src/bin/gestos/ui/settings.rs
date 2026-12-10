@@ -660,7 +660,7 @@ fn open_in_text_editor(parent: &gtk::Window, path: &std::path::Path, saved: &str
 /// Shows a file chooser and holds it until it's answered. GTK doesn't hold it: through the portal,
 /// the portal's request does, but GTK's own window, used without a portal, closes as soon as
 /// nothing holds the chooser.
-fn show_until_answered(chooser: gtk::FileChooserNative) {
+pub(crate) fn show_until_answered(chooser: gtk::FileChooserNative) {
     let held = RefCell::new(Some(chooser.clone()));
     chooser.connect_response(move |_, _| {
         held.borrow_mut().take();

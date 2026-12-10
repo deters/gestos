@@ -315,7 +315,14 @@ final class GesturesWindowModel: ObservableObject {
     /// Starts making a gesture from an action, as Linux does: a custom shortcut's keys first, then
     /// the drawing, then the editor.
     func create(from option: OptionShown) {
-        let draft = Draft.new(option: option, query: onGesturesPage ? search : "")
+        var draft = Draft.new(option: option, query: onGesturesPage ? search : "")
+        // "Other Folder" opens the folder chosen first.
+        if option.key == "open-folder" {
+            guard let folder = chooseFolder() else { return }
+            draft.detail = folder
+            flow = drawOrOpen(draft)
+            return
+        }
         // One of an app's shortcuts has its keys already.
         flow = option.key == "keypress" && option.detail == nil ? .shortcut(draft) : drawOrOpen(draft)
     }

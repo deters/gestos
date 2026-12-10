@@ -568,6 +568,7 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
             open_path(&std::env::var("HOME").unwrap_or_default());
             Ok(())
         }
+        ActionType::OpenFolder(location) if location.is_empty() => Err("No folder was chosen for this gesture".to_string()),
         ActionType::OpenFolder(location) if !std::path::Path::new(location).is_dir() => {
             Err(format!("The folder \u{201c}{location}\u{201d} isn\u{2019}t there anymore"))
         }

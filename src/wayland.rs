@@ -265,6 +265,10 @@ fn extension_failure(conn: &zbus::blocking::Connection) -> String {
 /// Opens a folder in the file manager, as opening it from another app does. One on another
 /// computer is reached by its address.
 fn open_folder(location: &str) {
+    if location.is_empty() {
+        action_failed("No folder was chosen for this gesture".to_string());
+        return;
+    }
     let file = if location.contains("://") {
         gio::File::for_uri(location)
     } else {

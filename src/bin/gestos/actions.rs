@@ -495,16 +495,32 @@ pub fn app_action_options() -> Vec<EditorActionOption> {
 }
 
 /// An action to open each folder bookmarked in Files, by the name the bookmark shows.
+/// "Other Folder" first, which asks for the folder.
 pub fn folder_action_options() -> Vec<EditorActionOption> {
-    gestos::folders::bookmarked_folders()
-        .into_iter()
-        .map(|folder| EditorActionOption {
-            category: 5,
-            action_type: ActionType::OpenFolder(folder.location.clone()),
-            name: format!("Open {}", folder.name),
-            tooltip: format!("Open {} in the file manager", folder.location),
-        })
+    let other = EditorActionOption {
+        category: 5,
+        action_type: ActionType::OpenFolder(String::new()),
+        name: "Other Folder".to_string(),
+        tooltip: "Choose a folder to open".to_string(),
+    };
+    std::iter::once(other)
+        .chain(gestos::folders::bookmarked_folders().into_iter().map(folder_option))
         .collect()
+}
+
+/// The action that opens a folder, named after it.
+pub fn folder_option(folder: gestos::folders::Folder) -> EditorActionOption {
+    EditorActionOption {
+        category: 5,
+        tooltip: format!("Open {} in the file manager", folder.location),
+        name: format!("Open {}", folder.name),
+        action_type: ActionType::OpenFolder(folder.location),
+    }
+}
+
+/// Whether it's "Other Folder", which opens whichever folder is chosen for it.
+pub fn is_other_folder(option: &EditorActionOption) -> bool {
+    matches!(&option.action_type, ActionType::OpenFolder(location) if location.is_empty())
 }
 
 pub fn fetch_kde_action_options() -> Vec<EditorActionOption> {
