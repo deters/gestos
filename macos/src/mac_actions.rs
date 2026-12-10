@@ -16,14 +16,8 @@ pub const OFFERED: &[(&str, crate::catalog::Category)] = {
         ("right-half", Windows),
         ("top-half", Windows),
         ("bottom-half", Windows),
-        ("arrange-left-right", Windows),
-        ("arrange-right-left", Windows),
-        ("arrange-top-bottom", Windows),
-        ("arrange-bottom-top", Windows),
-        ("arrange-left-quarters", Windows),
-        ("arrange-right-quarters", Windows),
-        ("arrange-top-quarters", Windows),
-        ("arrange-bottom-quarters", Windows),
+        // Not the "Arrange" ones, like "Arrange Left and Right": no longer offered, but gestures
+        // made with them still run them.
         ("previous-size", Windows),
         ("next-display", Navigation),
         ("screenshot-options", Screenshots),

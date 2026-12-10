@@ -25,6 +25,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- The eight "Arrange" actions, like "Arrange Left and Right" and "Arrange Left and Quarters", are no longer in "Windows". Gestures already made with them still work. (macOS)
 - An app's page no longer lists "Common Shortcuts", like "New Tab" and "Show Sidebar", before its menus are read, as many apps don't have them. Its shortcuts are listed once "Read Shortcuts from Menus" has read them. (macOS)
 
 ### Fixed
