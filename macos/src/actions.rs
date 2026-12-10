@@ -456,13 +456,13 @@ fn filled_text(typed: &TypedText, context: &Context, after_copy: CopyWait, resul
 pub struct Context {
     pub gesture: String,
     pub app: Option<String>,
-    /// The app, by its process, whose window under the pointer was just made active for the
-    /// gesture, which its actions wait for to be in front.
-    pub activated: Option<i32>,
+    /// The window under the pointer just made active for the gesture, by its number, which its
+    /// actions wait for to have the keyboard.
+    pub activated: Option<windows::WindowId>,
 }
 
-/// How long actions wait for the app made active for them to come to the front.
-const ACTIVATE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+/// How long actions wait for the window made active for them to have the keyboard.
+const ACTIVATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn with_focused_window(what: &str, act: impl FnOnce(&windows::Element) -> bool + Send) -> Result<(), String> {
     match windows::with_focused_window(act) {
@@ -492,11 +492,19 @@ fn give_back_size(why: crate::tiling::Before) {
 /// Runs a gesture's actions, in order, on a thread of their own.
 pub fn run(actions: Vec<ActionType>, context: Context) {
     std::thread::spawn(move || {
-        // macOS brings an app to the front a moment after it's asked to: keys pressed before
-        // would go to the app that was in front.
-        if let Some(pid) = context.activated {
+        // macOS gives an app the keyboard a moment after it's asked to, and after its window is
+        // raised in front: keys pressed before would go to the app that had it. So the actions
+        // wait for the window to be the focused one, as Accessibility says, which keys follow.
+        if let Some(id) = context.activated {
             let asked = std::time::Instant::now();
-            while windows::on_screen().first().map(|window| window.pid) != Some(pid) && asked.elapsed() < ACTIVATE_TIMEOUT {
+            loop {
+                if windows::focused_window().and_then(|window| window.window_id()) == Some(id) {
+                    break;
+                }
+                if asked.elapsed() > ACTIVATE_TIMEOUT {
+                    println!("gestos: The window under the pointer didn't get the keyboard in time; the actions run anyway.");
+                    break;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }

@@ -1016,7 +1016,7 @@ fn run_gesture(state: &State, gesture: crate::config::Gesture, app: Option<Strin
     if let Some(element) = target.as_ref().and_then(Win::ax) {
         if gesture.actions.iter().any(|action| action.acts_on_active_app()) {
             if element.activate_window() {
-                activated = Some(element.pid());
+                activated = element.window_id();
             } else {
                 println!("gestos: The window under the pointer couldn't be made active.");
             }
