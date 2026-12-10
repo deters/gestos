@@ -10,257 +10,215 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- New option "Target App" in Settings, in the section "Gestures". With "App Under Pointer", a gesture acts on the app of the window that is under the pointer when the gesture starts. Before the action runs, Gestos makes that window active. This happens only for actions that use the active app, such as "Close Window", keyboard shortcuts and typing. (GNOME, macOS)
-- New button "Open in Script Editor" in "Edit AppleScript". It opens the script of the step in Script Editor. When you save the script in Script Editor, Gestos uses the new version. (macOS)
-- New option "Never Minimize" in Settings, in the section "Window Tiling". It is a list of apps. When there is not enough room for all windows, tiling minimizes some windows, but not the windows of these apps. It makes them smaller instead. (GNOME, macOS)
-- New category "Open Folder", after "Open App". Its actions open a folder in the file manager. On Linux, it shows the folders that are bookmarked in Files. On macOS, it shows Applications, Desktop, Documents, Downloads and iCloud Drive. The action "Other Folder" asks you to choose any other folder.
+- New option "Target App" in Settings: a gesture can act on the app under the pointer, not only on the active app. (GNOME, macOS)
+- New category "Open Folder": a gesture can open a folder, such as Downloads or one you choose.
+- New option "Never Minimize" in Settings: tiling does not minimize the windows of the apps in this list. (GNOME, macOS)
+- New button "Open in Script Editor" for AppleScript steps. (macOS)
 
 ### Changed
 
-- Settings is now a page of the main window, not a separate window. It is the last item in the sidebar. Ctrl+Comma still opens it, or ⌘, on macOS. On Linux, "Custom Actions" and "Custom Apps" are also in the sidebar now.
-- "Disable Gestures In" is now in Settings, in the section "Gestures". On Linux, the row shows the names of the apps, and a click on the row shows the list.
-- When you open a newer copy of Gestos while an older copy is running, the older copy now quits. Before, the newer copy quit. (macOS)
-- "Four Fingers" now moves or resizes the window under the pointer, not the active window. (macOS)
-- "Home Folder" is now called "Open Home Folder". It is in the new category "Open Folder", not in "Launchers".
-- The switch "Tile Automatically" is now the option "Automatic Tiling", with two choices: "Off" and "Tile Automatically". (GNOME, macOS)
+- Settings is now a page in the main window, at the end of the sidebar.
+- "Disable Gestures In" is now in the section "Gestures" of Settings.
+- "Four Fingers" now acts on the window under the pointer. (macOS)
+- "Tile Automatically" is now the option "Automatic Tiling", with "Off" and "Tile Automatically". (GNOME, macOS)
 
 ### Removed
 
-- The eight "Arrange" actions, such as "Arrange Left and Right", are no longer in "Windows". Gestures that use them still work. (macOS)
-- The page of an app no longer shows "Common Shortcuts" before Gestos reads the menus of the app, because many apps do not have these shortcuts. After "Read Shortcuts from Menus", the page shows the shortcuts of the app. (macOS)
+- The "Arrange" window actions. Gestures that use them still work. (macOS)
+- The list "Common Shortcuts" on app pages. (macOS)
 
 ### Fixed
 
-- When a snapped window moved to the other side of the screen, for example with "Right Half", the other tiled windows did not move. They could stay under the snapped window. Now they move next to it. (macOS)
-- AppleScript steps that control another app, such as `tell application "Music" to play`, failed with the error "Not authorized to send Apple events". Now macOS asks for permission the first time. (macOS)
-- Menu shortcuts that use the Fn key, such as "Fill" in the Window menu, were read without Fn. Their gestures pressed other keys, for example Control+F. Now these gestures press Fn too, and Gestos reads the menus of all apps again. Gestures that you made from these shortcuts before must be made again. (macOS)
-- Menu shortcuts that use Fn with an arrow key or an F key, such as "Left" in the Window menu, are no longer shown, because Gestos cannot press them correctly. (macOS)
+- Tiled windows now move next to a snapped window when it moves to the other side. (macOS)
+- AppleScript steps can control other apps again. (macOS)
+- Shortcuts that use the Fn key, such as "Fill", now press Fn. Make gestures for them again. (macOS)
 
 ## [10.0.0] - 2026-12-06
 
 ### Added
 
-- New styles for the gesture path, "Fire" and "Magic Powder", next to the plain line, chosen in Settings under "Gesture Path". (GNOME)
-- New category "Actions inside Apps": lists every app, like "Actions inside Files", each opening a page of what can be done inside it.
-- Searching for an app in "Your Gestures" now also offers "Actions inside" and its name, like "Actions inside Files", which opens that app's page.
-- New row "Shortcuts in Apps" on the "Keyboard Shortcuts" page: opens the list of apps, where each app's page has its own shortcuts.
-- New option "Report a Problem" in Settings, under "Troubleshooting". Its button "Open GitHub" opens a new issue for Gestos in your browser, where you can paste the debugging information.
-- "Debugging Information" in Settings now lists the Gestos processes that are running, each with the process that started it and its command line. When Gestos runs one process per mouse, this shows which mouse each one reads.
-- New page "Custom Apps" in Preferences, for apps that Gestos recognizes by their windows, such as games, which aren't in the list of installed apps. Gestos comes with "Steam Games" and "Windows Programs", turned off. One you turn on is listed in "Actions inside Apps" with your other apps, where you can make gestures that only work in it, and can be added to "Disable Gestures In". These apps can be exported to a file and imported, like actions. On GNOME, "Steam Games" only recognizes the Windows games that Steam runs with Proton. (GNOME, KDE, Sway, Hyprland, X11)
-- New group "Disable Gestures In" in Preferences: gestures are disabled while an app in it is in focus. "Add App…" adds an installed app or one turned on in "Custom Apps". On X11, the app gets the mouse button you draw with, as it would without Gestos. On other desktops, gestures drawn in the app don't run, but drawing still takes the button. These apps are marked "Paused" in "Actions inside Apps". (GNOME, KDE, Sway, Hyprland, X11)
-- Gestos now also runs on macOS 14 and later, and the install script installs it in Applications. Draw gestures with the right mouse button, and make and change them in the Gestures window, as on Linux. An app's page also lists the shortcuts in the app's menus, to make gestures for them, except standard shortcuts like "Copy", which are in "Keyboard Shortcuts". Until the menus are read, the page offers shortcuts that many apps have, like "New Tab" and "Show Sidebar". Some actions don't work on macOS yet, and the Gestures window marks them with a warning sign. (macOS)
-- New option "Touchpad Gestures" in Settings: draws gestures with three or four fingers on the trackpad. While three fingers draw gestures, the option "Four Fingers" lets four fingers move the active window, with "Move Windows", or resize it, with "Resize Windows". Moving them up makes the window bigger on every side, and moving them down makes it smaller. Moving them right makes it wider, and moving them left makes it narrower. A window snapped to a side only grows or shrinks at its edge away from that side, so it stays snapped. Gestos shows which macOS gestures use the same fingers, to change them in Trackpad settings. (macOS)
-- Gestos tiles windows on macOS as the GNOME extension does. Control+Option+T tiles the windows of the Space in front, or untiles them. "Tile Automatically" in Settings tiles every Space, also new ones. (macOS)
-- New actions: "Left Half", "Right Half", "Top Half" and "Bottom Half", "Center", "Move Window to Next Display", "Screenshot Options", "Brightness Up" and "Brightness Down" for the screen and the keyboard, "Toggle Microphone", "Turn Off Display", "Start Screen Saver" and "Sleep". Running a half's action again puts the window back where it was. (macOS)
-- New actions on macOS 15 and later: "Arrange Left and Right" puts the window in front on the left half of the screen and the window behind it on the right half. "Arrange Right and Left", "Arrange Top and Bottom" and "Arrange Bottom and Top" do the same on the other sides. "Arrange Left and Quarters" puts the window in front on the left half and the next windows in quarters on the right, and its other three do the same on the other sides. "Return to Previous Size" puts a window back where it was before macOS moved it. These actions work in apps whose Window menu has "Move & Resize". (macOS)
-- New actions for Finder: "Copy Path", "Open in Terminal", "New Text File" and "Show or Hide Hidden Files". (macOS)
-- New step "AppleScript" in "Advanced Action": runs an AppleScript. (macOS)
-- A window snapped to a side or a corner of the screen, by macOS or by an app like Rectangle, keeps its place while tiling, and the other windows are tiled beside it. (macOS)
-- New item "Delete Gesture" in the menu of a gesture's row, which opens with the right button, a long press, or the Menu key. A toast offers to bring the gesture back.
+- Gestos now runs on macOS 14 and later, with gestures, tiling and the Gestures window. (macOS)
+- New option "Touchpad Gestures": draw gestures with three or four fingers. "Four Fingers" can move or resize windows. (macOS)
+- New window actions, such as "Left Half", "Center" and "Move Window to Next Display", and system actions, such as "Sleep" and "Brightness Up". (macOS)
+- New actions for Finder, such as "Copy Path" and "Open in Terminal", and a new step "AppleScript" in "Advanced Action". (macOS)
+- New category "Actions inside Apps", with a page for each app.
+- New page "Custom Apps": gestures for apps that Gestos recognizes by their windows, such as Steam games. (GNOME, KDE, Sway, Hyprland, X11)
+- New list "Disable Gestures In": gestures do not run in these apps. (GNOME, KDE, Sway, Hyprland, X11)
+- New styles for the gesture path: "Fire" and "Magic Powder". (GNOME)
+- New option "Report a Problem" in Settings, in the section "Troubleshooting".
+- New item "Delete Gesture" in the menu of a gesture.
 
 ### Changed
 
-- The switch "Show Gesture Path" in Settings is now the choice "Gesture Path", with "Off", "Line", "Fire" and "Magic Powder". Turning it off works as the switch did. (GNOME)
-- Standard keyboard shortcuts, like "Copy" and "Undo", now show the icon of what they do, instead of a keyboard.
-- "Mouse Gestures" in Preferences now has "Off", which turns gestures off. They stay off when you log in again, until you pick a button there. It replaces the Start and Stop button.
-- Gestures now start when you log in whenever they're on, so "Start When I Log In" is gone from Preferences. On desktops where Gestos can't set this itself, like Sway, Preferences still shows the line to add to the desktop's settings.
-- Renamed "Draw With" in Preferences to "Mouse Gestures", "Export Configuration" and "Import Configuration" to "Export Gestures" and "Import Gestures", and "Command to Execute" in the gesture editor to "Command".
-- Rows in Preferences no longer have a second line that only repeats their name, like the one under "Window Gap".
-- Renamed the page "Actions" in Preferences to "Custom Actions".
-- A category's page and an app's page now list each action once, with its gesture's drawing at the end of its row. Before, the gestures were listed apart, above the actions without one.
-- Renamed the category "Apps" to "Open App". It now only has the actions that open each app, like "Open Files", each with its gesture's drawing. What works inside an app moved to "Actions inside Apps".
-- Starting a gesture for an action that already has one, in the same apps, now opens that gesture.
-- Gesture rows no longer show the icons of the apps they work in.
-- "Your Gestures" and its search now group gestures by category, like "Windows" or "Keyboard Shortcuts". Gestures that open an app are under "Open App". Those that work inside an app are under "Actions inside Apps", with the app's name after the action's, like "New Tab · Ptyxis".
-- Gesture rows are now as tall as the other rows. Their icons and keys are smaller, and the gesture is drawn in the text color, without a dark box behind it.
-- Actions without a gesture now end in an ellipsis, like "Copy…", in place of an arrow. Only rows that open another page, like an app or a category, have an arrow.
-- "Debugging Information" in Settings now copies the report with the button "Copy", to paste in an issue. Before, "Create Report" saved it to a file and opened it in a text editor.
-- The install script now also removes an older copy of Gestos installed from the source in `/usr/local`, which ran in place of the one it installed, and lists the files it removed.
-- "Draw Gesture" now stays open after a gesture is drawn, and shows it. Drawing again replaces it, "Set" keeps the one shown, and "Cancel" leaves the gesture as it was. It also says when a drawing is very similar to another gesture's.
-- Only gestures for "Run Command in Shell" and "Advanced Action" now open in the editor. Any other gesture opens "Draw Gesture" with its drawing, to draw it again or delete it.
-- A new gesture is now saved as soon as its drawing is set. The editor only opens for "Run Command in Shell" and "Advanced Action", to fill in the command or steps.
-- The main window now has a sidebar. Its first page, "Your Gestures", lists all your gestures and has the search. The categories, like "Windows", are listed under it, each with the number of gestures it has. A category's page opens beside the sidebar.
-- The main window now opens on the page that was open when you last closed it.
-- In a narrow window, the sidebar and the page now take turns. Pick a page in the sidebar to open it, and go back to the sidebar with the back button. (GNOME, KDE, Sway, Hyprland, X11)
-- Actions are now in categories even when there are only a few of them. Before, fewer than 20 actions were listed without categories.
+- The main window now has a sidebar, with "Your Gestures" and the categories.
+- "Your Gestures" now groups gestures by category.
+- Each action is now listed once, with the drawing of its gesture in its row.
+- "Apps" is now called "Open App". Actions inside an app are now in "Actions inside Apps".
+- A new gesture is now saved as soon as you draw it. Only "Run Command in Shell" and "Advanced Action" open the editor.
+- "Draw Gesture" now shows the drawing, and says when it is very similar to another gesture.
+- "Mouse Gestures" now has "Off". It replaces the buttons "Start" and "Stop", and the option "Start When I Log In".
+- "Show Gesture Path" is now "Gesture Path", with "Off", "Line", "Fire" and "Magic Powder". (GNOME)
+- "Debugging Information" now copies the report, to paste in an issue.
+- Some names in Preferences changed, such as "Draw With", which is now "Mouse Gestures".
+- The install script now also removes an old copy of Gestos in `/usr/local`.
 
 ### Removed
 
-- Gestures can no longer be reordered by dragging them. The order never changed which gesture is recognized.
-- Removed the option "Hide Gesture List in the Main Page" from Preferences. The gestures and the categories are now on separate pages in the sidebar.
+- Gestures can no longer be reordered by dragging.
+- The option "Hide Gesture List in the Main Page". The sidebar replaces it.
 
 ### Fixed
 
-- The drawing of a gesture sometimes ended in a dot instead of an arrow, so it didn't show which way to draw it.
-- The ready-made actions for selected files, like "Compress to ZIP", were offered for Files (Nautilus) but not for Nemo. They are now offered for any file manager.
-- Every error message in Gestos was titled "Failed to start Gestos daemon", whatever had gone wrong. Each now shows only its own message, and a button "Copy Message" copies it, to paste in a bug report.
-- Exporting an action or the configuration in Preferences showed an error on a system with no app to open text files, although the file was saved. It now says where the file was saved, with a button to copy its path.
-- On desktops that don't provide their own window for choosing files, the window that "Export…" and "Import…" in Settings open could close as soon as it opened.
-- The category "Navigation" showed a broken icon when the icon theme didn't have its icon. Other categories whose icon could be missing in the same way now also show another one instead.
+- Every error message had the title "Failed to start Gestos daemon".
+- The actions for selected files, such as "Compress to ZIP", did not work in Nemo.
+- The drawing of a gesture sometimes ended in a dot, not an arrow.
+- Exporting showed an error when no app could open text files.
+- On some desktops, "Export…" and "Import…" could close as soon as they opened.
+- Some category icons were missing with some icon themes.
 
 ## [9.1.3] - 2026-11-21
 
 ### Changed
 
-- The install script now removes an older copy of Gestos installed for your user in `~/.local`, which ran in place of the one it installed, and lists the files it removed. Before, it only warned about that copy. Action templates of your own in `~/.local/share/gestos/action-templates` stay.
+- The install script now removes an old copy of Gestos in `~/.local`.
 
 ### Fixed
 
-- The handle for reordering gestures didn't show a hand pointer, and Gestos printed warnings about it when started from a terminal.
+- The handle for reordering gestures did not show a hand pointer.
 
 ## [9.1.2] - 2026-11-21
 
 ### Changed
 
-- The install script now warns when another copy of Gestos installed for your user, in `~/.local`, runs in place of the one it installed, and says how to remove it.
+- The install script now warns about an old copy of Gestos in `~/.local`.
 
 ### Fixed
 
-- On Fedora, installing or updating Gestos could leave the input service turned off. Gestures then didn't start, and Gestos said "Missing permissions: the Gestos input service isn't running". Installing Gestos now turns it on and starts it.
+- On Fedora, gestures could stay off after installing or updating, with "the Gestos input service isn't running".
 
 ## [9.1.1] - 2026-11-21
 
 ### Fixed
 
-- After updating Gestos, it could say "Missing permissions: the Gestos input service isn't running", and gestures stayed off until you started them again. An update restarts the input service, and gestures now wait up to a minute for it before saying it's missing.
+- After an update, gestures could stay off, with "the Gestos input service isn't running".
 
 ## [9.1.0] - 2026-11-21
 
 ### Added
 
-- New install script, which installs or updates Gestos with the package for your system: `curl -fsSL https://github.com/deters/gestos/releases/latest/download/install.sh | sh` (Ubuntu, Debian, Fedora, Alpine).
-- With `sh -s -- --beta` instead of `sh`, the install script installs the beta, when there's one newer than the release.
-- On other systems that install deb, rpm or apk packages, like openSUSE, the install script says Gestos wasn't tested there and asks before installing.
-- New option "Use Variables" in the "Type" step of an "Advanced Action". With it, the text to type can include `{{clipboard}}`, `{{selection}}`, `{{files}}`, `{{app}}` and `{{gesture}}`, which hold the same values as the variables a command gets. It can also include `{{result}}`, which is what the command before the step printed. For example, the steps "Copy", "Command" and "Type" with `{{result}}` replace the selected text with what a command made of it. "Insert a Variable" next to the text lists them all.
-- A "Type" step with variables types at most 4000 characters. When the text is longer, nothing is typed and Gestos says the text is too long.
+- New install script for Ubuntu, Debian, Fedora and Alpine: `curl -fsSL https://github.com/deters/gestos/releases/latest/download/install.sh | sh`. With `sh -s -- --beta`, it installs the beta.
+- New option "Use Variables" in the step "Type" of "Advanced Action", with variables such as `{{selection}}` and `{{result}}`.
 
 ### Fixed
 
-- Gestos restarts its gestures when the mice change, when the mouse buttons are swapped, and after an update. Each restart left one finished process behind for each mouse, and these stayed until you logged out. Thanks to @jatenlee (#29).
+- Each restart of the gestures left a process running until you logged out. Thanks to @jatenlee (#29).
 
 ## [9.0.1] - 2026-11-19
 
 ### Fixed
 
-- Gestures could stop working after waking the computer from sleep, until Gestos was started again. Thanks to @jatenlee (#27).
+- Gestures could stop working after the computer woke from sleep. Thanks to @jatenlee (#27).
 
 ## [9.0.0] - 2026-11-18
 
 ### Added
 
-- New actions for the files selected in a file manager, on its page in "Apps", above its keyboard shortcuts: "Convert to PDF", "Merge PDFs", "Compress PDFs", "Split PDF into Pages", "Convert PDF to Images", "Make a Dated Copy", "Convert Images to PNG", "Convert Images to JPG", "Make Images Half the Size", "Compress to ZIP", "Extract ZIP Files" and "Show Checksums". Thanks to @Jopp-gh (#26).
-- New actions for the selected text: "Search the Web", "Translate", "Open Link", "Read Aloud", "Calculate", "Count Words" and "Show QR Code", which shows the text or link as a QR code to scan with a phone. These actions copy the selected text, so it replaces what was in the clipboard.
-- New action "Copy Text from Screen": you select an area of the screen, and Gestos copies the text in it, including text in images and videos.
-- These actions show their result, like "Converted 3 images". When they can't do anything, they say why, like "The selected images are PNGs already" or "Select at least two PDFs to merge".
-- An action that needs a program you don't have says which package to install.
-- A gesture made with one of the new file or text actions runs the steps of the installed version, so updates to Gestos change what the gesture does. Clicking "Customize Action…" in the gesture editor gives the gesture its own copy of the steps to change. Updates no longer change that copy.
-- New page "Actions" in Preferences: each action made from a file, like the file and text actions, can be turned off there, so it isn't offered for new gestures. Gestures already made with it keep working. Each can also be exported to a file, which then opens in the default text editor.
-- "Import…" on the "Actions" page adds your own action from a file, after showing the commands it runs. Your actions are kept in your configuration with your gestures, so exporting the configuration includes them. Each action file has a short ID, like `id: convert-to-pdf`. One you import with the same ID as one of Gestos's takes its place until you remove it. An action file can name an icon from the icon theme with `icon:`, which the action and its gestures are shown with.
-- New step "Copy" in an "Advanced Action": it copies the selected files or text for the command after it. It uses the copy shortcut the app lists, Ctrl+Shift+C in terminals, and Ctrl+C in other apps. In a window Gestos can't recognise, it copies nothing and the action stops.
-- New step "Result" in an "Advanced Action": it shows up to the last 24 lines the command before it printed, for the number of seconds set in the step. What a command prints is shown only by this step.
-- A result printed by a command, like the checksums from "Show Checksums", is shown in a fixed-width font, with its lines lined up on the left (GNOME, X11).
+- New actions for selected files, such as "Convert to PDF" and "Compress to ZIP". Thanks to @Jopp-gh (#26).
+- New actions for selected text, such as "Translate", "Search the Web" and "Show QR Code".
+- New action "Copy Text from Screen": it copies the text in an area of the screen, also from images.
+- New page "Actions" in Preferences: turn actions off, export them, or import your own.
+- New steps "Copy" and "Result" in "Advanced Action".
 
 ### Changed
 
-- The main page now lists your gestures above the categories. The option "Show Gestures in the Main Page" in Preferences is now "Hide Gesture List in the Main Page", which shows only the categories.
-- A category's page, like "Apps", and an app's page now open in the main window instead of a window of their own. Go back with the back button at the top left, Esc, Alt+Left or the mouse's back button.
-- A new gesture is now drawn first, in a window of its own that says which mouse button draws gestures. The editor opens once the gesture is drawn. Press Esc in that window to cancel.
-- To draw a gesture again, click its drawing in the editor. It no longer clears the drawing: it opens the window to draw in, and pressing Esc there keeps the old drawing.
-- Gestures now work while the gesture editor is open. They stop only while you draw a gesture.
-- Commands in "Run Command in Shell" and in the "Command" steps of an "Advanced Action" are now edited in a window of their own, with room for a script of several lines and the option "Use Variables". Open it with the edit button on the command's row. In that window, Enter starts a new line and Ctrl+Enter sets the command. Keywords, function names, quoted text, variables, comments and operators are shown in colors. A command inside the command, like `$(date)`, has colors of its own. The command's box grows with the window.
-- A new "Command" step is now added only after you click "Set" in that window.
-- A command in "Run Command in Shell" or in a "Command" step of an "Advanced Action" that starts with a line like `#!/usr/bin/python3` is now run by the program that line names, as a script file is. Such a command can be written in Python or another language. Other commands are still run by sh.
-- The button "Insert a Variable" in the window a command is edited in is now hidden while the command's first line names a program that isn't a shell, like Python.
-- When a command fails, its notification now shows the last lines of the command's error message, in place of its exit code.
-- "Export…" in Preferences now suggests a file name with the date, like "Gestos 2026-11-18.yaml", and opens the exported file in the default text editor.
-- The configuration file now starts with the version of Gestos that saved it, like "# Gestos 9.0.0 configuration".
+- The main page now shows your gestures above the categories.
+- Category pages and app pages now open in the main window.
+- A new gesture is now drawn first, and then the editor opens.
+- Commands now open in a window of their own, with colors and room for several lines.
+- A command that starts with a line such as `#!/usr/bin/python3` now runs with that program.
+- When a command fails, its notification now shows the error message.
 
 ## [8.1.1] - 2026-11-17
 
 ### Changed
 
-- Gestos now runs two background processes instead of three. Thanks to @Jopp-gh (#23).
+- Gestos now runs two background processes, not three. Thanks to @Jopp-gh (#23).
 
 ### Fixed
 
-- After Gestos was updated, the gestures went on running the old version until you logged out. They now restart on their own when Gestos is updated.
-- In an "Advanced Action", cancelling the keys of a new "Shortcut" step left a step that pressed nothing. Clearing the keys of a step now removes it.
-- Plugging in or unplugging a monitor while windows were tiled could crash GNOME and log you out.
-- A mouse plugged in or connected after Gestos started, like a Bluetooth mouse, didn't draw gestures until Gestos was started again. A mouse plugged back in could also stop drawing them.
-- Gestos didn't start when no mouse was connected. It now starts and waits for one.
-- The path of a gesture wasn't drawn on a monitor plugged in after Gestos started (X11).
-- After plugging in or unplugging a monitor, the path of the next gesture could be drawn on the wrong screen, or not at all (KDE).
-- The windows that "Export…", "Import…" and "Remove All…" open in Preferences belonged to the main window instead of Preferences. They could open on another monitor, apart from Preferences.
+- After an update, gestures ran the old version until you logged out.
+- A mouse connected after Gestos started did not draw gestures.
+- Gestos did not start when no mouse was connected.
+- Plugging in or unplugging a monitor while windows were tiled could crash GNOME.
+- After a monitor change, the gesture path could show on the wrong screen. (KDE, X11)
+- Cancelling a new "Shortcut" step left an empty step.
 
 ## [8.1.0] - 2026-11-16
 
 ### Added
 
-- New option "Control Windows With the Middle Button" in Settings: drag a window with the middle button to move it, or scroll while holding the button to resize it (GNOME).
-- The action "Advanced Action" can now run commands, so one gesture can open an app, press shortcuts and run a script.
-- Each app's page can now create an "Advanced Action" that works only in that app.
-- Gestures can now run a command on the files or text you copied, or the text you selected (option "Use Variables", in the actions "Run Command in Shell" and "Advanced Action"). Thanks to @Jopp-gh (#25).
-- New option "Allow Middle Click Paste" in Settings: turns pasting with the middle button on or off (GNOME).
-- New action "Toggle Middle Click Paste": turns pasting with the middle button on or off (GNOME).
-- New action "Toggle Middle Button Window Control": turns moving and resizing windows with the middle button on or off (GNOME).
+- New option "Control Windows With the Middle Button": drag with the middle button to move a window, or scroll to resize it. (GNOME)
+- New option "Allow Middle Click Paste", and actions that turn these two options on and off. (GNOME)
+- "Advanced Action" can now run commands, and each app's page can make one for that app.
+- New option "Use Variables": commands can use the copied files or text, or the selected text. Thanks to @Jopp-gh (#25).
 
 ### Changed
 
-- Dragging a tiled window now only moves the windows in its way, instead of all of them (GNOME).
-- "Import Configuration" in Settings now shows the commands the gestures would run, before importing.
+- Dragging a tiled window now moves only the windows in its way. (GNOME)
+- "Import Configuration" now shows the commands of the gestures before it imports them.
 
 ## [8.0.1] - 2026-11-15
 
 ### Fixed
 
-- Gestures drawn while holding Ctrl, Alt, Shift or Super were saved without those keys on X11. Thanks to @Jopp-gh (#21).
+- On X11, gestures drawn while holding Ctrl, Alt, Shift or Super were saved without those keys. Thanks to @Jopp-gh (#21).
 
 ## [8.0.0] - 2026-11-15
 
 ### Added
 
-- Actions are now grouped in categories, such as Windows, Navigation and Sound and Media. All your gestures can still be shown in one list, with the option "Show Gestures in the Main Page" in Settings.
-- New page for each app, with its gestures and its shortcuts. Any of those shortcuts can be made into a gesture there.
-- New panel that shows what a gesture ran, or why nothing ran (GNOME, KDE, X11).
-- Now Gestos will also show the gesture path on KDE and X11. Thanks to @Jopp-gh (#18).
-- New action "Look Up Selection": opens the selected text as a link, works out a sum, or searches the web for it.
-- Now Gestos will also detect the app in use on Sway and Hyprland, and allow gestures per app there.
+- Actions are now in categories, such as "Windows" and "Sound and Media".
+- New page for each app, with its gestures and its shortcuts.
+- New panel that shows what a gesture ran, or why nothing ran. (GNOME, KDE, X11)
+- The gesture path now also shows on KDE and X11. Thanks to @Jopp-gh (#18).
+- New action "Look Up Selection".
+- Gestures for one app now also work on Sway and Hyprland.
 
 ### Changed
 
-- Gestures are now matched by the directions drawn, instead of the exact shape, so quick or uneven drawings are recognized more often. Thanks to @Jopp-gh (#24).
-- The gesture editor now shows an example of how to draw a gesture.
-- The shortcut recorder now also records shortcuts the desktop uses itself, like Ctrl+Alt+Up, and modifier keys alone. Thanks to @Jopp-gh (#21).
-- Deleting a gesture no longer asks for confirmation, and can be undone instead.
-- Added keyboard shortcuts: Ctrl+W closes a window, Ctrl+Q quits, and Ctrl+? lists them all.
+- Gestures are now recognized by the directions you draw, so quick drawings are recognized more often. Thanks to @Jopp-gh (#24).
+- Deleting a gesture no longer asks first, and you can undo it.
+- The shortcut recorder now also records desktop shortcuts and modifier keys alone. Thanks to @Jopp-gh (#21).
+- The gesture editor now shows how to draw the gesture.
+- New keyboard shortcuts: Ctrl+W closes a window, Ctrl+Q quits, and Ctrl+? shows all shortcuts.
 
 ### Fixed
 
 - GNOME's Extensions app showed the wrong version of the extension.
-- Gestures for one app were slow with many apps installed.
+- Gestures for one app were slow when many apps were installed.
 
 ## [7.1.0] - 2026-11-10
 
 ### Changed
 
-- Windows snapped to half the screen now stay there, and tiling fits the other windows beside them (GNOME).
+- Windows snapped to half the screen now stay there, and tiling puts the other windows next to them. (GNOME)
 
 ## [7.0.0] - 2026-11-10
 
 ### Added
 
-- Tiling now also works on other monitors. Dialogs and videos stay on top instead of taking a tile (GNOME).
-- New option "Show Overview With Both Buttons" in Settings: holding right and clicking left shows all windows (GNOME, KDE).
+- Tiling now also works on other monitors, and dialogs and videos stay on top. (GNOME)
+- New option "Show Overview With Both Buttons": hold the right button and click the left one to see all windows. (GNOME, KDE)
 
 ### Changed
 
-- Windows now get back the size you gave them after tiling or maximizing, even after the app is reopened (GNOME).
+- Windows now get their own size back after tiling or maximizing, also after the app opens again. (GNOME)
 
 ### Fixed
 
-- Tiling didn't start on Ubuntu.
+- Tiling did not start on Ubuntu.
 - Closing some windows could crash GNOME and log you out.
-- Gestures and shortcuts didn't work with swapped keys, such as Ctrl and Win. Thanks to @Jopp-gh (#18).
+- Gestures and shortcuts did not work with swapped keys, such as Ctrl and Win. Thanks to @Jopp-gh (#18).
 
 ## [6.9.0] - 2026-11-09
 

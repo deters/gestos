@@ -21,18 +21,18 @@ Each release's page on GitHub is its section there.
   the change. A fix to something not released yet changes that entry instead of adding one.
 - Entries go under `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed` or
   `### Security`, in that order.
-- Each entry says what changed, compared with before, in one plain line: "Added …",
-  "… now also works on X11", "Renamed X to Y", and under Fixed, what was wrong: "Closing some
-  windows could crash GNOME." No bold headings, no selling: it's a record of changes, not an
+- Keep entries short: one sentence each, two at most, with what a user notices. "New option
+  "Never Minimize" in Settings: tiling does not minimize the windows of the apps in this list.",
+  '"Four Fingers" now acts on the window under the pointer.', and under Fixed, what was wrong:
+  "Closing some windows could crash GNOME." Leave out the details the app shows, and changes
+  few users would notice. No bold headings, no selling: it's a record of changes, not an
   announcement. Nothing on how it's built: no extensions, D-Bus or threads.
 - Use what a user would want to do only as a test: would they understand the entry, and see
-  why it's useful? If not, add what's missing, like what a new step makes possible. Still write
-  the entry as what changed, not as "You can now …".
+  why it's useful? If not, add the one thing that's missing. Still write the entry as what
+  changed, not as "You can now …".
 - An entry about an action or an option names it in quotes, as the app shows it: 'New action
-  "Toggle Middle Click Paste": turns middle click paste on or off.', 'The action "Close Window"
-  now …', 'New option "Allow Middle Click Paste" in Settings …'. When a change hides something,
-  say how to get it back: 'Actions are now grouped in categories. You can still see all your
-  gestures together by turning on "Show Gestures in the Main Page" in Settings.'
+  "Toggle Middle Click Paste": turns middle click paste on or off.'. When a change hides
+  something, say in a few words how to get it back.
 - When something doesn't work everywhere, the entry ends by saying where it does, in
   parentheses: "(GNOME)", "(GNOME, KDE, X11)". A change to how it works on one desktop starts
   with it: "On GNOME, …".
