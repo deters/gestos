@@ -23,5 +23,9 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<!-- What macOS says when it asks to let Gestos control an app, as AppleScript steps do.
+	     Without it, macOS refuses without asking. -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Gestos runs the AppleScripts in your gestures, which can control other apps.</string>
 </dict>
 </plist>
