@@ -19,6 +19,9 @@ fn file_text(settings: &Settings) -> String {
          # Whether every Space is tiled as it's shown, without switching each on.\n\
          tile_automatically: {}\n\
          \n\
+         # The apps whose windows tiling never minimizes when there's no room, by bundle ID.\n\
+         never_minimized: {}\n\
+         \n\
          # How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.\n\
          trackpad_fingers: {}\n\
          \n\
@@ -29,7 +32,9 @@ fn file_text(settings: &Settings) -> String {
          \n\
          # Whether mouse gestures are off, so the mouse works as without Gestos.\n\
          gestures_stopped: {}\n",
-        settings.window_gap, settings.tile_shortcut, settings.tile_automatically, settings.trackpad_fingers,
+        settings.window_gap, settings.tile_shortcut, settings.tile_automatically,
+        serde_json::to_string(&settings.never_minimized).unwrap_or_else(|_| "[]".to_string()),
+        settings.trackpad_fingers,
         settings.four_fingers.name(), settings.gestures_stopped
     )
 }
@@ -51,6 +56,9 @@ pub struct Settings {
     /// Whether every Space is tiled as it's shown, as GNOME's Tile Automatically tiles every
     /// workspace.
     pub tile_automatically: bool,
+    /// The apps whose windows tiling never minimizes for lack of room, by bundle ID, as GNOME's
+    /// "Never Minimize" keeps them.
+    pub never_minimized: Vec<String>,
     /// How many fingers draw gestures on the trackpad: 3 or 4, or 0 for none.
     pub trackpad_fingers: u8,
     /// What four fingers do with the active window, while three draw gestures.
@@ -87,6 +95,7 @@ impl Default for Settings {
             window_gap: 8,
             tile_shortcut: "Control+Alt+T".to_string(),
             tile_automatically: false,
+            never_minimized: Vec::new(),
             trackpad_fingers: 0,
             four_fingers: FourFingers::Off,
             gestures_stopped: false,
@@ -171,6 +180,7 @@ mod tests {
             window_gap: 0,
             tile_shortcut: "Super+Shift+F5".to_string(),
             tile_automatically: true,
+            never_minimized: vec!["com.apple.Safari".to_string(), "org.blender.Blender".to_string()],
             trackpad_fingers: 3,
             four_fingers: FourFingers::Resize,
             gestures_stopped: true,

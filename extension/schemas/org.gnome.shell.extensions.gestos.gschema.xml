@@ -27,6 +27,11 @@
       <summary>Tile automatically</summary>
       <description>Whether every workspace is tiled, also ones added later, without tiling each one.</description>
     </key>
+    <key name="never-minimized-apps" type="as">
+      <default>[]</default>
+      <summary>Never minimize</summary>
+      <description>The apps whose windows tiling never minimizes when there's no room for them, by their IDs, as "org.gnome.Nautilus". They get smaller than they'd otherwise get instead.</description>
+    </key>
     <key name="tiled-workspaces" type="ai">
       <default>[]</default>
       <summary>Tiled workspaces</summary>

@@ -110,6 +110,8 @@ pub struct Tiler {
     /// Whether every Space is tiled, as it's shown, unless it's kept untiled.
     automatic: bool,
     gap: f64,
+    /// The apps whose windows are never minimized for lack of room, by bundle ID.
+    pub never_minimized: Vec<String>,
     /// The sizes given to windows, for apps that save them.
     sizes: Sizes,
     /// What was tiled before Gestos started again, until it's tiled again.
@@ -154,6 +156,7 @@ impl Tiler {
             kept_untiled: HashSet::new(),
             automatic: false,
             gap: 0.0,
+            never_minimized: Vec::new(),
             sizes: Sizes::load(),
             restoring: Remembered::load(),
             minimized_here: HashMap::new(),
@@ -544,7 +547,21 @@ impl Tiler {
                     self.layout.is_believable_minimum(minimum, area.size()).then_some((i, minimum))
                 })
                 .collect();
-            let placed = self.layout.tile_windows(&rects, room, self.gap, &minimums);
+            // Windows of the apps never to minimize, by their index.
+            let kept: Vec<usize> = group
+                .iter()
+                .enumerate()
+                .filter(|(_, (id, _, parked))| {
+                    let app = if *parked {
+                        self.apart.iter().find(|(apart, _)| apart == id).and_then(|(_, a)| windows::bundle_id(a.element.pid()))
+                    } else {
+                        self.windows.get(id).and_then(|w| w.app.clone())
+                    };
+                    app.is_some_and(|app| self.never_minimized.contains(&app))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let placed = self.layout.tile_windows(&rects, room, self.gap, &minimums, &kept);
             for ((id, _, parked), rect) in group.iter().zip(placed) {
                 self.place(*id, *parked, rect, dragged);
             }

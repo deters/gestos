@@ -502,6 +502,8 @@ pub struct SettingsView {
     #[serde(default)]
     pub tile_automatically: bool,
     #[serde(default)]
+    pub never_minimized: Vec<String>,
+    #[serde(default)]
     pub trackpad_fingers: u8,
     #[serde(default)]
     pub four_fingers: settings::FourFingers,
@@ -519,6 +521,7 @@ pub fn settings_view() -> SettingsView {
         shortcut_label: crate::keycodes::label(&settings.tile_shortcut).unwrap_or_default(),
         window_gap: settings.window_gap,
         tile_automatically: settings.tile_automatically,
+        never_minimized: settings.never_minimized,
         trackpad_fingers: settings.trackpad_fingers,
         four_fingers: settings.four_fingers,
         tile_shortcut: settings.tile_shortcut,
@@ -534,6 +537,7 @@ pub fn save_settings(view: &SettingsView) -> Result<(), String> {
         window_gap: view.window_gap.min(100),
         tile_shortcut: view.tile_shortcut.clone(),
         tile_automatically: view.tile_automatically,
+        never_minimized: view.never_minimized.clone(),
         trackpad_fingers: view.trackpad_fingers,
         four_fingers: view.four_fingers,
         // Not one of the window's settings; it's kept as it is.
@@ -586,9 +590,11 @@ fn set_automatic(state: &mut State, settings: &settings::Settings) {
         return;
     }
     let (automatic, gap) = (settings.tile_automatically, settings.window_gap as f64);
+    let never_minimized = settings.never_minimized.clone();
     on_tiles(move || {
         with_tiles(|tiles| {
             sync_observers(tiles);
+            tiles.tiler.never_minimized = never_minimized;
             tiles.tiler.set_automatic(automatic, gap, &screen_areas());
             // The Spaces tiled before Gestos started again, as after an update, once.
             tiles.tiler.restore(gap, &screen_areas());

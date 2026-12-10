@@ -321,7 +321,7 @@ function pushWindows(plan) {
 
 // Fits windows together by splitting the area between them, when pushing them doesn't fit them.
 function sliceWindows(plan) {
-    const {rects} = plan;
+    const {rects, kept} = plan;
     let shown = rects.map((_, i) => i);
     let tree = null;
     while (shown.length > 0) {
@@ -329,7 +329,13 @@ function sliceWindows(plan) {
         if (shown.length === 1 ||
             AXES.every(axis => needed(tree, axis, plan.least, plan) <= plan.area[axis.size]))
             break;
-        shown = shown.slice(0, -1);
+        // The one touched longest ago is minimized, unless it's kept: then the one before it. The
+        // one touched last never is. When all that's left is kept, they share the room, smaller
+        // than they can get.
+        const last = shown.findLastIndex((index, i) => i > 0 && !kept.has(index));
+        if (last < 0)
+            break;
+        shown = shown.filter((_, i) => i !== last);
     }
     const cells = rects.map(() => null);
     if (tree)
@@ -350,7 +356,7 @@ function sliceWindows(plan) {
  * the line that best separates the windows, so they keep their order across the screen. Each gets
  * the room it needs, as close to where it was as the others let it be, and the first one keeps its
  * place where there's room. When even the smallest sizes don't fit, the windows the user touched
- * longest ago are minimized, until the rest do.
+ * longest ago are minimized, until the rest do, except the ones kept.
  *
  * @param {Array<{x: number, y: number, width: number, height: number}>} rects - the windows at the
  *   size and place they'd have on their own, the one the user touched last first
@@ -358,10 +364,12 @@ function sliceWindows(plan) {
  * @param {number} [gap] - the pixels to leave between windows and around the area
  * @param {Map<number, {width: number, height: number}>} [minimums] - the smallest size of windows,
  *   by their index
+ * @param {Set<number>} [kept] - the windows never to minimize, by their index, like those of apps
+ *   the user keeps from being minimized
  * @returns {Array<{x: number, y: number, width: number, height: number}|null>} where each window
  *   goes, in the same order, or null for the ones to minimize
  */
-export function tileWindows(rects, area, gap = 0, minimums = new Map()) {
+export function tileWindows(rects, area, gap = 0, minimums = new Map(), kept = new Set()) {
     // Half the gap inside the area, and half around every window, adds up to the full gap both
     // between windows and at the edges.
     const plan = {
@@ -373,6 +381,7 @@ export function tileWindows(rects, area, gap = 0, minimums = new Map()) {
         },
         gap,
         rects,
+        kept,
     };
     // Windows get no smaller than the area split into the most of them, unless they're smaller
     // than that already.

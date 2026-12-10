@@ -327,7 +327,7 @@ fn daemon_path_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
 fn append_extension_row(
     state_rc: &Rc<RefCell<AppState>>,
     list: &adw::PreferencesGroup,
-    needs_extension: Vec<adw::ActionRow>,
+    needs_extension: Vec<adw::PreferencesRow>,
 ) {
     let status = state_rc.borrow().extension_status.clone();
     for row in &needs_extension {
@@ -415,28 +415,36 @@ pub fn actions_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> a
     page
 }
 
-/// The apps where gestures are disabled while they're in focus, each with a button that removes it,
-/// and one in the header that adds one.
-fn paused_apps_group(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title("Disable Gestures In").build();
+/// A row of a settings section with a list of apps under it, each with a button that removes it,
+/// and one that adds one. The names are said under the title while the list is closed.
+fn apps_row(
+    title: &str,
+    dialog: &gtk::Window,
+    custom_apps: bool,
+    apps: Rc<dyn Fn() -> Vec<String>>,
+    set: Rc<dyn Fn(&str, bool)>,
+) -> adw::ExpanderRow {
+    let expander = adw::ExpanderRow::builder().title(title).build();
     let add = gtk::Button::with_mnemonic("_Add App…");
     add.set_valign(gtk::Align::Center);
-    group.set_header_suffix(Some(&add));
+    #[allow(deprecated)]
+    expander.add_action(&add);
     let rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
     // Filled again after each change. Weak, as the rows it makes hold it, and the button keeps it.
     let fill_cell: Rc<RefCell<std::rc::Weak<dyn Fn()>>> = Rc::new(RefCell::new(std::rc::Weak::<Box<dyn Fn()>>::new()));
     let fill: Rc<dyn Fn()> = {
-        let state_rc = Rc::downgrade(state_rc);
-        let group = group.downgrade();
+        let expander = expander.downgrade();
         let rows = Rc::clone(&rows);
         let fill_again = Rc::clone(&fill_cell);
+        let (apps, set) = (Rc::clone(&apps), Rc::clone(&set));
         Rc::new(move || {
-            let (Some(state_rc), Some(group)) = (state_rc.upgrade(), group.upgrade()) else { return };
+            let Some(expander) = expander.upgrade() else { return };
             for row in rows.borrow_mut().drain(..) {
-                group.remove(&row);
+                expander.remove(&row);
             }
-            let paused = state_rc.borrow().config.gestures_paused.clone();
-            for app in paused {
+            let listed = apps();
+            expander.set_subtitle(&glib::markup_escape_text(&crate::ui::app_picker::apps_named(&listed)));
+            for app in listed {
                 let row = adw::ActionRow::builder()
                     .title(glib::markup_escape_text(&crate::ui::app_picker::app_name(&app)).as_str())
                     .build();
@@ -446,38 +454,75 @@ fn paused_apps_group(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> 
                 remove.update_property(&[gtk::accessible::Property::Label("Remove")]);
                 remove.add_css_class("flat");
                 remove.set_valign(gtk::Align::Center);
-                let state_remove = Rc::downgrade(&state_rc);
+                let set = Rc::clone(&set);
                 let refill = fill_again.borrow().upgrade();
                 remove.connect_clicked(move |_| {
-                    if let Some(state_rc) = state_remove.upgrade() {
-                        crate::ui::main_window::set_gestures_paused(&state_rc, &app, false);
-                    }
+                    set(&app, false);
                     if let Some(refill) = &refill {
                         refill();
                     }
                 });
                 row.add_suffix(&remove);
-                group.add(&row);
+                expander.add_row(&row);
                 rows.borrow_mut().push(row);
             }
         })
     };
     *fill_cell.borrow_mut() = Rc::downgrade(&fill);
     fill();
-    let state_add = Rc::downgrade(state_rc);
     let dialog_add = dialog.clone();
+    let expander_add = expander.downgrade();
     add.connect_clicked(move |_| {
-        let Some(state_rc) = state_add.upgrade() else { return };
-        let taken = state_rc.borrow().config.gestures_paused.clone();
-        let (state_pick, fill) = (Rc::downgrade(&state_rc), Rc::clone(&fill));
-        crate::ui::app_picker::open_app_picker(&dialog_add, &taken, true, move |app| {
-            if let Some(state_rc) = state_pick.upgrade() {
-                crate::ui::main_window::set_gestures_paused(&state_rc, &app, true);
-            }
+        let (set, fill, expander) = (Rc::clone(&set), Rc::clone(&fill), expander_add.clone());
+        crate::ui::app_picker::open_app_picker(&dialog_add, &apps(), custom_apps, move |app| {
+            set(&app, true);
             fill();
+            // The app added is shown.
+            if let Some(expander) = expander.upgrade() {
+                expander.set_expanded(true);
+            }
         });
     });
-    group
+    expander
+}
+
+/// The apps where gestures are disabled while they're in focus.
+fn paused_apps_row(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> adw::ExpanderRow {
+    let state_apps = Rc::downgrade(state_rc);
+    let state_set = Rc::downgrade(state_rc);
+    apps_row(
+        "Disable Gestures In",
+        dialog,
+        true,
+        Rc::new(move || state_apps.upgrade().map(|s| s.borrow().config.gestures_paused.clone()).unwrap_or_default()),
+        Rc::new(move |app, paused| {
+            if let Some(state_rc) = state_set.upgrade() {
+                crate::ui::main_window::set_gestures_paused(&state_rc, app, paused);
+            }
+        }),
+    )
+}
+
+/// The apps whose windows tiling never minimizes for lack of room, as the extension keeps them.
+/// Only installed apps, as the extension knows windows by their app's ID.
+fn never_minimized_row(settings: &gio::Settings, dialog: &gtk::Window) -> adw::ExpanderRow {
+    const KEY: &str = "never-minimized-apps";
+    let settings_apps = settings.clone();
+    let settings_set = settings.clone();
+    apps_row(
+        "Never Minimize",
+        dialog,
+        false,
+        Rc::new(move || settings_apps.strv(KEY).iter().map(|app| app.to_string()).collect()),
+        Rc::new(move |app, kept| {
+            let mut apps: Vec<String> = settings_set.strv(KEY).iter().map(|app| app.to_string()).collect();
+            apps.retain(|listed| listed != app);
+            if kept {
+                apps.push(app.to_string());
+            }
+            let _ = settings_set.set_strv(KEY, apps.iter().map(String::as_str).collect::<Vec<_>>());
+        }),
+    )
 }
 
 /// An action's row: its name and description, a button to export it, one to remove it if it's
@@ -984,7 +1029,7 @@ pub fn general_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> a
     }
     if let Some((row, _)) = &middle_button_windows {
         gestures_list.add(row);
-        needs_extension.push(row.clone());
+        needs_extension.push(row.clone().upcast());
     }
     if on_gnome {
         if let Some(row) = middle_click_paste_row() {
@@ -996,13 +1041,11 @@ pub fn general_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> a
         let (path_row, path_box, _) = settings_row("Gesture Path", "");
         path_box.append(&path_style_buttons(extension_settings.as_ref()));
         gestures_list.add(&path_row);
-        needs_extension.push(path_row);
+        needs_extension.push(path_row.upcast());
     } else if gestos::active_app::is_x11_session() || gestos::active_app::is_kde() {
         gestures_list.add(&daemon_path_row(state_rc));
     }
-
-    // --- Disable Gestures In ---
-    page.add(&paused_apps_group(state_rc, &dialog));
+    gestures_list.add(&paused_apps_row(state_rc, dialog));
 
     if on_gnome {
         // --- Window Tiling ---
@@ -1025,8 +1068,16 @@ pub fn general_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> a
         tiling_list.add(&auto_row);
         gap_box.append(&gap);
         tiling_list.add(&gap_row);
-        needs_extension.push(auto_row);
-        needs_extension.push(gap_row);
+        needs_extension.push(auto_row.upcast());
+        needs_extension.push(gap_row.upcast());
+        // Only when the extension installed has the setting, as older ones don't.
+        let has_never_minimized = extension_settings.as_ref().and_then(|settings| settings.settings_schema())
+            .is_some_and(|schema| schema.has_key("never-minimized-apps"));
+        if let (Some(settings), true) = (&extension_settings, has_never_minimized) {
+            let row = never_minimized_row(settings, dialog);
+            tiling_list.add(&row);
+            needs_extension.push(row.upcast());
+        }
 
         // --- GNOME Extension ---
         let extension_list = append_section(&page, "GNOME Extension");

@@ -130,10 +130,12 @@ impl Layout {
     }
 
     /// Where each window goes, in the same order, or `None` for the ones to minimize. The first
-    /// is the one touched last, which keeps its size and place where it can.
-    pub fn tile_windows(&self, rects: &[Rect], area: Rect, gap: f64, minimums: &[(usize, Size)]) -> Vec<Option<Rect>> {
+    /// is the one touched last, which keeps its size and place where it can. Those `kept`, by
+    /// index, are never minimized.
+    pub fn tile_windows(&self, rects: &[Rect], area: Rect, gap: f64, minimums: &[(usize, Size)], kept: &[usize]) -> Vec<Option<Rect>> {
         let minimums = serde_json::to_string(minimums).unwrap_or_else(|_| "[]".to_string());
-        let arguments = [json(&rects), json(&area), gap.to_string(), format!("new Map({minimums})")];
+        let kept = serde_json::to_string(kept).unwrap_or_else(|_| "[]".to_string());
+        let arguments = [json(&rects), json(&area), gap.to_string(), format!("new Map({minimums})"), format!("new Set({kept})")];
         self.call("tileWindows", &arguments).unwrap_or_else(|e| {
             eprintln!("gestos: {e}");
             rects.iter().map(|rect| Some(*rect)).collect()
@@ -223,6 +225,7 @@ mod tests {
             area,
             0.0,
             &[],
+            &[],
         );
         assert_eq!(placed, [Some(Rect::new(200.0, 100.0, 400.0, 300.0)), Some(Rect::new(600.0, 100.0, 400.0, 300.0))]);
     }
@@ -235,8 +238,22 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 800.0),
             0.0,
             &[(1, Size { width: 500.0, height: 100.0 })],
+            &[],
         );
         assert_eq!(placed, [Some(Rect::new(0.0, 0.0, 600.0, 300.0)), None]);
+    }
+
+    #[test]
+    fn keeps_a_window_of_an_app_never_minimized() {
+        let layout = Layout::new().unwrap();
+        let placed = layout.tile_windows(
+            &[Rect::new(0.0, 0.0, 600.0, 300.0), Rect::new(400.0, 0.0, 600.0, 300.0)],
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            0.0,
+            &[(1, Size { width: 500.0, height: 100.0 })],
+            &[1],
+        );
+        assert!(placed.iter().all(Option::is_some), "{placed:?}");
     }
 
     #[test]

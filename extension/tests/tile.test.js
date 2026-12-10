@@ -62,6 +62,14 @@ const row = Array.from({length: 4}, (_, i) => rect(i * 200, 0, 300, 300));
 results.push(['minimizes the window touched longest ago',
     tileWindows(row, bounds).map(r => r !== null),
     [true, true, true, false]]);
+results.push(['minimizes the window touched before one that is kept',
+    tileWindows(row, bounds, 0, new Map(), new Set([3])).map(r => r !== null),
+    [true, true, false, true]]);
+const keptRow = tileWindows([rect(0, 0, 600, 300), rect(400, 0, 600, 300)], bounds, 0,
+    new Map([[1, {width: 500, height: 100}]]), new Set([1]));
+results.push(['shares the room with a kept window that cannot get small enough',
+    keptRow.every(r => r !== null) && keptRow.reduce((width, r) => width + r.width, 0) <= 1000,
+    true]);
 results.push(['minimizes a window that cannot get small enough',
     tileWindows([rect(0, 0, 600, 300), rect(400, 0, 600, 300)], bounds, 0,
         new Map([[1, {width: 500, height: 100}]])), [rect(0, 0, 600, 300), null]]);

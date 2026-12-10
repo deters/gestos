@@ -38,7 +38,6 @@ struct SettingsView: View {
                         }
                     }
                     gestures
-                    disabledIn
                     tiling
                     yourGestures
                     troubleshooting
@@ -152,45 +151,28 @@ struct SettingsView: View {
                 SettingsRow(title: "Show Gesture Path") {
                     RowSwitch(label: "Show Gesture Path", isOn: setting(\.showPath))
                 }
+                RowDivider()
+                // In these apps, the mouse button and the trackpad work as without Gestos.
+                AppListRows(title: "Disable Gestures In", apps: pausedApps, add: addPausedApp) { app in
+                    setPaused(app, false)
+                }
             }
         }
     }
 
-    /// The apps gestures are disabled in, as the Linux Settings list them: each with a button
-    /// that removes it, and one beside the heading that adds one. In them, the mouse button and the
-    /// trackpad work as without Gestos.
-    private var disabledIn: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Heading("Disable Gestures In")
-                Button("Add App…", action: addPausedApp)
-            }
-            if !pausedApps.isEmpty {
-                Boxed {
-                    ForEach(Array(pausedApps.enumerated()), id: \.offset) { index, app in
-                        if index > 0 {
-                            RowDivider()
-                        }
-                        HStack(spacing: 12) {
-                            AppIcon(bundleID: app, size: 32)
-                            Text(appName(app))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Button {
-                                setPaused(app, false)
-                            } label: {
-                                Image(systemName: "minus.circle")
-                            }
-                            .buttonStyle(.borderless)
-                            .help("Remove")
-                            .accessibilityLabel("Remove")
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .frame(minHeight: 50)
-                    }
-                }
-            }
+    private func addNeverMinimized() {
+        guard let app = chooseApp(), !model.settings.neverMinimized.contains(app) else { return }
+        setNeverMinimized(app, true)
+    }
+
+    /// Lists an app among those tiling never minimizes for lack of room, or takes it off.
+    private func setNeverMinimized(_ app: String, _ kept: Bool) {
+        var changed = model.settings
+        changed.neverMinimized.removeAll { $0 == app }
+        if kept {
+            changed.neverMinimized.append(app)
         }
+        model.save(changed)
     }
 
     private func readPausedApps() {
@@ -231,6 +213,10 @@ struct SettingsView: View {
                 RowDivider()
                 SettingsRow(title: "Tiling Shortcut") {
                     ShortcutRecorder()
+                }
+                RowDivider()
+                AppListRows(title: "Never Minimize", apps: model.settings.neverMinimized, add: addNeverMinimized) { app in
+                    setNeverMinimized(app, false)
                 }
             }
         }
@@ -534,5 +520,41 @@ struct TrackpadNote: View {
 
     private func open(_ address: String) {
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+    }
+}
+
+/// A row of a Settings box with a list of apps under it, as the Linux Settings have them: the
+/// button that adds one at the row's end, and each app with a button that removes it.
+private struct AppListRows: View {
+    let title: String
+    let apps: [String]
+    let add: () -> Void
+    let remove: (String) -> Void
+
+    var body: some View {
+        SettingsRow(title: title) {
+            Button("Add App…", action: add)
+        }
+        ForEach(apps, id: \.self) { app in
+            RowDivider()
+            HStack(spacing: 12) {
+                AppIcon(bundleID: app, size: 32)
+                Text(appName(app))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    remove(app)
+                } label: {
+                    Image(systemName: "minus.circle")
+                }
+                .buttonStyle(.borderless)
+                .help("Remove")
+                .accessibilityLabel("Remove")
+            }
+            // Set in a little from the row they're under.
+            .padding(.leading, 36)
+            .padding(.trailing, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 50)
+        }
     }
 }

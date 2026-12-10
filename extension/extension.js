@@ -1202,7 +1202,7 @@ class WindowActions {
                 ? copyRect(window.get_frame_rect())
                 : tiling.parked.get(window)?.rect ?? this._originals.get(window).rect);
             return {windows: group, rects: tileWindows(rects, area, gap,
-                this._minimumsOf(tiling, group, workArea))};
+                this._minimumsOf(tiling, group, workArea), this._neverMinimized(group))};
         });
         for (const plan of tiling.plans) {
             plan.windows.forEach((window, i) => {
@@ -1308,6 +1308,13 @@ class WindowActions {
     // again. One that turned out not to get as small as it said keeps what it showed instead. One
     // that says it can't get smaller than most of the screen gets as small as the others. One that
     // can't be resized at all keeps its size.
+    // The windows of a group whose apps are never minimized for room, by their index.
+    _neverMinimized(group) {
+        const apps = this._settings.get_strv('never-minimized-apps');
+        return new Set(group.flatMap((window, i) =>
+            apps.includes(appIdOf(window)?.replace(/\.desktop$/, '')) ? [i] : []));
+    }
+
     _minimumsOf(tiling, group, area) {
         const minimums = new Map();
         group.forEach((window, i) => {

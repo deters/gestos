@@ -225,6 +225,8 @@ struct GestosSettings: Codable, Equatable {
     var windowGap: UInt32
     var tileShortcut: String
     var tileAutomatically: Bool
+    /// The apps whose windows tiling never minimizes for lack of room, by bundle ID.
+    var neverMinimized: [String]
     /// How many fingers draw on the trackpad: 3 or 4, or 0 for none.
     var trackpadFingers: Int
     /// What four fingers do with the active window while three draw gestures:
@@ -245,7 +247,7 @@ final class GestosModel: ObservableObject {
     @Published private(set) var tiling = false
     /// Whether gestures run, or the user stopped them.
     @Published private(set) var running = true
-    @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, trackpadFingers: 0, fourFingers: "off", shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false)
+    @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, neverMinimized: [], trackpadFingers: 0, fourFingers: "off", shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false)
     /// What went wrong when settings were last saved, if anything did.
     @Published var problem: String?
 
