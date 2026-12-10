@@ -780,6 +780,21 @@ pub fn own_window(id: WindowId) -> Option<Win> {
 }
 
 impl Win {
+    /// Makes it the active window, as clicking it would: another app's through Accessibility, and
+    /// one of Gestos's own as an app makes its own window active.
+    pub fn activate(&self) -> bool {
+        match self {
+            Win::Ax(element) => element.activate_window(),
+            Win::Own(own) => own
+                .with(|window, mtm| {
+                    objc2_app_kit::NSApplication::sharedApplication(mtm).activate();
+                    window.makeKeyAndOrderFront(None);
+                    true
+                })
+                .unwrap_or(false),
+        }
+    }
+
     /// Another app's, the one Accessibility tells about.
     pub fn ax(&self) -> Option<&Element> {
         match self {

@@ -862,8 +862,7 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
             let start = state.gesture_start.take();
             let under = start
                 .filter(|_| state.gestures.options().act_on_window_under_pointer)
-                .and_then(|(x, y)| windows::window_under(x, y))
-                .filter(|window| window.ax().is_some());
+                .and_then(|(x, y)| windows::window_under(x, y));
             let app = match &under {
                 Some(window) => windows::bundle_id(window.pid()),
                 None => front_app(),
@@ -1013,10 +1012,10 @@ fn show_notice(state: &State, symbol: &str, text: &str, failed: bool) {
 fn run_gesture(state: &State, gesture: crate::config::Gesture, app: Option<String>, target: Option<Win>) {
     println!("gestos: \"{}\" in {}.", gesture.name, app.as_deref().unwrap_or("an unknown app"));
     let mut activated = None;
-    if let Some(element) = target.as_ref().and_then(Win::ax) {
+    if let Some(window) = &target {
         if gesture.actions.iter().any(|action| action.acts_on_active_app()) {
-            if element.activate_window() {
-                activated = element.window_id();
+            if window.activate() {
+                activated = window.window_id();
             } else {
                 println!("gestos: The window under the pointer couldn't be made active.");
             }
