@@ -8,6 +8,10 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The switch "Tile Automatically" in Settings is now the option "Automatic Tiling", with the choices "Off" and "Tile Automatically". (GNOME, macOS)
+
 ## [10.0.0] - 2026-12-06
 
 ### Added

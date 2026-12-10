@@ -275,6 +275,28 @@ fn path_style_buttons(settings: Option<&gio::Settings>) -> gtk::Box {
     buttons
 }
 
+/// "Off" and "Tile Automatically", side by side, for the extension's tile-automatically key.
+fn automatic_tiling_buttons(settings: Option<&gio::Settings>) -> gtk::Box {
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    buttons.add_css_class("linked");
+    buttons.set_valign(gtk::Align::Center);
+    let automatic = settings.is_some_and(|settings| settings.boolean("tile-automatically"));
+    let off = gtk::ToggleButton::with_label("Off");
+    let on = gtk::ToggleButton::with_label("Tile Automatically");
+    on.set_group(Some(&off));
+    off.set_active(!automatic);
+    on.set_active(automatic);
+    if let Some(settings) = settings {
+        let settings = settings.clone();
+        on.connect_toggled(move |on| {
+            let _ = settings.set_boolean("tile-automatically", on.is_active());
+        });
+    }
+    buttons.append(&off);
+    buttons.append(&on);
+    buttons
+}
+
 /// On X11 and KDE, Gestos draws gestures' paths itself, as its configuration says.
 fn daemon_path_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
     let title = "Show Gesture Path";
@@ -1000,14 +1022,13 @@ pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
         // --- Window Tiling ---
         let tiling_list = append_section(&page, "Window Tiling");
         let (auto_row, auto_box, _) =
-            settings_row("Tile Automatically", "Tile every workspace, also new ones");
-        let auto = settings_switch("Tile Automatically");
+            settings_row("Automatic Tiling", "Tile every workspace, also new ones");
+        let auto = automatic_tiling_buttons(extension_settings.as_ref());
         let (gap_row, gap_box, _) = settings_row("Window Gap", "");
         let gap = gtk::SpinButton::with_range(0.0, 100.0, 1.0);
         gap.set_valign(gtk::Align::Center);
         gap.update_property(&[gtk::accessible::Property::Label("Window Gap")]);
         if let Some(settings) = extension_settings.clone() {
-            settings.bind("tile-automatically", &auto, "active").build();
             settings.bind("window-gap", &gap, "value").build();
             // The bindings need the settings for as long as the controls are there.
             gap.connect_destroy(move |_| {

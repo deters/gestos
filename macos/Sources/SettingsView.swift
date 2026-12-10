@@ -221,8 +221,14 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             Heading("Window Tiling")
             Boxed {
-                SettingsRow(title: "Tile Automatically", subtitle: "Tile every Space, also new ones") {
-                    RowSwitch(label: "Tile Automatically", isOn: setting(\.tileAutomatically))
+                SettingsRow(title: "Automatic Tiling", subtitle: "Tile every Space, also new ones") {
+                    Picker("Automatic Tiling", selection: setting(\.tileAutomatically)) {
+                        Text("Off").tag(false)
+                        Text("Tile Automatically").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                 }
                 RowDivider()
                 SettingsRow(title: "Window Gap") {
