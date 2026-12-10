@@ -52,7 +52,10 @@ mkdir -p "$building/Contents/Resources/action-templates"
 cp action-templates/*.yaml "$building/Contents/Resources/action-templates/"
 # The bundle's version is numbers only.
 short=$(echo "$version" | sed 's/ .*//')
-sed -e "s/@VERSION@/$short/g" Info.plist > "$building/Contents/Info.plist"
+# When it was built, in seconds since 1970, so that a newer Gestos takes over from an older one
+# running, as after compiling it again.
+built_at=$(date +%s)
+sed -e "s/@VERSION@/$short/g" -e "s/@BUILT@/$built_at/g" Info.plist > "$building/Contents/Info.plist"
 rm -rf "$built"
 mv "$building" "$built"
 rmdir "$(dirname "$building")"

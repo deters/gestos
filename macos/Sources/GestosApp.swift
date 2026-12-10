@@ -147,13 +147,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.waitUntilQuit(pid, since: since) }
     }
 
+    /// When an app was built, in seconds since 1970, as compile-app.sh writes it, or nil for one
+    /// that doesn't say, like a build from before it did, or one whose files are gone.
+    private static func built(_ url: URL?) -> Int? {
+        guard let url, let info = Bundle(url: url)?.infoDictionary else { return nil }
+        return (info["GestosBuilt"] as? NSNumber)?.intValue
+    }
+
     private func start() {
-        // One Gestos at a time, as two would both take the mouse and both tile. Opening another
-        // copy shows the one running, and quits before starting anything, so the running one
-        // keeps its tiles.
+        // One Gestos at a time, as two would both take the mouse and both tile. The newer build
+        // is the one that runs: an older one running is asked to quit, and this one starts once
+        // it has. Otherwise, this one shows the one running, and quits before starting anything,
+        // so the running one keeps its tiles.
         if let id = Bundle.main.bundleIdentifier,
            let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
                .first(where: { $0 != NSRunningApplication.current }) {
+            let mine = Self.built(Bundle.main.bundleURL) ?? 0
+            if mine > Self.built(running.bundleURL) ?? -1 {
+                print("gestos: The Gestos running, process \(running.processIdentifier), is an older build; it's asked to quit.")
+                running.terminate()
+                waitUntilQuit(running.processIdentifier, since: Date())
+                return
+            }
             print("gestos: Gestos is already running, as process \(running.processIdentifier); showing it instead.")
             guard let url = running.bundleURL else { exit(0) }
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in

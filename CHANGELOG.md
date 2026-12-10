@@ -18,6 +18,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The Preferences window is now a page of the main window, "Settings", last in the sidebar. Ctrl+Comma still opens it, or ⌘, on macOS. On Linux, "Custom Actions" and "Custom Apps" are also in the sidebar, above "Settings".
 - "Disable Gestures In" is now in Settings, under "Gestures". On Linux, its row lists the apps' names, and clicking it shows each app with its button to remove it.
+- Opening a newer copy of Gestos while an older one runs now quits the older one, and the newer one keeps running. Before, the copy already running stayed, and the one opened quit. (macOS)
 - "Four Fingers" now moves or resizes the window under the pointer when the fingers land, instead of the active window. (macOS)
 - "Home Folder" is now "Open Home Folder", in the new category "Open Folder" instead of "Launchers".
 - The switch "Tile Automatically" in Settings is now the option "Automatic Tiling", with the choices "Off" and "Tile Automatically". (GNOME, macOS)

@@ -16,6 +16,9 @@
 	<string>@VERSION@</string>
 	<key>CFBundleVersion</key>
 	<string>@VERSION@</string>
+	<!-- When it was built, in seconds since 1970: the newer of two copies is the one that runs. -->
+	<key>GestosBuilt</key>
+	<integer>@BUILT@</integer>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<!-- Only a menu bar icon: no Dock icon and no menu bar of its own. -->

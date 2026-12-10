@@ -25,7 +25,9 @@ if [ ! -d "$built" ]; then
 fi
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$built/Contents/Info.plist")
 
-fingerprint=$( { echo "$identity"; cd "$built" && find . -type f | LC_ALL=C sort | xargs shasum; } | shasum | cut -d ' ' -f 1)
+# Without the build time, which changes with every compile: a build that's otherwise the same
+# isn't new.
+fingerprint=$( { echo "$identity"; cd "$built" && find . -type f ! -path ./Contents/Info.plist | LC_ALL=C sort | xargs shasum; sed '/<key>GestosBuilt<\/key>/{N;d;}' Contents/Info.plist; } | shasum | cut -d ' ' -f 1)
 if [ -d "$app" ] && [ "$(cat "$fingerprint_file" 2>/dev/null)" = "$fingerprint" ]; then
     rm -rf "$built"
     echo "Nothing new to sign: $app, version $version, is the same as the one compiled."
