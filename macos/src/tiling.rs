@@ -758,10 +758,13 @@ impl Tiler {
                     && !resized
                     && !(close(frame.x, last.x) && close(frame.y, last.y));
                 if !moved {
+                    // Put somewhere else, as by an action that snaps it to the other half, it's
+                    // still snapped, but the room it leaves isn't the same.
+                    let shifted = !(close(frame.x, last.x) && close(frame.y, last.y));
                     self.snapped_at.insert(id, frame);
-                    // Resized, it leaves the others more room or less: they're tiled again in it,
-                    // once it's let go.
-                    if !resized {
+                    // Resized or put elsewhere, it leaves the others other room: they're tiled
+                    // again in it, once it's let go.
+                    if !resized && !shifted {
                         return Change::Nothing;
                     }
                     if self.mouse_down {

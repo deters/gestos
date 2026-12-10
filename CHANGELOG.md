@@ -31,6 +31,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Moving a snapped window to another side, like with "Right Half", left the other tiled windows where they were, even under it. They're now tiled again beside it. (macOS)
 - AppleScript steps that control another app, like `tell application "Music" to play`, failed with "Not authorized to send Apple events". macOS now asks whether Gestos may control the app the first time. (macOS)
 - Gestures made from menu items that use the Fn key, like "Fill" in the Window menu, pressed the keys without Fn, like Control+F. These items now press Fn too, and every app's menus are read again. Gestures made from them before need to be made again. (macOS)
 - Menu items that use Fn with an arrow or an F key, like "Left" in the Window menu, are no longer listed, as Gestos can't press them apart from the same keys without Fn. (macOS)
