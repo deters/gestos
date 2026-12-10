@@ -10,6 +10,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- New button "Open in Script Editor" in "Edit AppleScript": opens the step's script in Script Editor, which colors it, checks it and runs it. Saving it there changes the script in Gestos. (macOS)
 - New option "Never Minimize" in Settings, under "Window Tiling". When there isn't room to tile every window, tiling minimizes some of them, but never those of the apps in this list. Their windows get smaller instead. (GNOME, macOS)
 
 ### Changed

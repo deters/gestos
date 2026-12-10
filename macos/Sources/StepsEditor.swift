@@ -387,6 +387,7 @@ struct AppleScriptSheet: View {
     let set: (String) -> Void
     let cancel: () -> Void
     @StateObject private var inserter = VariableInserter()
+    @StateObject private var scriptEditor = ScriptEditorFile()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -401,6 +402,10 @@ struct AppleScriptSheet: View {
                 }
                 .accessibilityLabel("AppleScript")
             HStack {
+                // Script Editor colors the script, checks it and runs it. What's saved there comes
+                // back here.
+                Button("Open in Script Editor") { scriptEditor.open(script) }
+                    .help("Edit the script in Script Editor. Saving it there changes it here.")
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
@@ -411,6 +416,73 @@ struct AppleScriptSheet: View {
         }
         .padding(20)
         .frame(width: 520)
+        .onReceive(scriptEditor.$saved) { saved in
+            if let saved { script = saved }
+        }
+        .onDisappear { scriptEditor.close() }
+    }
+}
+
+/// An AppleScript step's script in a file of its own, open in Script Editor, read back each time
+/// it's saved there. The file is in a folder of its own, which is what's watched: Script Editor
+/// saves by putting a new file in place of the old one. Both go once the script is set.
+final class ScriptEditorFile: ObservableObject {
+    /// The script as Script Editor saved it last.
+    @Published private(set) var saved: String?
+    private var folder: URL?
+    private var watcher: DispatchSourceFileSystemObject?
+
+    private var file: URL? {
+        folder?.appendingPathComponent("Gestos AppleScript.applescript")
+    }
+
+    func open(_ script: String) {
+        close()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Gestos-\(UUID().uuidString)", isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return }
+        self.folder = folder
+        guard let file, (try? script.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
+        watch(folder)
+        let editor = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ScriptEditor2")
+            ?? URL(fileURLWithPath: "/System/Applications/Utilities/Script Editor.app")
+        NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    private func watch(_ folder: URL) {
+        let descriptor = Darwin.open(folder.path, O_EVTONLY)
+        guard descriptor >= 0 else { return }
+        let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .rename], queue: .main)
+        watcher.setEventHandler { [weak self] in self?.read() }
+        watcher.setCancelHandler { Darwin.close(descriptor) }
+        watcher.resume()
+        self.watcher = watcher
+    }
+
+    /// Reads what Script Editor saved, in whichever encoding it wrote, UTF-16 as it is, without the
+    /// mark that says so at the start, and with returns, as the old Mac broke lines, made the
+    /// usual line breaks.
+    private func read() {
+        guard let file else { return }
+        var encoding = String.Encoding.utf8
+        guard let text = try? String(contentsOf: file, usedEncoding: &encoding) else { return }
+        let marked = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        let script = marked.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        if script != saved {
+            saved = script
+        }
+    }
+
+    func close() {
+        watcher?.cancel()
+        watcher = nil
+        if let folder {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        folder = nil
+    }
+
+    deinit {
+        close()
     }
 }
 
