@@ -153,7 +153,7 @@ enum Fingers {
     Idle,
     /// `last` is where the fingers' middle was on the trackpad last.
     Drawing { recognizer: GestureRecognizer, start: (f64, f64), screen: (f64, f64), device: usize, last: (f64, f64) },
-    /// Four fingers move the active window, by how far they've gone from `from` on the
+    /// Four fingers move the window under the pointer, by how far they've gone from `from` on the
     /// trackpad.
     Moving { from: (f64, f64), device: usize },
     /// Some lifted, or one more landed: nothing starts until they've all lifted.
@@ -215,7 +215,7 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
     let device = device as usize;
     let Ok(mut state) = STATE.lock() else { return 0 };
     match &mut *state {
-        // Four fingers, one more than draw gestures, move the active window.
+        // Four fingers, one more than draw gestures, move the window under the pointer.
         Fingers::Idle if moves_windows(touching.len(), wanted) => {
             start_moving(&mut state, middle.expect("touching"), device);
         }
@@ -260,7 +260,7 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
                     crate::app::hand_over(Drawing::Moved(x, y));
                 }
             } else if moves_windows(touching.len(), wanted) {
-                // A fourth finger landed: they move the active window instead.
+                // A fourth finger landed: they move the window under the pointer instead.
                 crate::app::hand_over(Drawing::Cancelled);
                 start_moving(&mut state, middle.expect("touching"), device);
             } else if touching.len() > wanted {
@@ -307,18 +307,18 @@ pub fn set_four_fingers(what: crate::settings::FourFingers) {
     FOUR_FINGERS.store(value, Ordering::Relaxed);
 }
 
-/// Whether four fingers resize the active window, rather than move it.
+/// Whether four fingers resize the window under the pointer, rather than move it.
 pub fn resizes_windows() -> bool {
     FOUR_FINGERS.load(Ordering::Relaxed) == 2
 }
 
-/// Whether this many fingers move or resize the active window: it's on in Settings,
+/// Whether this many fingers move or resize the window under the pointer: it's on in Settings,
 /// gestures are drawn with three, and they aren't disabled in the app in front.
 fn moves_windows(touching: usize, wanted: usize) -> bool {
     FOUR_FINGERS.load(Ordering::Relaxed) != 0 && wanted == 3 && touching == MOVING_FINGERS && !crate::mouse::paused_here()
 }
 
-/// The fingers start moving the active window, from where their middle is.
+/// The fingers start moving the window under the pointer, from where their middle is.
 fn start_moving(state: &mut Fingers, from: (f64, f64), device: usize) {
     *state = Fingers::Moving { from, device };
     DRAWING.store(true, Ordering::Relaxed);

@@ -16,6 +16,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The Preferences window is now a page of the main window, "Settings", last in the sidebar. Ctrl+Comma still opens it, or ⌘, on macOS. On Linux, "Custom Actions" and "Custom Apps" are also in the sidebar, above "Settings".
 - "Disable Gestures In" is now in Settings, under "Gestures". On Linux, its row lists the apps' names, and clicking it shows each app with its button to remove it.
+- "Four Fingers" now moves or resizes the window under the pointer when the fingers land, instead of the active window. (macOS)
 - The switch "Tile Automatically" in Settings is now the option "Automatic Tiling", with the choices "Off" and "Tile Automatically". (GNOME, macOS)
 
 ### Removed

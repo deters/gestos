@@ -229,7 +229,7 @@ struct GestosSettings: Codable, Equatable {
     var neverMinimized: [String]
     /// How many fingers draw on the trackpad: 3 or 4, or 0 for none.
     var trackpadFingers: Int
-    /// What four fingers do with the active window while three draw gestures:
+    /// What four fingers do with the window under the pointer while three draw gestures:
     /// "off", "move" or "resize".
     var fourFingers: String
     var shortcutLabel: String

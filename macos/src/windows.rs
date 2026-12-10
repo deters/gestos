@@ -479,17 +479,6 @@ pub fn with_focused_window<R: Send>(act: impl FnOnce(&Element) -> R + Send) -> O
     }
 }
 
-/// Gestos's own window with focus, or the one a sheet with focus is on, as that's the one that
-/// moves.
-pub fn own_key_window() -> Option<Win> {
-    on_main_sync(|| {
-        let mtm = objc2_foundation::MainThreadMarker::new().expect("on the main thread");
-        let window = objc2_app_kit::NSApplication::sharedApplication(mtm).keyWindow()?;
-        Some(OwnWindow(window.sheetParent().unwrap_or(window)))
-    })?
-    .map(Win::Own)
-}
-
 /// The text selected where the keyboard is, in any app, as Accessibility knows it, or nothing.
 pub fn selected_text() -> String {
     let system = Element(unsafe { AXUIElementCreateSystemWide() });
@@ -515,6 +504,8 @@ pub fn active_space() -> SpaceId {
 pub struct OnScreen {
     pub id: WindowId,
     pub pid: i32,
+    /// Where it is, from the top left of the main screen, as the pointer's place is given.
+    pub bounds: Rect,
 }
 
 fn number(dict: CFDictionaryRef, key: &str) -> Option<i64> {
@@ -557,9 +548,41 @@ pub fn on_screen() -> Vec<OnScreen> {
             Some(OnScreen {
                 id: number(info, "kCGWindowNumber")? as WindowId,
                 pid: number(info, "kCGWindowOwnerPID")? as i32,
+                bounds: Rect::new(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height),
             })
         })
         .collect()
+}
+
+/// The window under a place on screen, given as the pointer's is: the one in front there. One of
+/// Gestos's own only if it takes clicks, unlike the gesture's path drawn over everything.
+pub fn window_under(x: f64, y: f64) -> Option<Win> {
+    let own = std::process::id() as i32;
+    on_screen()
+        .into_iter()
+        .filter(|window| {
+            let b = window.bounds;
+            x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+        })
+        .find_map(|window| {
+            if window.pid == own {
+                return own_clickable_window(window.id);
+            }
+            Element::app(window.pid).windows().into_iter().find(|element| element.window_id() == Some(window.id)).map(Win::Ax)
+        })
+}
+
+/// One of Gestos's own windows, by its window number, if it takes clicks.
+fn own_clickable_window(id: WindowId) -> Option<Win> {
+    on_main_sync(|| {
+        let mtm = objc2_foundation::MainThreadMarker::new().expect("on the main thread");
+        objc2_app_kit::NSApplication::sharedApplication(mtm)
+            .windows()
+            .iter()
+            .find(|window| window.windowNumber() as WindowId == id && !window.ignoresMouseEvents())
+            .map(OwnWindow)
+    })?
+    .map(Win::Own)
 }
 
 /// Tells about changes to an app's windows, on the main run loop, until dropped.

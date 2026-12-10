@@ -934,13 +934,13 @@ fn resized_snapped(frame: Rect, by: f64, area: Rect, left: bool) -> Rect {
     Rect::new(x, frame.y, width, frame.height)
 }
 
-/// Finds the active window for four fingers to move or resize. One that's full screen, or that
-/// can't be moved, is left alone. Tiling takes it as one moved with the mouse: the others make
-/// room for it as it goes.
+/// Finds the window under the pointer as four fingers land, for them to move or resize, whether
+/// it's active or not. One that's full screen, or that can't be moved, is left alone. Tiling takes
+/// it as one moved with the mouse: the others make room for it as it goes.
 fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
     let (px, py) = crate::trackpad::pointer();
-    let Some(window) = active_window() else {
-        println!("gestos: There's no active window to move.");
+    let Some(window) = windows::window_under(px, py) else {
+        println!("gestos: There's no window under the pointer to move.");
         return;
     };
     if window.is_full_screen() {
@@ -967,15 +967,6 @@ fn start_moving(tiles: &mut Tiles, pointer_x: f64) {
     tiles.tiler.mouse_pressed(pointer_x);
     tiles.tiler.resizing = tiles.resizing.is_some();
     tiles.moving = Some((window, (frame.x, frame.y), (px, py)));
-}
-
-/// The window with focus: another app's through Accessibility, or one of Gestos's own.
-fn active_window() -> Option<Win> {
-    let front = NSWorkspace::sharedWorkspace().frontmostApplication().map(|app| app.processIdentifier());
-    if front == Some(std::process::id() as i32) {
-        return windows::own_key_window();
-    }
-    windows::focused_window().map(Win::Ax)
 }
 
 /// The app in front, by its bundle ID.
