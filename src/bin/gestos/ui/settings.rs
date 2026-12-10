@@ -372,7 +372,7 @@ fn append_extension_row(
 /// The actions made of templates, each with a switch to offer it or not, and a way to save it to
 /// a file. Imported ones are the user's own, and can be removed; one with the ID of an action that
 /// came with Gestos takes its place.
-fn actions_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> adw::PreferencesPage {
+pub fn actions_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder().title("Custom Actions").icon_name("system-run-symbolic").build();
     let group = adw::PreferencesGroup::builder().title("Custom Actions").build();
     let import = gtk::Button::with_mnemonic("_Import…");
@@ -725,7 +725,7 @@ fn import_action_template(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window
 /// The apps Gestos tells by their windows, which users see as apps like any other, each with a
 /// switch to list it with the apps or not, and a way to save it to a file. Imported ones are the
 /// user's own, and can be removed; one with the ID of one that came with Gestos takes its place.
-fn programs_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> adw::PreferencesPage {
+pub fn programs_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("Custom Apps")
         .icon_name("view-app-grid-symbolic")
@@ -960,24 +960,10 @@ fn import_program(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window, refill
     show_until_answered(chooser);
 }
 
-pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
-    let parent = state_rc.borrow().window.clone();
-    let preferences = adw::PreferencesWindow::builder()
-        .title("Preferences")
-        .transient_for(&parent)
-        .modal(true)
-        .search_enabled(false)
-        .default_width(560)
-        .build();
-    let dialog: gtk::Window = preferences.clone().upcast();
-    crate::ui::components::close_with_ctrl_w(&dialog);
-    let page = adw::PreferencesPage::builder()
-        .title("General")
-        .icon_name("preferences-system-symbolic")
-        .build();
-    preferences.add(&page);
-    preferences.add(&actions_page(state_rc, &dialog));
-    preferences.add(&programs_page(state_rc, &dialog));
+/// The page "Settings" in the main window's sidebar: how gestures are drawn, the apps they're
+/// disabled in, tiling, and the gestures' file. Dialogs it opens are over the main window.
+pub fn general_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::new();
 
     let on_gnome = state_rc.borrow().extension_status != ExtensionStatus::Unavailable;
     // The extension keeps its settings with it, so they can only be bound while it's installed.
@@ -1290,6 +1276,5 @@ pub fn open_settings_window(state_rc: &Rc<RefCell<AppState>>) {
     let about_group = adw::PreferencesGroup::new();
     about_group.add(&about_btn);
     page.add(&about_group);
-
-    preferences.present();
+    page
 }

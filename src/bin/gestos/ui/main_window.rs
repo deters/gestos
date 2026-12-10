@@ -16,7 +16,6 @@ use crate::suggestions::{
 };
 use crate::ui::components::get_action_category_icon;
 use crate::ui::editor::{open_gesture, open_gesture_editor_for_action};
-use crate::ui::settings::open_settings_window;
 use crate::ui::components::create_gesture_row;
 use crate::ui::gesture_status::GestureStatus;
 
@@ -108,10 +107,11 @@ fn show_page(state_rc: &Rc<RefCell<AppState>>, page: &gtk::Widget, slide: bool) 
 /// show both.
 fn update_header(state: &AppState) {
     state.back_button.set_visible(state.app_page.is_some() || state.leaflet.is_folded());
-    let title = match (&state.app_page, state.open_category) {
-        (Some(page), _) => crate::ui::app_picker::app_name(&page.app),
-        (None, Some(category)) => category.name().to_string(),
-        (None, None) => GESTURES_PAGE_TITLE.to_string(),
+    let title = match (&state.app_page, state.open_category, &state.setup_page) {
+        (Some(page), _, _) => crate::ui::app_picker::app_name(&page.app),
+        (None, Some(category), _) => category.name().to_string(),
+        (None, None, Some((setup, _))) => setup.name().to_string(),
+        (None, None, None) => GESTURES_PAGE_TITLE.to_string(),
     };
     state.content_title.set_title(&title);
 }
@@ -162,6 +162,7 @@ fn drop_hidden_pages(state_rc: &Rc<RefCell<AppState>>) {
         state.pages.child_by_name(MAIN_PAGE),
         state.category_page.as_ref().map(|page| page.page.clone()),
         state.app_page.as_ref().map(|page| page.page.clone()),
+        state.setup_page.as_ref().map(|(_, page)| page.clone()),
     ]
     .into_iter()
     .flatten()
@@ -483,10 +484,11 @@ pub fn open_category(state_rc: &Rc<RefCell<AppState>>, category: Option<Category
         let mut state = state_rc.borrow_mut();
         state.app_page = None;
         state.category_page = None;
+        state.setup_page = None;
         state.open_category = Some(category);
         state.restore_page = None;
     }
-    remember_page(Some(category));
+    remember_page(category.name());
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.set_margin_top(24);
@@ -539,6 +541,7 @@ fn open_gestures_page(state_rc: &Rc<RefCell<AppState>>) {
         let mut state = state_rc.borrow_mut();
         state.app_page = None;
         state.category_page = None;
+        state.setup_page = None;
         state.open_category = None;
         state.restore_page = None;
         state.pages.set_transition_type(gtk::StackTransitionType::None);
@@ -546,7 +549,7 @@ fn open_gestures_page(state_rc: &Rc<RefCell<AppState>>) {
         state.search_entry.set_key_capture_widget(Some(&state.window));
         update_header(&state);
     }
-    remember_page(None);
+    remember_page("");
     drop_hidden_pages(state_rc);
     select_in_sidebar(state_rc);
 }
@@ -555,7 +558,10 @@ fn open_gestures_page(state_rc: &Rc<RefCell<AppState>>) {
 fn select_in_sidebar(state_rc: &Rc<RefCell<AppState>>) {
     let state = state_rc.borrow();
     let open = state.open_category;
-    let index = state.sidebar_rows.iter().position(|(entry, _)| *entry == open);
+    let index = match &state.setup_page {
+        Some((setup, _)) => SetupPage::ALL.iter().position(|s| s == setup).map(|i| state.sidebar_rows.len() + i),
+        None => state.sidebar_rows.iter().position(|(entry, _)| *entry == open),
+    };
     let row = index.and_then(|index| state.sidebar.row_at_index(index as i32));
     let sidebar = state.sidebar.clone();
     drop(state);
@@ -569,8 +575,17 @@ fn select_in_sidebar(state_rc: &Rc<RefCell<AppState>>) {
 /// picking it in code, changes nothing.
 fn open_from_sidebar(state_rc: &Rc<RefCell<AppState>>, index: i32) {
     let Ok(state) = state_rc.try_borrow() else { return };
-    let Some(entry) = state.sidebar_rows.get(index as usize).map(|(entry, _)| *entry) else { return };
-    let open = state.app_page.is_none() && state.open_category == entry
+    let index = index as usize;
+    if let Some(setup) = index.checked_sub(state.sidebar_rows.len()).and_then(|i| SetupPage::ALL.get(i)) {
+        let open = state.setup_page.as_ref().is_some_and(|(shown, _)| shown == setup);
+        drop(state);
+        if !open {
+            open_setup_page(state_rc, *setup);
+        }
+        return;
+    }
+    let Some(entry) = state.sidebar_rows.get(index).map(|(entry, _)| *entry) else { return };
+    let open = state.app_page.is_none() && state.setup_page.is_none() && state.open_category == entry
         && (entry.is_some() || state.pages.visible_child_name().as_deref() == Some(MAIN_PAGE));
     drop(state);
     if !open {
@@ -588,13 +603,14 @@ fn page_file() -> Option<std::path::PathBuf> {
     Some(state.join("gestos").join("page"))
 }
 
-/// Keeps the page shown, a category's by its name, or none for the page of every gesture.
-fn remember_page(category: Option<Category>) {
+/// Keeps the page shown, by its name: a category's, a setup page's key, or none for the page of
+/// every gesture.
+fn remember_page(name: &str) {
     let Some(file) = page_file() else { return };
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(&file, category.map(Category::name).unwrap_or_default());
+    let _ = std::fs::write(&file, name);
 }
 
 /// The category the window was showing when it was last closed, by its name, if it was one.
@@ -658,6 +674,9 @@ fn refresh_sidebar(state_rc: &Rc<RefCell<AppState>>) {
             sidebar.append(&row);
             rows.push((*entry, label));
         }
+        for setup in SetupPage::ALL {
+            sidebar.append(&setup_row(setup));
+        }
         state_rc.borrow_mut().sidebar_rows = rows;
         select_in_sidebar(state_rc);
     }
@@ -665,7 +684,9 @@ fn refresh_sidebar(state_rc: &Rc<RefCell<AppState>>) {
     let state = state_rc.borrow();
     let (restore, loaded, open) = (state.restore_page.clone(), !state.action_options.is_empty(), state.open_category);
     drop(state);
-    if let Some(name) = restore {
+    if let Some(setup) = restore.as_deref().and_then(SetupPage::from_key) {
+        open_setup_page(state_rc, setup);
+    } else if let Some(name) = restore {
         if let Some((category, _)) = categories.iter().find(|(category, _)| category.name() == name) {
             open_category(state_rc, Some(*category));
         } else if loaded {
@@ -677,6 +698,88 @@ fn refresh_sidebar(state_rc: &Rc<RefCell<AppState>>) {
     }
 }
 
+/// The pages after the categories in the sidebar, apart from them, for setting Gestos up rather
+/// than for actions: what used to be in the Preferences window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SetupPage {
+    CustomActions,
+    CustomApps,
+    Settings,
+}
+
+impl SetupPage {
+    const ALL: [SetupPage; 3] = [SetupPage::CustomActions, SetupPage::CustomApps, SetupPage::Settings];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SetupPage::CustomActions => "Custom Actions",
+            SetupPage::CustomApps => "Custom Apps",
+            SetupPage::Settings => "Settings",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            SetupPage::CustomActions => "system-run-symbolic",
+            SetupPage::CustomApps => "view-app-grid-symbolic",
+            SetupPage::Settings => "emblem-system-symbolic",
+        }
+    }
+
+    /// As the page the window opens on is kept, apart from the categories' names.
+    fn key(self) -> &'static str {
+        match self {
+            SetupPage::CustomActions => "#custom-actions",
+            SetupPage::CustomApps => "#custom-apps",
+            SetupPage::Settings => "#settings",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<SetupPage> {
+        SetupPage::ALL.into_iter().find(|setup| setup.key() == key)
+    }
+}
+
+/// The name of the first setup page's row, which the sidebar sets apart with a line above it.
+const FIRST_SETUP_ROW: &str = "first-setup-row";
+
+fn setup_row(setup: SetupPage) -> gtk::ListBoxRow {
+    let row = gtk::ListBoxRow::new();
+    if setup == SetupPage::ALL[0] {
+        row.set_widget_name(FIRST_SETUP_ROW);
+    }
+    let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row_box.append(&gtk::Image::from_icon_name(setup.icon()));
+    let name = gtk::Label::new(Some(setup.name()));
+    name.set_xalign(0.0);
+    name.set_hexpand(true);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    row_box.append(&name);
+    row.set_child(Some(&row_box));
+    row
+}
+
+/// Opens a setup page beside the sidebar, made anew, as what it shows may have changed, and picks
+/// it in the sidebar. The window opens on it next time.
+pub fn open_setup_page(state_rc: &Rc<RefCell<AppState>>, setup: SetupPage) {
+    let parent: gtk::Window = state_rc.borrow().window.clone().upcast();
+    let page: gtk::Widget = match setup {
+        SetupPage::CustomActions => crate::ui::settings::actions_page(state_rc, &parent).upcast(),
+        SetupPage::CustomApps => crate::ui::settings::programs_page(state_rc, &parent).upcast(),
+        SetupPage::Settings => crate::ui::settings::general_page(state_rc, &parent).upcast(),
+    };
+    {
+        let mut state = state_rc.borrow_mut();
+        state.app_page = None;
+        state.category_page = None;
+        state.open_category = None;
+        state.restore_page = None;
+        state.setup_page = Some((setup, page.clone()));
+    }
+    remember_page(setup.key());
+    show_page(state_rc, &page, false);
+    select_in_sidebar(state_rc);
+}
 
 /// What a row in a list of actions is: a gesture, which is an action with its drawing, an action
 /// without one yet, or a page of them.
@@ -1264,7 +1367,7 @@ const SHORTCUTS_UI: &str = r#"<interface>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
-                <property name="title">Preferences</property>
+                <property name="title">Settings</property>
                 <property name="accelerator">&lt;Control&gt;comma</property>
               </object>
             </child>
@@ -1311,7 +1414,8 @@ fn add_actions(app: &gtk::Application, state: &Rc<RefCell<AppState>>) {
     let state_search = Rc::downgrade(state);
     search.connect_activate(move |_, _| {
         let Some(state) = state_search.upgrade() else { return };
-        if state.borrow().open_category.is_some() {
+        let elsewhere = state.borrow().open_category.is_some() || state.borrow().setup_page.is_some();
+        if elsewhere {
             open_category(&state, None);
         }
         let state = state.borrow();
@@ -1322,7 +1426,10 @@ fn add_actions(app: &gtk::Application, state: &Rc<RefCell<AppState>>) {
 
     let preferences = gtk::gio::SimpleAction::new("preferences", None);
     let state_preferences = Rc::clone(state);
-    preferences.connect_activate(move |_, _| open_settings_window(&state_preferences));
+    preferences.connect_activate(move |_, _| {
+        open_setup_page(&state_preferences, SetupPage::Settings);
+        state_preferences.borrow().leaflet.set_visible_child_name(CONTENT);
+    });
     app.add_action(&preferences);
 
     let shortcuts = gtk::gio::SimpleAction::new("shortcuts", None);
@@ -1374,7 +1481,7 @@ pub fn load_action_options(state: &Rc<RefCell<AppState>>) {
     glib::spawn_future_local(async move {
         if let Ok((options, app_templates)) = load_options.await {
             let mut state = state_options.borrow_mut();
-            // Templates turned off in Preferences aren't offered.
+            // Templates turned off in Settings aren't offered.
             let disabled = state.config.disabled_templates.clone();
             let off = |id: &str| disabled.iter().any(|disabled| disabled == id);
             state.action_options = options
@@ -1396,12 +1503,8 @@ pub fn build_ui(app: &gtk::Application) {
     window.set_default_size(880, 700);
 
     // The sidebar: the page of every gesture, then the categories, as GNOME's Settings lists its
-    // pages. Its header has the gestures' status, and Preferences, which are for the whole app.
+    // pages, and last, apart, the pages that set Gestos up, with Settings.
     let sidebar_header = adw::HeaderBar::new();
-    let settings_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
-    settings_btn.set_tooltip_text(Some("Preferences"));
-    settings_btn.update_property(&[gtk::accessible::Property::Label("Preferences")]);
-    sidebar_header.pack_end(&settings_btn);
     let sidebar = gtk::ListBox::new();
     sidebar.add_css_class("navigation-sidebar");
     sidebar.set_selection_mode(gtk::SelectionMode::Single);
@@ -1416,6 +1519,11 @@ pub fn build_ui(app: &gtk::Application) {
             heading.set_margin_top(12);
             heading.set_margin_bottom(6);
             row.set_header(Some(&heading));
+        } else if row.widget_name() == FIRST_SETUP_ROW {
+            let line = gtk::Separator::new(gtk::Orientation::Horizontal);
+            line.set_margin_top(6);
+            line.set_margin_bottom(6);
+            row.set_header(Some(&line));
         } else {
             row.set_header(None::<&gtk::Widget>);
         }
@@ -1578,6 +1686,7 @@ pub fn build_ui(app: &gtk::Application) {
         content_title,
         sidebar,
         sidebar_rows: Vec::new(),
+        setup_page: None,
         restore_page: remembered_page(),
     }));
 
@@ -1726,7 +1835,6 @@ pub fn build_ui(app: &gtk::Application) {
             }
         });
 
-    settings_btn.set_action_name(Some("app.preferences"));
     add_actions(app, &state);
 
     // Stylesheet injection

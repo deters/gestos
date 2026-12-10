@@ -64,4 +64,4 @@ if [ -n "$mac" ]; then
 	echo "Gestos asks for Accessibility access, which it needs to draw gestures and tile windows. After updating Gestos, turn its Accessibility access off and on again."
 	echo
 fi
-echo "On GNOME, log out and back in after installing, then turn on the Gestos extension in Preferences."
+echo "On GNOME, log out and back in after installing, then turn on the Gestos extension in Settings."

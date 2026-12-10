@@ -1690,11 +1690,11 @@ fn main() {
         return;
     }
 
-    // Turned off in Preferences, gestures stay off when they're started at login. Picking a
+    // Turned off in Settings, gestures stay off when they're started at login. Picking a
     // button there takes the mark away and starts them. One listener of several, started for a
     // mouse, was started by one that already looked.
     if devices.is_empty() && gestos::config::turned_off_path().exists() {
-        println!("Gestures are turned off in Preferences, under \"Mouse Gestures\".");
+        println!("Gestures are turned off in Settings, under \"Mouse Gestures\".");
         return;
     }
 

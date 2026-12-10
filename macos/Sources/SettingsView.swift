@@ -1,4 +1,5 @@
-// The Settings window: what used to be in macos.yaml, and whether the path is drawn.
+// The Settings page, last in the Gestures window's sidebar: what used to be in macos.yaml, and
+// whether the path is drawn.
 
 import ServiceManagement
 import SwiftUI
@@ -6,8 +7,8 @@ import SwiftUI
 /// The buttons that can draw, as Linux names and numbers them.
 let drawButtons: [(String, Int)] = [("Right", 3), ("Middle", 2), ("Back", 8), ("Forward", 9)]
 
-/// The Settings window, as the Linux Preferences lay it out, with what only the Mac has: the
-/// Accessibility permission, and the shortcut that switches tiling.
+/// The Settings page, as the Linux one lays it out, with what only the Mac has: the Accessibility
+/// permission, and the shortcut that switches tiling.
 struct SettingsView: View {
     @EnvironmentObject private var model: GestosModel
     @State private var confirming: Confirmation?
@@ -16,7 +17,6 @@ struct SettingsView: View {
     /// What macOS does itself with four fingers, which move windows while three draw gestures.
     @State private var movingConflicts: [TrackpadConflict] = []
     @State private var failure: String?
-    @State private var contentHeight: CGFloat = 600
     /// The apps gestures are disabled in while they're in front.
     @State private var pausedApps: [String] = []
     /// Whether the report was just copied, which the button says for a moment.
@@ -24,7 +24,7 @@ struct SettingsView: View {
 
     var body: some View {
         ScrollView {
-            // Laid out as the Linux Preferences page: a column of groups, each a heading over a
+            // Laid out as the Linux Settings page: a column of groups, each a heading over a
             // box of rows, with their controls at the end.
             Clamped(width: 600, margin: 12) {
                 VStack(alignment: .leading, spacing: 24) {
@@ -51,14 +51,8 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.vertical, 24)
-                .background(GeometryReader { geometry in
-                    Color.clear.preference(key: ContentHeight.self, value: geometry.size.height)
-                })
             }
         }
-        // As tall as what's in it, as the Linux Preferences open, up to most of the screen.
-        .onPreferenceChange(ContentHeight.self) { contentHeight = $0 }
-        .frame(width: 560, height: min(contentHeight, (NSScreen.main?.visibleFrame.height ?? 800) - 120))
         .onAppear {
             readPausedApps()
             model.refresh()
@@ -162,7 +156,7 @@ struct SettingsView: View {
         }
     }
 
-    /// The apps gestures are disabled in, as the Linux Preferences list them: each with a button
+    /// The apps gestures are disabled in, as the Linux Settings list them: each with a button
     /// that removes it, and one beside the heading that adds one. In them, the mouse button and the
     /// trackpad work as without Gestos.
     private var disabledIn: some View {
@@ -404,15 +398,7 @@ struct SettingsView: View {
     }
 }
 
-/// How tall the Settings' content is, which the window takes.
-private struct ContentHeight: PreferenceKey {
-    static let defaultValue: CGFloat = 600
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-/// What Settings asks before doing it, as the Linux Preferences ask.
+/// What Settings asks before doing it, as the Linux Settings ask.
 enum Confirmation {
     case importFile(String, [String])
     case removeAll

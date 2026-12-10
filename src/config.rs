@@ -771,7 +771,7 @@ pub fn get_dbus_name() -> String {
     "io.github.deters.Gestos.Daemon".to_string()
 }
 
-/// The mark the user leaves by turning mouse gestures off in Preferences, which keeps them off,
+/// The mark the user leaves by turning mouse gestures off in Settings, which keeps them off,
 /// at login too, until a button is picked again.
 pub fn turned_off_path() -> PathBuf {
     config_home().join("gestos").join("stopped_by_user")

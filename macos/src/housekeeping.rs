@@ -1,4 +1,4 @@
-//! "Your Gestures" and "Troubleshooting" in Settings, as the Linux Preferences have them:
+//! "Your Gestures" and "Troubleshooting" in Settings, as the Linux Settings have them:
 //! exporting the gestures, importing them, removing them all, and the debugging report.
 
 use crate::config::{ActionType, Configuration};

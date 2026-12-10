@@ -57,7 +57,9 @@ pub struct AppState {
     pub sidebar: gtk::ListBox,
     /// What each row of the sidebar opens, None for the page of every gesture, and its count.
     pub sidebar_rows: Vec<(Option<crate::suggestions::Category>, gtk::Label)>,
-    /// The category the window was showing when it was last closed, by name, to open once it's
+    /// The setup page open, like Settings, after the categories in the sidebar, and its page.
+    pub setup_page: Option<(crate::ui::main_window::SetupPage, gtk::Widget)>,
+    /// The page the window was showing when it was last closed, by name, to open once it's
     /// listed.
     pub restore_page: Option<String>,
 }

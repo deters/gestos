@@ -203,19 +203,31 @@ enum Route: Hashable {
     case app(String)
 }
 
-/// What the sidebar picks: the page of every gesture, or a category's, by its key, like "Windows".
+/// What the sidebar picks: the page of every gesture, a category's, by its key, like "Windows", or
+/// Settings, last, apart from the categories, as on Linux.
 enum SidebarItem: Hashable {
     case gestures
     case category(String)
+    case settings
+
+    /// As Settings is kept, apart from the categories' keys.
+    private static let settingsKept = "#settings"
 
     /// As it's kept between launches: empty for "Your Gestures".
     var kept: String {
-        if case .category(let category) = self { return category }
-        return ""
+        switch self {
+        case .gestures: return ""
+        case .category(let category): return category
+        case .settings: return Self.settingsKept
+        }
     }
 
     init(kept: String) {
-        self = kept.isEmpty ? .gestures : .category(kept)
+        switch kept {
+        case "": self = .gestures
+        case Self.settingsKept: self = .settings
+        default: self = .category(kept)
+        }
     }
 }
 
@@ -290,9 +302,11 @@ final class GesturesWindowModel: ObservableObject {
     /// The gesture just saved, which its page selects.
     @Published var selected: String?
     @Published var problem: String?
-    /// Whether Settings is open, over the window, as the Linux Preferences open over the main
-    /// window.
-    @Published var settingsShown = false
+    /// Opens Settings, in the sidebar, as ⌘, does.
+    func showSettings() {
+        selection = .settings
+        listShown = false
+    }
 
     func changed() {
         revision += 1
@@ -450,6 +464,11 @@ struct GesturesView: View {
                         // A category's page has its own search, which only looks in that page.
                         .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
                         .id(category)
+                case .settings:
+                    // Without a search, as on Linux.
+                    SettingsView()
+                        .environmentObject(GestosModel.shared)
+                        .navigationTitle("Settings")
                 }
             }
             .navigationSubtitle(status)
@@ -483,20 +502,6 @@ struct GesturesView: View {
                 pages
             }
         }
-        .sheet(isPresented: $model.settingsShown) {
-            VStack(spacing: 0) {
-                SettingsView()
-                    .environmentObject(GestosModel.shared)
-                Divider()
-                HStack {
-                    Spacer()
-                    Button("Done") { model.settingsShown = false }
-                        .keyboardShortcut(.defaultAction)
-                }
-                .padding()
-            }
-            .onExitCommand { model.settingsShown = false }
-        }
         .toolbar {
             // Always there, greyed out on the main page, as Mac apps keep theirs, so it never
             // appears beside the window's close button by surprise; and set a little apart from
@@ -512,17 +517,6 @@ struct GesturesView: View {
                     .help("Back")
                     .disabled(!model.canGoBack)
                 }
-            }
-            // At the end of the header, as Linux has its Preferences button, which macOS calls
-            // Settings.
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    model.settingsShown = true
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-                // ⌘, is the Settings item's, in the Gestos menu.
-                .help("Settings")
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -594,10 +588,16 @@ enum WindowKeys {
         case (53, []) where model.canGoBack, (33, .command):
             return goBack()
         case (3, .command):
+            // Settings has no search, so ⌘F searches "Your Gestures", as on Linux.
+            if model.selection == .settings { model.selection = .gestures }
             focusSearch(in: window, typing: nil)
             return true
         default:
             break
+        }
+        // Typing in Settings stays there, as it has no search.
+        if model.selection == .settings && !(model.narrow && model.listShown) {
+            return false
         }
         // Typing goes to the search of the page in front, unless something else takes text. The
         // list of a narrow window has no search.
@@ -735,6 +735,10 @@ struct SidebarView: View {
                     row(category.name, symbol: category.symbol, count: category.count,
                         item: .category(category.category))
                 }
+            }
+            // Last, apart from the actions, as on Linux.
+            Section {
+                row("Settings", symbol: "gearshape", count: 0, item: .settings)
             }
         }
         .onChange(of: model.revision) { _, _ in load() }

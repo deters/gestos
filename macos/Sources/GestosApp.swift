@@ -20,7 +20,7 @@ struct GestosApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
                     AppWindow.gestures.show()
-                    GesturesWindowModel.shared.settingsShown = true
+                    GesturesWindowModel.shared.showSettings()
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }

@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 const STATUS_POLL_INTERVAL_SECS: u32 = 1;
 
-/// Whether gestures run. They're turned off and on with "Mouse Gestures" in Preferences, and
+/// Whether gestures run. They're turned off and on with "Mouse Gestures" in Settings, and
 /// stay as they're left, at login too.
 fn status_text(running: bool) -> &'static str {
     if running {
@@ -35,7 +35,7 @@ fn summarize_error(message: &str) -> String {
 }
 
 /// Whether gestures run, in the header bar's title, and an area for errors in the window's
-/// content. They're turned on and off with "Mouse Gestures" in Preferences. Opening the app starts
+/// content. They're turned on and off with "Mouse Gestures" in Settings. Opening the app starts
 /// them, unless they're off. Daemon calls can block, so they all run off the UI thread.
 #[derive(Clone)]
 pub struct GestureStatus {

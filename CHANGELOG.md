@@ -10,6 +10,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The Preferences window is now a page of the main window, "Settings", last in the sidebar. Ctrl+Comma still opens it, or ⌘, on macOS. On Linux, "Custom Actions" and "Custom Apps" are also in the sidebar, above "Settings".
 - The switch "Tile Automatically" in Settings is now the option "Automatic Tiling", with the choices "Off" and "Tile Automatically". (GNOME, macOS)
 
 ## [10.0.0] - 2026-12-06

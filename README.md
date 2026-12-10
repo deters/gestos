@@ -32,7 +32,7 @@ Mouse gestures for Linux.
 - The path shows on screen while you draw
 - Advanced window tiling that keeps windows from overlapping
 
-![Preferences: start at login, the button to draw with, the gesture path and window tiling](docs/screenshots/preferences.png)
+![Settings: start at login, the button to draw with, the gesture path and window tiling](docs/screenshots/preferences.png)
 
 ## Install
 
@@ -52,7 +52,7 @@ Or download the package for your system from the [releases page](https://github.
 | Alpine | `gestos-<version>-x86_64.apk` | `doas apk add --allow-untrusted ./gestos-*-x86_64.apk` |
 | Alpine on ARM | `gestos-<version>-aarch64.apk` | `doas apk add --allow-untrusted ./gestos-*-aarch64.apk` |
 
-On GNOME, log out and back in after installing, then turn on the Gestos extension in Preferences.
+On GNOME, log out and back in after installing, then turn on the Gestos extension in Settings.
 
 ### From source
 
@@ -87,7 +87,7 @@ Updating an older install? Run the install step again. It drops the Set-Group-ID
 
 ## Troubleshooting
 
-When you [report a bug](https://github.com/deters/gestos/issues), attach the report from Preferences → Troubleshooting → Create Report, or the output of `gestos --debug-info`.
+When you [report a bug](https://github.com/deters/gestos/issues), paste the debugging information in it. To copy it, click "Copy" next to "Debugging Information" in Settings, under "Troubleshooting". You can also paste the output of `gestos --debug-info`.
 
 ## Security
 

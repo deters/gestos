@@ -319,7 +319,7 @@ fn save_new_gesture(
     reload_daemon(state.dbus_conn.as_ref(), Some(&crate::ui::main_window::dialog_parent(&state)));
     // One made from the main page is shown where it's kept, as the search that found its action
     // may hide it, as the editor does.
-    let made_on_main_page = state.open_category.is_none();
+    let made_on_main_page = state.open_category.is_none() && state.setup_page.is_none();
     drop(state);
     if made_on_main_page {
         crate::ui::main_window::show_new_gesture(state_rc, &name);

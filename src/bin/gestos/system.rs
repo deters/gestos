@@ -80,8 +80,8 @@ pub fn set_stopped_by_user(stopped: bool) {
 }
 
 /// Starts gestures at login while they're on, and not while they're off, as "Mouse Gestures" in
-/// Preferences has them. A desktop that only starts them from its own config file is left as it
-/// is, as Preferences says what to add there. Says why it couldn't, if it couldn't.
+/// Settings has them. A desktop that only starts them from its own config file is left as it
+/// is, as Settings says what to add there. Says why it couldn't, if it couldn't.
 pub fn follow_login(on: bool) -> std::io::Result<()> {
     if gestos::config::manual_autostart_for(gestos::config::get_environment_suffix()).is_some() {
         return Ok(());

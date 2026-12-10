@@ -460,7 +460,7 @@ fn extension_needed_body(conn: &zbus::blocking::Connection, shell: &str) -> &'st
     if unsupported {
         "It doesn't support this version of GNOME yet. Update Gestos to use it."
     } else {
-        "Turn it on in Gestos Preferences."
+        "Turn it on in Gestos Settings."
     }
 }
 

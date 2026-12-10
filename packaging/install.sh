@@ -230,7 +230,7 @@ main() {
 	fi
 	remove_user_copy
 	remove_local_copy
-	say "On GNOME, log out and back in after installing, then turn on the Gestos extension in Preferences."
+	say "On GNOME, log out and back in after installing, then turn on the Gestos extension in Settings."
 }
 
 # A copy installed from the source for the whole system, as meson does by default, is in

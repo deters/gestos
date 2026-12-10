@@ -6,7 +6,7 @@ import SwiftUI
 
 /// The column the Linux app keeps its content in, as its `adw::Clamp`: at most so wide, in the
 /// middle, with room on each side. 500 wide with 24 around it, as the Gestures window and the
-/// editor have it, or 600 with 12, as the Preferences have it.
+/// editor have it, or 600 with 12, as Settings has it.
 struct Clamped<Content: View>: View {
     var width: CGFloat = 500
     var margin: CGFloat = 24
