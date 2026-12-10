@@ -568,6 +568,13 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
             open_path(&std::env::var("HOME").unwrap_or_default());
             Ok(())
         }
+        ActionType::OpenFolder(location) if !std::path::Path::new(location).is_dir() => {
+            Err(format!("The folder \u{201c}{location}\u{201d} isn\u{2019}t there anymore"))
+        }
+        ActionType::OpenFolder(location) => {
+            open_path(location);
+            Ok(())
+        }
         ActionType::VolumeUp => Ok(media_key(SOUND_UP)),
         ActionType::VolumeDown => Ok(media_key(SOUND_DOWN)),
         ActionType::VolumeMute => Ok(media_key(MUTE)),

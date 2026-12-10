@@ -414,8 +414,8 @@ pub fn get_static_action_options() -> Vec<EditorActionOption> {
         EditorActionOption {
             category: 5,
             action_type: ActionType::Home,
-            name: "Home Folder".to_string(),
-            tooltip: "Open file manager in home directory".to_string(),
+            name: "Open Home Folder".to_string(),
+            tooltip: "Open the home folder in the file manager".to_string(),
         },
         EditorActionOption {
             category: 5,
@@ -490,6 +490,19 @@ pub fn app_action_options() -> Vec<EditorActionOption> {
             action_type: ActionType::Keyboard(vec![gestos::key_steps::KeyStep::Open(id)]),
             name: format!("Open {name}"),
             tooltip: format!("Open {name}, or bring it to the front"),
+        })
+        .collect()
+}
+
+/// An action to open each folder bookmarked in Files, by the name the bookmark shows.
+pub fn folder_action_options() -> Vec<EditorActionOption> {
+    gestos::folders::bookmarked_folders()
+        .into_iter()
+        .map(|folder| EditorActionOption {
+            category: 5,
+            action_type: ActionType::OpenFolder(folder.location.clone()),
+            name: format!("Open {}", folder.name),
+            tooltip: format!("Open {} in the file manager", folder.location),
         })
         .collect()
 }

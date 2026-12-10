@@ -262,6 +262,25 @@ fn extension_failure(conn: &zbus::blocking::Connection) -> String {
 }
 
 /// Says that the action being run failed, and why, in a few words.
+/// Opens a folder in the file manager, as opening it from another app does. One on another
+/// computer is reached by its address.
+fn open_folder(location: &str) {
+    let file = if location.contains("://") {
+        gio::File::for_uri(location)
+    } else {
+        gio::File::for_path(location)
+    };
+    if file.query_file_type(gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE) == gio::FileType::Unknown
+        && file.is_native()
+    {
+        action_failed(format!("The folder \u{201c}{location}\u{201d} isn\u{2019}t there anymore"));
+        return;
+    }
+    if let Err(error) = gio::AppInfo::launch_default_for_uri(&file.uri(), None::<&gio::AppLaunchContext>) {
+        action_failed(format!("\u{201c}{location}\u{201d} couldn\u{2019}t be opened: {error}"));
+    }
+}
+
 pub fn action_failed(why: String) {
     // Printed, as what the daemon prints is its log in the journal, where a failure that wasn't
     // shown can still be found.
@@ -761,6 +780,10 @@ impl WaylandContext {
             }
             ActionType::Keypress(keys) => {
                 uinput_handler(keys);
+            }
+            ActionType::OpenFolder(location) => {
+                let location = location.clone();
+                std::thread::spawn(move || open_folder(&location));
             }
             _ => {
                 if self.is_sway {

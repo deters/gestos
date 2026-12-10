@@ -1470,6 +1470,7 @@ pub fn load_action_options(state: &Rc<RefCell<AppState>>) {
         options.extend(fetch_gnome_action_options());
         options.extend(fetch_kde_action_options());
         options.extend(app_action_options());
+        options.extend(crate::actions::folder_action_options());
         // Templates for any app are offered as other actions are, and the others on their apps'
         // pages only.
         let (for_some_apps, for_any): (Vec<_>, Vec<_>) =
@@ -1811,9 +1812,31 @@ pub fn build_ui(app: &gtk::Application) {
             load_action_options(&state);
         }
     });
-    // The monitor only says what changed for as long as it's kept.
+    // So do folders bookmarked or no longer bookmarked in Files.
+    let bookmarks = gestos::folders::bookmarks_file().and_then(|file| {
+        gtk::gio::File::for_path(file)
+            .monitor_file(gtk::gio::FileMonitorFlags::WATCH_MOVES, gtk::gio::Cancellable::NONE)
+            .ok()
+    });
+    if let Some(bookmarks) = &bookmarks {
+        let state_bookmarks = Rc::downgrade(&state);
+        bookmarks.connect_changed(move |_, _, _, event| {
+            let changed = matches!(
+                event,
+                gtk::gio::FileMonitorEvent::ChangesDoneHint
+                    | gtk::gio::FileMonitorEvent::Deleted
+                    | gtk::gio::FileMonitorEvent::Created
+                    | gtk::gio::FileMonitorEvent::MovedIn
+                    | gtk::gio::FileMonitorEvent::Renamed
+            );
+            if let Some(state) = state_bookmarks.upgrade().filter(|_| changed) {
+                load_action_options(&state);
+            }
+        });
+    }
+    // The monitors only say what changed for as long as they're kept.
     state.borrow().window.connect_destroy(move |_| {
-        let _ = &apps;
+        let _ = (&apps, &bookmarks);
     });
 
 

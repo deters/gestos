@@ -5,6 +5,7 @@ pub mod app_shortcuts;
 pub mod chooser;
 pub mod command_variables;
 pub mod config;
+pub mod folders;
 pub mod gesture;
 pub mod gnome_extension;
 #[cfg(target_os = "linux")]
