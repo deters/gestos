@@ -15,6 +15,7 @@ pub enum Category {
     // First, as using apps is what gestures are most for: opening them, then what's done inside
     // them.
     Apps,
+    Folders,
     InsideApps,
     KeyboardShortcuts,
     Windows,
@@ -32,6 +33,7 @@ impl Category {
     pub fn name(self) -> &'static str {
         match self {
             Category::Apps => "Open App",
+            Category::Folders => "Open Folder",
             Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::Windows => "Windows",
@@ -50,6 +52,7 @@ impl Category {
     pub fn symbol(self) -> &'static str {
         match self {
             Category::Apps => "square.grid.3x3",
+            Category::Folders => "folder",
             Category::InsideApps => "macwindow.on.rectangle",
             Category::KeyboardShortcuts => "keyboard",
             Category::Windows => "macwindow",
@@ -339,7 +342,7 @@ pub fn options() -> Vec<ActionOption> {
         option(MediaPrev, "Previous Track", SoundAndMedia),
         option(Terminal, "Open Terminal", Launchers),
         option(Www, "Web Browser", Launchers),
-        option(Home, "Home Folder", Launchers),
+        option(Home, "Open Home Folder", Folders),
         option(Email, "Email Client", Launchers),
         option(Search, "System Search", Launchers),
         option(Calculator, "Calculator", Launchers),
@@ -363,6 +366,11 @@ pub fn options() -> Vec<ActionOption> {
     // Those for some apps are on those apps' pages instead.
     for template in crate::action_templates::load().into_iter().filter(|template| template.apps.is_empty()) {
         options.push(option(Template(template.id.clone()), &template.name, Advanced));
+    }
+    // Finder's standard folders, as Linux offers the folders bookmarked in Files.
+    let home = std::env::var("HOME").unwrap_or_default();
+    for folder in crate::folders::mac_standard_folders(&home) {
+        options.push(option(OpenFolder(folder.location), &format!("Open {}", folder.name), Folders));
     }
     if let Ok(apps) = APPS.read() {
         for (id, name) in apps.iter() {
@@ -625,6 +633,7 @@ pub fn action_category(gesture: &Gesture, options: &[ActionOption]) -> Option<Ca
         None => match action {
             ActionType::Execute(_) | ActionType::Keyboard(_) | ActionType::Template(_) => Category::Advanced,
             ActionType::Maximize | ActionType::Restore | ActionType::Lower => Category::Windows,
+            ActionType::Home | ActionType::OpenFolder(_) => Category::Folders,
             _ => Category::Other,
         },
     })
@@ -691,6 +700,30 @@ mod tests {
             modifiers: Default::default(),
             apps: Vec::new(),
         }
+    }
+
+    #[test]
+    fn folders_are_opened_from_their_own_category() {
+        let options = options();
+        let home = options.iter().find(|option| option.action == ActionType::Home).unwrap();
+        assert_eq!((home.name.as_str(), home.category), ("Open Home Folder", Category::Folders));
+        for option in options.iter().filter(|option| matches!(option.action, ActionType::OpenFolder(_))) {
+            assert_eq!(option.category, Category::Folders);
+            assert!(option.name.starts_with("Open "));
+        }
+        let gone = Gesture {
+            id: "gone".into(),
+            name: "Open folder".into(),
+            raw_movement: String::new(),
+            points: Vec::new(),
+            actions: vec![ActionType::OpenFolder("/no/such/folder".into())],
+            is_custom: true,
+            is_modified: false,
+            is_deleted: false,
+            modifiers: Default::default(),
+            apps: Vec::new(),
+        };
+        assert_eq!(action_category(&gone, &options), Some(Category::Folders));
     }
 
     #[test]

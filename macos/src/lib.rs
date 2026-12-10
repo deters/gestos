@@ -32,6 +32,9 @@ mod command_variables;
 #[path = "../../src/config.rs"]
 mod config;
 #[allow(dead_code)]
+#[path = "../../src/folders.rs"]
+mod folders;
+#[allow(dead_code)]
 #[path = "../../src/gesture.rs"]
 mod gesture;
 #[allow(dead_code)]

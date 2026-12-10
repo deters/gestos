@@ -300,6 +300,7 @@ pub enum Category {
     // First, with the shortcuts apps share, as using apps is what gestures are most for: opening
     // them, then what's done inside them.
     Apps,
+    Folders,
     InsideApps,
     KeyboardShortcuts,
     Windows,
@@ -325,6 +326,7 @@ impl Category {
             Category::SoundAndMedia => "Sound and Media",
             Category::Launchers => "Launchers",
             Category::Apps => "Open App",
+            Category::Folders => "Open Folder",
             Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::System => "System",
@@ -347,6 +349,7 @@ impl Category {
             Category::SoundAndMedia => &["audio-volume-high-symbolic"],
             Category::Launchers => &["system-run-symbolic"],
             Category::Apps => &["view-app-grid-symbolic"],
+            Category::Folders => &["folder-symbolic"],
             Category::InsideApps => &["window-symbolic", "view-app-grid-symbolic"],
             Category::KeyboardShortcuts => &["input-keyboard-symbolic"],
             Category::System => &["emblem-system-symbolic", "preferences-system-symbolic"],
@@ -399,6 +402,7 @@ pub fn category_of(option: &EditorActionOption) -> Category {
         | ActionType::Lower
         | ActionType::Raise => Category::Windows,
         ActionType::ControlCenter | ActionType::Lookup => Category::Launchers,
+        ActionType::Home | ActionType::OpenFolder(_) => Category::Folders,
         other => match other.gnome_key() {
             Some(key) => gnome_category(key),
             None => Category::Other,
@@ -455,6 +459,18 @@ fn kde_category(component: &str, shortcut: &str) -> Category {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_are_opened_from_their_own_category() {
+        let option = |action_type| EditorActionOption {
+            category: 5,
+            action_type,
+            name: String::new(),
+            tooltip: String::new(),
+        };
+        assert_eq!(category_of(&option(ActionType::Home)), Category::Folders);
+        assert_eq!(category_of(&option(ActionType::OpenFolder("/home/me/Music".into()))), Category::Folders);
+    }
 
     #[test]
     fn an_action_is_the_same_by_what_it_does_and_a_generic_one_is_none() {

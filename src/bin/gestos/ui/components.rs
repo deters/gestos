@@ -387,7 +387,8 @@ pub fn get_action_human_readable(action: &ActionType) -> String {
         ActionType::MediaNext => "Next Track".to_string(),
         ActionType::MediaPrev => "Previous Track".to_string(),
         ActionType::Www => "Web Browser".to_string(),
-        ActionType::Home => "Home Folder".to_string(),
+        ActionType::Home => "Open Home Folder".to_string(),
+        ActionType::OpenFolder(_) => action.get_description(),
         ActionType::Email => "Email Client".to_string(),
         ActionType::Search => "System Search".to_string(),
         ActionType::Calculator => "Calculator".to_string(),
@@ -609,6 +610,9 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, s
         {
             // The name picked when creating it, since the action itself is only an internal key.
             gesture.name.clone()
+        } else if let Some(ActionType::OpenFolder(_)) = gesture.actions.first() {
+            // The name the bookmark gave the folder, if it gave one.
+            if gesture.name.is_empty() { get_action_human_readable(&gesture.actions[0]) } else { gesture.name.clone() }
         } else if !gesture.actions.is_empty() {
             get_action_human_readable(&gesture.actions[0])
         } else {

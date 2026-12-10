@@ -63,6 +63,8 @@ pub enum ActionType {
     ToggleMiddleButtonWindows,
     /// Turns GNOME's pasting of the selected text with a middle click on or off.
     ToggleMiddleClickPaste,
+    /// Opens a folder in the file manager: a path, or the address of one on another computer.
+    OpenFolder(String),
 }
 
 impl ActionType {
@@ -113,6 +115,7 @@ impl ActionType {
             "media-prev" => Some(ActionType::MediaPrev),
             "www" => Some(ActionType::Www),
             "home" => Some(ActionType::Home),
+            "open-folder" if !arg.is_empty() => Some(ActionType::OpenFolder(arg)),
             "email" => Some(ActionType::Email),
             "search" => Some(ActionType::Search),
             "calculator" => Some(ActionType::Calculator),
@@ -233,6 +236,7 @@ impl ActionType {
             ActionType::Terminal => "utilities-terminal-symbolic",
             ActionType::Www => "web-browser-symbolic",
             ActionType::Home => "user-home-symbolic",
+            ActionType::OpenFolder(_) => "folder-symbolic",
             ActionType::Email => "mail-unread-symbolic",
             ActionType::Search => "system-search-symbolic",
             ActionType::Calculator => "accessories-calculator-symbolic",
@@ -279,6 +283,7 @@ impl ActionType {
             ActionType::MediaPrev => "Previous Track".to_string(),
             ActionType::Www => "Open Web Browser".to_string(),
             ActionType::Home => "Open Home Folder".to_string(),
+            ActionType::OpenFolder(location) => format!("Open {}", crate::folders::folder_name(location)),
             ActionType::Email => "Open Email Client".to_string(),
             ActionType::Search => "Search".to_string(),
             ActionType::Calculator => "Open Calculator".to_string(),
@@ -395,6 +400,7 @@ impl std::fmt::Display for ActionType {
             ActionType::MediaPrev => write!(f, "media-prev"),
             ActionType::Www => write!(f, "www"),
             ActionType::Home => write!(f, "home"),
+            ActionType::OpenFolder(location) => write!(f, "open-folder {location}"),
             ActionType::Email => write!(f, "email"),
             ActionType::Search => write!(f, "search"),
             ActionType::Calculator => write!(f, "calculator"),
@@ -1595,6 +1601,15 @@ mod tests {
         assert_eq!(action.to_string(), "template convert-to-pdf");
         assert_eq!(ActionType::from_string("template convert-to-pdf"), Some(action));
         assert_eq!(ActionType::from_string("template"), None);
+    }
+
+    #[test]
+    fn a_folder_action_is_saved_as_its_path() {
+        let action = ActionType::OpenFolder("/home/me/My Projects".to_string());
+        assert_eq!(action.to_string(), "open-folder /home/me/My Projects");
+        assert_eq!(ActionType::from_string(&action.to_string()), Some(action.clone()));
+        assert_eq!(action.get_description(), "Open My Projects");
+        assert_eq!(ActionType::from_string("open-folder"), None);
     }
 
     #[test]
