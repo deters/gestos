@@ -297,6 +297,43 @@ fn automatic_tiling_buttons(settings: Option<&gio::Settings>) -> gtk::Box {
     buttons
 }
 
+/// "Target App": whether a gesture's action applies to the active app, or to the app whose window
+/// is under the pointer where the gesture starts, which is made active first. On GNOME, where the
+/// extension knows that window.
+fn target_app_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
+    let (row, row_box, subtitle) = settings_row("Target App", "");
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    buttons.add_css_class("linked");
+    buttons.set_valign(gtk::Align::Center);
+    let active = gtk::ToggleButton::with_label("Active App");
+    let under = gtk::ToggleButton::with_label("App Under Pointer");
+    under.set_group(Some(&active));
+    let on = state_rc.borrow().config.act_on_window_under_pointer;
+    active.set_active(!on);
+    under.set_active(on);
+    let state_rc = Rc::clone(state_rc);
+    under.connect_toggled(move |under| {
+        let on = under.is_active();
+        let mut state = state_rc.borrow_mut();
+        if state.config.act_on_window_under_pointer == on {
+            return;
+        }
+        state.config.act_on_window_under_pointer = on;
+        if let Err(e) = state.config.save_to_file() {
+            state.config.act_on_window_under_pointer = !on;
+            subtitle.set_text(&format!("Could not change this setting: {e}"));
+            return;
+        }
+        subtitle.set_text("");
+        let parent = under.root().and_downcast::<gtk::Window>();
+        reload_daemon(state.dbus_conn.as_ref(), parent.as_ref());
+    });
+    buttons.append(&active);
+    buttons.append(&under);
+    row_box.append(&buttons);
+    row
+}
+
 /// On X11 and KDE, Gestos draws gestures' paths itself, as its configuration says.
 fn daemon_path_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
     let title = "Show Gesture Path";
@@ -1044,6 +1081,11 @@ pub fn general_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> a
         needs_extension.push(path_row.upcast());
     } else if gestos::active_app::is_x11_session() || gestos::active_app::is_kde() {
         gestures_list.add(&daemon_path_row(state_rc));
+    }
+    if on_gnome {
+        let row = target_app_row(state_rc);
+        gestures_list.add(&row);
+        needs_extension.push(row.upcast());
     }
     gestures_list.add(&paused_apps_row(state_rc, dialog));
 

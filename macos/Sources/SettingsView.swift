@@ -152,6 +152,18 @@ struct SettingsView: View {
                     RowSwitch(label: "Show Gesture Path", isOn: setting(\.showPath))
                 }
                 RowDivider()
+                // The app a gesture's action applies to: the one in front, or the one whose window
+                // is under the pointer where the gesture starts, which comes to the front first.
+                SettingsRow(title: "Target App") {
+                    Picker("Target App", selection: setting(\.actOnWindowUnderPointer)) {
+                        Text("Active App").tag(false)
+                        Text("App Under Pointer").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                RowDivider()
                 // In these apps, the mouse button and the trackpad work as without Gestos.
                 AppListRows(title: "Disable Gestures In", apps: pausedApps, add: addPausedApp) { app in
                     setPaused(app, false)

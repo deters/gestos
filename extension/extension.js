@@ -44,6 +44,12 @@ const INTERFACE_XML = `
       <arg type="s" direction="out" name="selection"/>
       <arg type="s" direction="out" name="uriList"/>
     </method>
+    <method name="GestureApp">
+      <arg type="s" direction="out" name="app"/>
+    </method>
+    <method name="ActivateGestureWindow">
+      <arg type="b" direction="out" name="activated"/>
+    </method>
     <method name="ChooseGesture">
       <arg type="a(ssad)" direction="in" name="gestures"/>
       <arg type="i" direction="out" name="choice"/>
@@ -305,6 +311,9 @@ class WindowActions {
             MiddleDragMoved: () => this._onMiddleDragMoved(),
             MiddleScrolled: params => this._onMiddleScrolled(params.deepUnpack()[0]),
             MiddleDragEnded: () => this._onMiddleReleased(),
+            // The window under the pointer where a gesture starts, which "Target App" can have the
+            // gesture apply to.
+            GestureStarted: () => this._onGestureStarted(),
         };
         this._middleIds = Object.entries(middleHandlers).map(([signal, handler]) =>
             Gio.DBus.session.signal_subscribe(null, DAEMON_INTERFACE, signal, DAEMON_PATH, null,
@@ -2001,6 +2010,37 @@ class WindowActions {
     FocusedApp() {
         const window = global.display.focus_window;
         return window ? appIdOf(window)?.replace(/\.desktop$/, '') ?? '' : '';
+    }
+
+    _onGestureStarted() {
+        const [x, y] = global.get_pointer();
+        this._gestureWindow = Main.overview.visible ? null : windowAt(x, y);
+    }
+
+    /**
+     * The app of the window under the pointer where the gesture being run started, as FocusedApp
+     * gives the focused window's.
+     *
+     * @returns {string} the app, or nothing with no window there
+     */
+    GestureApp() {
+        const window = this._gestureWindow;
+        return window?.get_compositor_private() ? appIdOf(window)?.replace(/\.desktop$/, '') ?? '' : '';
+    }
+
+    /**
+     * Makes the window under the pointer where the gesture being run started the active one, for
+     * the gesture's actions to apply to it.
+     *
+     * @returns {boolean} whether there was a window to make active
+     */
+    ActivateGestureWindow() {
+        const window = this._gestureWindow;
+        if (!window?.get_compositor_private())
+            return false;
+        if (window !== global.display.focus_window)
+            window.activate(global.display.get_current_time_roundtrip());
+        return true;
     }
 
     /**

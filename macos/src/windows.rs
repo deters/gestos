@@ -389,6 +389,16 @@ impl Element {
         unsafe { AXUIElementPerformAction(self.0, action.0) == AX_SUCCESS }
     }
 
+    /// Makes a window the active one: its app comes to the front, with the window in front of
+    /// its others, as clicking it would. Through Accessibility, as macOS lets an app in the
+    /// background bring another to the front only that way.
+    pub fn activate_window(&self) -> bool {
+        let app = Element::app(self.pid());
+        let front = app.set_attribute("AXFrontmost", unsafe { kCFBooleanTrue });
+        let main = self.set_attribute("AXMain", unsafe { kCFBooleanTrue });
+        self.raise() && (front || main)
+    }
+
     pub fn set_full_screen(&self, full: bool) -> bool {
         self.set_attribute("AXFullScreen", unsafe { if full { kCFBooleanTrue } else { kCFBooleanFalse } })
     }

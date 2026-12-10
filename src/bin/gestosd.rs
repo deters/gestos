@@ -741,7 +741,13 @@ fn dispatch_gesture(
         return;
     }
 
-    let (app, app_unknown) = focused_app(config, wayland_ctx);
+    // With "Target App" set to "App Under Pointer", the gesture is for the app of the window under
+    // the pointer where it started, as the GNOME extension saw it.
+    let under_pointer = config.act_on_window_under_pointer && wayland_ctx.is_gnome;
+    let (app, app_unknown) = match under_pointer.then(gestos::wayland::gesture_app_in_gnome_extension) {
+        Some(Ok(app)) => (app.map(gestos::active_app::gnome_app), false),
+        _ => focused_app(config, wayland_ctx),
+    };
     if let Some(app) = &app {
         println!("App in use: {app}");
         // Where the desktop says when the app in use changes, the button doesn't draw there at all.
@@ -770,7 +776,7 @@ fn dispatch_gesture(
                 let _ = signals.try_send(DaemonSignal::GestureUnrecognized);
             }
         }
-        1 => run_gesture(&candidates[0], app, input, signals, wayland_ctx),
+        1 => run_gesture(&candidates[0], app, under_pointer, input, signals, wayland_ctx),
         _ => {
             let signals = signals.clone();
             let wayland_ctx = wayland_ctx.clone();
@@ -785,7 +791,7 @@ fn dispatch_gesture(
                         println!("Waiting {} ms for focus to return.", delay.as_millis());
                         std::thread::sleep(delay);
                     }
-                    run_gesture(&gesture, app, &input, &signals, &wayland_ctx);
+                    run_gesture(&gesture, app, under_pointer, &input, &signals, &wayland_ctx);
                 } else {
                     println!("No gesture was chosen.");
                 }
@@ -875,14 +881,24 @@ fn announce_gesture(gesture: &Gesture, signals: &std::sync::mpsc::SyncSender<Dae
 }
 
 #[cfg(target_os = "linux")]
+/// Runs a gesture's actions. With `under_pointer`, the window under the pointer where it started
+/// is made active first, when its actions act on the active app.
 fn run_gesture(
     gesture: &Gesture,
     app: Option<String>,
+    under_pointer: bool,
     input: &InputClient,
     signals: &std::sync::mpsc::SyncSender<DaemonSignal>,
     wayland_ctx: &WaylandContext,
 ) {
     println!("Matched gesture: {}", gesture.name);
+    if under_pointer && gesture.actions.iter().any(ActionType::acts_on_active_app) {
+        match gestos::wayland::activate_gesture_window_in_gnome_extension() {
+            Ok(true) => println!("Made the window under the pointer active."),
+            Ok(false) => println!("There was no window under the pointer to make active."),
+            Err(e) => println!("Couldn't make the window under the pointer active: {e}"),
+        }
+    }
 
     announce_gesture(gesture, signals);
 
@@ -2083,6 +2099,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -2185,6 +2202,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -2214,6 +2232,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -2250,6 +2269,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),

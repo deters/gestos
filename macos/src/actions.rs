@@ -456,7 +456,13 @@ fn filled_text(typed: &TypedText, context: &Context, after_copy: CopyWait, resul
 pub struct Context {
     pub gesture: String,
     pub app: Option<String>,
+    /// The app, by its process, whose window under the pointer was just made active for the
+    /// gesture, which its actions wait for to be in front.
+    pub activated: Option<i32>,
 }
+
+/// How long actions wait for the app made active for them to come to the front.
+const ACTIVATE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
 
 fn with_focused_window(what: &str, act: impl FnOnce(&windows::Element) -> bool + Send) -> Result<(), String> {
     match windows::with_focused_window(act) {
@@ -486,6 +492,14 @@ fn give_back_size(why: crate::tiling::Before) {
 /// Runs a gesture's actions, in order, on a thread of their own.
 pub fn run(actions: Vec<ActionType>, context: Context) {
     std::thread::spawn(move || {
+        // macOS brings an app to the front a moment after it's asked to: keys pressed before
+        // would go to the app that was in front.
+        if let Some(pid) = context.activated {
+            let asked = std::time::Instant::now();
+            while windows::on_screen().first().map(|window| window.pid) != Some(pid) && asked.elapsed() < ACTIVATE_TIMEOUT {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
         for action in &actions {
             if let Err(problem) = run_action(action, &context) {
                 eprintln!("gestos: \"{}\": {problem}.", context.gesture);
@@ -695,13 +709,13 @@ mod tests {
 
     #[test]
     fn leaves_out_only_actions_macos_lacks() {
-        let context = Context { gesture: "Test".to_string(), app: None };
+        let context = Context { gesture: "Test".to_string(), app: None, activated: None };
         assert!(run_action(&ActionType::Gnome("x".to_string()), &context).is_err());
         assert!(run_action(&ActionType::Abort, &context).is_ok());
     }
 
     fn context() -> Context {
-        Context { gesture: "Test".to_string(), app: Some("com.apple.Safari".to_string()) }
+        Context { gesture: "Test".to_string(), app: Some("com.apple.Safari".to_string()), activated: None }
     }
 
     #[test]

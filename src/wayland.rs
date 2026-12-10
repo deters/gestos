@@ -62,6 +62,24 @@ fn ask_focused_app(conn: &zbus::blocking::Connection, shell: &str) -> zbus::Resu
     Ok((!app.is_empty()).then_some(app))
 }
 
+/// The app of the window that was under the pointer where the gesture being run started, from the
+/// GNOME extension, by its desktop file ID, as `FocusedApp` gives the focused one's. `None` when
+/// there was no window there.
+pub fn gesture_app_in_gnome_extension() -> zbus::Result<Option<String>> {
+    let conn = zbus::blocking::Connection::session()?;
+    let reply = conn.call_method(Some(GNOME_SHELL_NAME), GESTOS_EXTENSION_PATH, Some(GESTOS_EXTENSION_INTERFACE), "GestureApp", &())?;
+    let app: String = reply.body().deserialize()?;
+    Ok((!app.is_empty()).then_some(app))
+}
+
+/// Makes the window that was under the pointer where the gesture being run started the active
+/// one, through the GNOME extension. Whether there was one to make active.
+pub fn activate_gesture_window_in_gnome_extension() -> zbus::Result<bool> {
+    let conn = zbus::blocking::Connection::session()?;
+    let reply = conn.call_method(Some(GNOME_SHELL_NAME), GESTOS_EXTENSION_PATH, Some(GESTOS_EXTENSION_INTERFACE), "ActivateGestureWindow", &())?;
+    reply.body().deserialize()
+}
+
 fn focused_app_from(conn: &zbus::blocking::Connection, shell: &str) -> Option<String> {
     ask_focused_app(conn, shell).ok().flatten()
 }

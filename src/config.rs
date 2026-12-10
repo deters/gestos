@@ -6,6 +6,21 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The beginnings of GNOME's shortcut names that act on the window in use, from
+/// `org.gnome.desktop.wm.keybindings` and Mutter's own.
+const GNOME_WINDOW_KEYS: &[&str] = &[
+    "move-to-", "toggle-tiled", "toggle-maximized", "toggle-fullscreen", "toggle-above",
+    "toggle-on-all-workspaces", "toggle-shaded", "maximize", "unmaximize", "minimize", "close",
+    "begin-move", "begin-resize", "raise", "lower", "activate-window-menu", "screenshot-window",
+];
+
+/// The Mac's own actions that act on the window in front.
+const MAC_WINDOW_KEYS: &[&str] = &[
+    "center-window", "left-half", "right-half", "top-half", "bottom-half", "arrange-left-right",
+    "arrange-right-left", "arrange-top-bottom", "arrange-bottom-top", "arrange-left-quarters",
+    "arrange-right-quarters", "arrange-top-quarters", "arrange-bottom-quarters", "previous-size",
+    "next-display",
+];
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ActionType {
     Iconify,
@@ -68,6 +83,35 @@ pub enum ActionType {
 }
 
 impl ActionType {
+    /// Whether the action applies to the active app or its window, like Close Window, a keyboard
+    /// shortcut or typing, so that with "Target App" set to "App Under Pointer" the window under
+    /// the pointer is made active first. Opening an app or changing the volume doesn't, and
+    /// leaves the active window as it is.
+    pub fn acts_on_active_app(&self) -> bool {
+        use ActionType::*;
+        match self {
+            Iconify | Kill | Lower | Raise | Maximize | Restore | ToggleMaximized | ToggleFullscreen
+            | ScreenshotWindow | Keypress(_) | Template(_) | Lookup => true,
+            // A command's variables can be the selected text or the active window's.
+            Execute(command) => command.variables,
+            // Steps before the first app opened go to the active one; those after it, to that app.
+            Keyboard(steps) => steps
+                .iter()
+                .take_while(|step| !matches!(step, crate::key_steps::KeyStep::Open(_)))
+                .any(|step| match step {
+                    crate::key_steps::KeyStep::Press(_)
+                    | crate::key_steps::KeyStep::Type(_)
+                    | crate::key_steps::KeyStep::Copy(_) => true,
+                    crate::key_steps::KeyStep::Run(command) => command.variables,
+                    _ => false,
+                }),
+            // GNOME's shortcuts for the window in use, like "move-to-workspace-left".
+            Gnome(key) => GNOME_WINDOW_KEYS.iter().any(|prefix| key.starts_with(prefix)),
+            Mac(key) => MAC_WINDOW_KEYS.contains(&key.as_str()),
+            _ => false,
+        }
+    }
+
     pub fn from_string(s: &str) -> Option<Self> {
         let s = s.trim();
         let mut parts = s.splitn(2, [' ', '\t']);
@@ -583,6 +627,10 @@ pub struct YamlConfig {
     /// scrolling. It was called `wheel_resize` while it only resized by dragging.
     #[serde(default, alias = "wheel_resize", skip_serializing_if = "std::ops::Not::not")]
     pub middle_button_windows: bool,
+    /// Whether the window under the pointer where a gesture starts becomes active before its
+    /// action runs, so the action applies to it. Only written when it's on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub act_on_window_under_pointer: bool,
     /// Whether a gesture's path is drawn on screen, where Gestos draws it itself. Only written
     /// when it's off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -661,6 +709,9 @@ pub struct Configuration {
     /// Whether the middle button moves the window under the pointer by dragging, and resizes it by
     /// scrolling.
     pub middle_button_windows: bool,
+    /// Whether the window under the pointer where a gesture starts becomes active before its
+    /// action runs, rather than the action applying to the window that was active.
+    pub act_on_window_under_pointer: bool,
     /// Whether a gesture's path is drawn on screen, on X11. GNOME's extension has its own setting.
     pub show_path: bool,
     /// The IDs of the action templates turned off, which aren't offered for new gestures. Gestures
@@ -1074,6 +1125,7 @@ impl Configuration {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -1099,6 +1151,7 @@ impl Configuration {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -1121,6 +1174,7 @@ impl Configuration {
         self.button = parsed.button;
         self.overview_click = parsed.overview_click;
         self.middle_button_windows = parsed.middle_button_windows;
+        self.act_on_window_under_pointer = parsed.act_on_window_under_pointer;
         self.show_path = parsed.show_path.unwrap_or(true);
         self.disabled_templates = parsed.disabled_templates;
         self.action_templates = parsed.action_templates;
@@ -1262,6 +1316,7 @@ impl Configuration {
             button: self.button,
             overview_click: self.overview_click,
             middle_button_windows: self.middle_button_windows,
+            act_on_window_under_pointer: self.act_on_window_under_pointer,
             show_path: (!self.show_path).then_some(false),
             disabled_templates: self.disabled_templates.clone(),
             action_templates: self.action_templates.clone(),
@@ -1331,6 +1386,25 @@ fn slugify(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_actions_on_the_active_app_make_the_window_under_the_pointer_active() {
+        use crate::key_steps::KeyStep;
+        assert!(ActionType::Kill.acts_on_active_app());
+        assert!(ActionType::Keypress("Control+C".into()).acts_on_active_app());
+        assert!(ActionType::Gnome("move-to-workspace-left".into()).acts_on_active_app());
+        assert!(ActionType::Mac("left-half".into()).acts_on_active_app());
+        assert!(!ActionType::VolumeUp.acts_on_active_app());
+        assert!(!ActionType::Gnome("volume-up".into()).acts_on_active_app());
+        assert!(!ActionType::Mac("sleep".into()).acts_on_active_app());
+        assert!(!ActionType::OpenFolder("/tmp".into()).acts_on_active_app());
+        assert!(!ActionType::Execute(ShellCommand::new("ls", false)).acts_on_active_app());
+        assert!(ActionType::Execute(ShellCommand::new("echo $SELECTION", true)).acts_on_active_app());
+        // Keys pressed after opening an app go to that app.
+        let open_then_press = vec![KeyStep::Open("org.gnome.Nautilus".into()), KeyStep::Press("Control+L".into())];
+        assert!(!ActionType::Keyboard(open_then_press).acts_on_active_app());
+        assert!(ActionType::Keyboard(vec![KeyStep::Press("Control+L".into())]).acts_on_active_app());
+    }
 
     struct TempConfig(PathBuf);
 
@@ -1712,6 +1786,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -1734,6 +1809,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -1760,6 +1836,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -1861,6 +1938,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -1976,6 +2054,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -1997,6 +2076,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -2027,6 +2107,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -2053,6 +2134,7 @@ mod tests {
             button: None,
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
@@ -2122,6 +2204,7 @@ mod tests {
             button: Some(2),
             overview_click: false,
             middle_button_windows: false,
+            act_on_window_under_pointer: false,
             show_path: true,
             disabled_templates: Vec::new(),
             action_templates: Default::default(),

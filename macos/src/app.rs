@@ -34,6 +34,8 @@ struct State {
     trusted: bool,
     gestures: Gestures,
     trail: Trail,
+    /// Where the gesture being drawn started, for the window under the pointer there.
+    gesture_start: Option<(f64, f64)>,
     /// Whether the right button is caught, which needs the Accessibility permission.
     tapping: bool,
     /// When macOS switched the tap off lately, and until when it's left off, when macOS keeps
@@ -54,7 +56,7 @@ struct State {
     /// Shows the gestures a drawing is close to, given as JSON, to choose one.
     choose: Option<extern "C" fn(*const std::ffi::c_char)>,
     /// The gestures offered to choose from, and the app they'd run in.
-    choosing: Option<(Vec<crate::config::Gesture>, Option<String>)>,
+    choosing: Option<(Vec<crate::config::Gesture>, Option<String>, Option<Win>)>,
     // Kept so they stay registered while the app runs.
     _keep: Vec<Retained<AnyObject>>,
 }
@@ -382,6 +384,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
             trusted,
             gestures: Gestures::new(),
             trail: Trail::new(mtm),
+            gesture_start: None,
             tapping: false,
             tap_offs: Vec::new(),
             tap_resting_until: None,
@@ -813,6 +816,7 @@ fn on_moving(drawing: Drawing) {
 fn on_drawing(state: &mut State, drawing: Drawing) {
     match drawing {
         Drawing::Started(x, y, on_trackpad) => {
+            state.gesture_start = Some((x, y));
             if state.gestures.show_path() {
                 state.trail.start(mtm(), x, y, on_trackpad);
             }
@@ -828,7 +832,7 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
                 return;
             }
             println!("gestos: Both buttons were pressed: Mission Control.");
-            let context = crate::actions::Context { gesture: "Show Overview".to_string(), app: None };
+            let context = crate::actions::Context { gesture: "Show Overview".to_string(), app: None, activated: None };
             crate::actions::run(vec![crate::config::ActionType::ShowOverview], context);
         }
         Drawing::Finished(points, modifiers) => {
@@ -851,7 +855,19 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
                 }
                 return;
             }
-            let app = front_app();
+            // With "Target App" set to "App Under Pointer", the gesture is for the app of the
+            // window under the pointer where it started, which is made active before an action
+            // that acts on the active app. Otherwise, or with no window there, it's for the app in
+            // front.
+            let start = state.gesture_start.take();
+            let under = start
+                .filter(|_| state.gestures.options().act_on_window_under_pointer)
+                .and_then(|(x, y)| windows::window_under(x, y))
+                .filter(|window| window.ax().is_some());
+            let app = match &under {
+                Some(window) => windows::bundle_id(window.pid()),
+                None => front_app(),
+            };
             // The app came to the front while it was drawn.
             if state.gestures.is_paused(app.as_deref()) {
                 println!("gestos: Not running the gesture, as gestures are disabled in {}.", app.as_deref().unwrap_or(""));
@@ -863,11 +879,11 @@ fn on_drawing(state: &mut State, drawing: Drawing) {
                     println!("gestos: The drawing ({} points) matches no gesture.", points.len());
                     show_notice(state, "questionmark.circle", "Gesture not recognized", false);
                 }
-                1 => run_gesture(state, candidates.remove(0), app),
+                1 => run_gesture(state, candidates.remove(0), app, under),
                 _ => {
                     let names: Vec<&str> = candidates.iter().map(|g| g.name.as_str()).collect();
                     println!("gestos: The drawing is close to {}; asking which.", names.join(", "));
-                    offer_choice(state, candidates, app);
+                    offer_choice(state, candidates, app, under);
                 }
             }
         }
@@ -992,9 +1008,20 @@ fn show_notice(state: &State, symbol: &str, text: &str, failed: bool) {
     }
 }
 
-/// Runs a gesture, and says so.
-fn run_gesture(state: &State, gesture: crate::config::Gesture, app: Option<String>) {
+/// Runs a gesture, and says so. The window it's for, under the pointer, is made active first when
+/// its actions act on the active app.
+fn run_gesture(state: &State, gesture: crate::config::Gesture, app: Option<String>, target: Option<Win>) {
     println!("gestos: \"{}\" in {}.", gesture.name, app.as_deref().unwrap_or("an unknown app"));
+    let mut activated = None;
+    if let Some(element) = target.as_ref().and_then(Win::ax) {
+        if gesture.actions.iter().any(|action| action.acts_on_active_app()) {
+            if element.activate_window() {
+                activated = Some(element.pid());
+            } else {
+                println!("gestos: The window under the pointer couldn't be made active.");
+            }
+        }
+    }
     let options = crate::catalog::options();
     // As its row shows it: its action's own symbol, or its category's.
     let symbol = match (crate::catalog::gesture_category(&gesture, &options), gesture.actions.first()) {
@@ -1003,16 +1030,16 @@ fn run_gesture(state: &State, gesture: crate::config::Gesture, app: Option<Strin
         (None, _) => "hand.draw",
     };
     show_notice(state, symbol, &gesture.name, false);
-    let context = crate::actions::Context { gesture: gesture.name.clone(), app };
+    let context = crate::actions::Context { gesture: gesture.name.clone(), app, activated };
     crate::actions::run(gesture.actions, context);
 }
 
 /// Offers the gestures a drawing is close to, at the pointer, to choose which runs. Without the
 /// window to offer them in, the closest runs.
-fn offer_choice(state: &mut State, candidates: Vec<crate::config::Gesture>, app: Option<String>) {
+fn offer_choice(state: &mut State, candidates: Vec<crate::config::Gesture>, app: Option<String>, target: Option<Win>) {
     let Some(choose) = state.choose else {
         let closest = candidates.into_iter().next().expect("several");
-        return run_gesture(state, closest, app);
+        return run_gesture(state, closest, app, target);
     };
     let options = crate::catalog::options();
     let entries: Vec<serde_json::Value> = candidates
@@ -1025,7 +1052,7 @@ fn offer_choice(state: &mut State, candidates: Vec<crate::config::Gesture>, app:
             })
         })
         .collect();
-    state.choosing = Some((candidates, app));
+    state.choosing = Some((candidates, app, target));
     if let Ok(json) = std::ffi::CString::new(serde_json::Value::Array(entries).to_string()) {
         choose(json.as_ptr());
     }
@@ -1034,9 +1061,9 @@ fn offer_choice(state: &mut State, candidates: Vec<crate::config::Gesture>, app:
 /// Runs the gesture chosen from those offered, by its place among them, or none, if it's negative.
 pub fn chosen(index: i32) {
     with_state(|state| {
-        let Some((mut candidates, app)) = state.choosing.take() else { return };
+        let Some((mut candidates, app, target)) = state.choosing.take() else { return };
         match usize::try_from(index).ok().filter(|index| *index < candidates.len()) {
-            Some(index) => run_gesture(state, candidates.swap_remove(index), app),
+            Some(index) => run_gesture(state, candidates.swap_remove(index), app, target),
             None => println!("gestos: No gesture was chosen."),
         }
     });
