@@ -158,7 +158,10 @@ pub fn parse_shortcut(text: &str) -> Result<Shortcut, String> {
     if combo.modifiers.is_empty() {
         return Err(format!("\"{text}\" needs a modifier, or the key would stop typing"));
     }
-    let modifiers = combo.modifiers.iter().fold(0, |flags, m| flags | m.carbon_flag());
+    let mut modifiers = 0;
+    for modifier in &combo.modifiers {
+        modifiers |= modifier.carbon_flag().ok_or_else(|| format!("\"{text}\" uses Fn, which a tiling shortcut can't use"))?;
+    }
     Ok(Shortcut { key_code: key_code as u32, modifiers })
 }
 

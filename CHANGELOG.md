@@ -18,6 +18,15 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Disable Gestures In" is now in Settings, under "Gestures". On Linux, its row lists the apps' names, and clicking it shows each app with its button to remove it.
 - The switch "Tile Automatically" in Settings is now the option "Automatic Tiling", with the choices "Off" and "Tile Automatically". (GNOME, macOS)
 
+### Removed
+
+- An app's page no longer lists "Common Shortcuts", like "New Tab" and "Show Sidebar", before its menus are read, as many apps don't have them. Its shortcuts are listed once "Read Shortcuts from Menus" has read them. (macOS)
+
+### Fixed
+
+- Gestures made from menu items that use the Fn key, like "Fill" in the Window menu, pressed the keys without Fn, like Control+F. These items now press Fn too, and every app's menus are read again. Gestures made from them before need to be made again. (macOS)
+- Menu items that use Fn with an arrow or an F key, like "Left" in the Window menu, are no longer listed, as Gestos can't press them apart from the same keys without Fn. (macOS)
+
 ## [10.0.0] - 2026-12-06
 
 ### Added

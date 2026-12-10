@@ -570,16 +570,8 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
     if menus.is_none() {
         page.add(None, vec![reads_menus.clone()], false);
     }
-    // Until they're read, the shortcuts many apps have, under a heading of Gestos's own.
-    let common = || crate::menus::Section {
-        title: "Common Shortcuts".to_string(),
-        shortcuts: catalog::COMMON_APP_SHORTCUTS
-            .iter()
-            .map(|(title, keys)| crate::menus::Shortcut { title: title.to_string(), keys: keys.to_string() })
-            .collect(),
-    };
-    let from_menus = menus.is_some();
-    for menu in menus.unwrap_or_else(|| vec![common()]) {
+    // Only the app's own shortcuts, once its menus are read: until then, the page doesn't guess.
+    for menu in menus.unwrap_or_default() {
         let mut rows = Vec::new();
         for shortcut in &menu.shortcuts {
             let its = take_gestures(&mut inside, |g| {
@@ -604,7 +596,7 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
             rows.extend(its.iter().map(|g| Row::gesture(g, options, false)));
         }
         if !rows.is_empty() {
-            page.sections.push(Section { heading: Some(menu.title), rows, apart: false, minor: from_menus });
+            page.sections.push(Section { heading: Some(menu.title), rows, apart: false, minor: true });
         }
     }
     // The action templates for this app, like Finder's for the selected files, first, as on Linux,
@@ -1099,10 +1091,9 @@ mod tests {
         // Reading them comes first until they're read, then with the other things to do.
         let unread = app_page_with("com.apple.Safari", &[], &options, None);
         assert!(unread.sections[0].rows[0].reads_menus);
-        // Until then, the shortcuts many apps have are offered.
-        let common = &unread.sections[1];
-        assert_eq!((common.heading.as_deref(), common.minor), (Some("Common Shortcuts"), false));
-        assert_eq!(common.rows[0].option.as_ref().unwrap().name, "New Tab");
+        // Until then, no shortcuts are offered, as the app may not have them.
+        assert!(unread.sections.iter().all(|section| section.heading.as_deref() != Some("File")));
+        assert!(unread.sections.iter().flat_map(|section| &section.rows).all(|row| row.option.as_ref().is_none_or(|o| o.detail.as_deref() != Some("Super+T"))));
         let read = app_page_with("com.apple.Safari", &[], &options, menus());
         assert!(!read.sections[0].rows[0].reads_menus);
         assert!(read.sections.last().unwrap().rows.iter().any(|row| row.reads_menus));

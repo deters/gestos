@@ -3,7 +3,7 @@
 //! items in it, and in its submenus, that have a shortcut.
 //!
 //! Menus only exist while their app runs, so what was read last is kept for each app, in
-//! `app-shortcuts.json` beside the Mac's settings, and shown while the app isn't running. They're
+//! `menu-shortcuts.json` beside the Mac's settings, and shown while the app isn't running. They're
 //! read again, away from the main thread, when an app comes to the front or its page is shown.
 
 use crate::windows::Element;
@@ -35,10 +35,13 @@ pub struct Section {
 }
 
 fn path() -> PathBuf {
-    crate::settings::path().with_file_name("app-shortcuts.json")
+    crate::settings::path().with_file_name("menu-shortcuts.json")
 }
 
 fn load() -> BTreeMap<String, Vec<Section>> {
+    // What was read before Fn was, whose keys with Fn are wrong, like Control+F for Fill: each
+    // app's menus are read again instead.
+    let _ = std::fs::remove_file(crate::settings::path().with_file_name("app-shortcuts.json"));
     std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
 
@@ -57,7 +60,7 @@ pub fn title_for(app: &str, keys: &str) -> Option<String> {
 }
 
 /// The keys of a shortcut from its item's character, its key's code, or its glyph, with its
-/// modifiers, as macOS's menus give them: no bit set is Command alone.
+/// modifiers, as macOS's menus give them: no bit set is Command alone, and 16 is Fn.
 fn keys(character: &str, code: Option<i64>, glyph: Option<i64>, modifiers: i64) -> Option<String> {
     let (key, shifted) = match character.chars().next() {
         Some(c) => key_of_char(c)?,
@@ -68,6 +71,17 @@ fn keys(character: &str, code: Option<i64>, glyph: Option<i64>, modifiers: i64) 
         },
     };
     let mut parts = Vec::new();
+    // Keys that send Fn's flag by themselves, like the arrows.
+    let fn_flag = crate::keycodes::Modifier::Function.event_flag();
+    let sends_fn = crate::keycodes::key_code(&key).is_some_and(|code| crate::keycodes::key_flags(code) & fn_flag != 0);
+    if modifiers & 16 != 0 {
+        // With those, Fn can't be told apart from the same keys without it, like Control+Left,
+        // which switches Spaces where Fn+Control+Left tiles the window left. Left out.
+        if sends_fn {
+            return None;
+        }
+        parts.push("Fn");
+    }
     if modifiers & 4 != 0 {
         parts.push("Control");
     }
@@ -347,11 +361,15 @@ mod tests {
         assert_eq!(keys("", None, Some(0x17), 0).as_deref(), Some("Super+BackSpace"));
         assert_eq!(keys("", Some(0x7A), None, 8).as_deref(), Some("F1"));
         assert_eq!(keys("", None, None, 0), None);
+        // Fn, as macOS 15's Fill and Enter Full Screen have it.
+        assert_eq!(keys("F", None, None, 16 | 8 | 4).as_deref(), Some("Fn+Control+F"));
+        assert_eq!(keys("F", None, None, 16 | 8).as_deref(), Some("Fn+F"));
+        assert_eq!(keys("\u{F702}", None, None, 16 | 8 | 4), None);
     }
 
     #[test]
     fn every_key_written_is_one_gestos_can_press() {
-        for keys in ["Super+N", "Shift+Super+equal", "Alt+Super+Left", "Super+BackSpace", "F1", "Control+Super+space"] {
+        for keys in ["Super+N", "Shift+Super+equal", "Alt+Super+Left", "Super+BackSpace", "F1", "Control+Super+space", "Fn+Control+F"] {
             assert!(crate::keycodes::parse_combo(keys).is_ok(), "{keys}");
         }
     }

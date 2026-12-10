@@ -79,9 +79,10 @@ pub fn key_name(code: u16) -> Option<String> {
 pub fn label(text: &str) -> Option<String> {
     let combo = parse_combo(text).ok()?;
     let mut label = String::new();
-    for (modifier, symbol) in [(Modifier::Control, '⌃'), (Modifier::Option, '⌥'), (Modifier::Shift, '⇧'), (Modifier::Command, '⌘')] {
+    // Fn first, as macOS's menus show it.
+    for (modifier, symbol) in [(Modifier::Function, "fn "), (Modifier::Control, "⌃"), (Modifier::Option, "⌥"), (Modifier::Shift, "⇧"), (Modifier::Command, "⌘")] {
         if combo.modifiers.contains(&modifier) {
-            label.push(symbol);
+            label.push_str(symbol);
         }
     }
     if let Some(name) = combo.key.and_then(key_name) {
@@ -121,11 +122,16 @@ pub fn label(text: &str) -> Option<String> {
 /// A shortcut typed on the keyboard, as Gestos writes it, like `Control+Alt+T`, from the key's
 /// code and the modifier flags of its event.
 pub fn shortcut_text(code: u16, flags: u64) -> Option<String> {
+    // Fn counts only with keys that don't send its flag by themselves, as arrows and F1 do.
+    let function = flags & Modifier::Function.event_flag() != 0 && key_flags(code) & Modifier::Function.event_flag() == 0;
     let mut parts: Vec<String> = [(Modifier::Control, "Control"), (Modifier::Option, "Alt"), (Modifier::Shift, "Shift"), (Modifier::Command, "Super")]
         .iter()
         .filter(|(modifier, _)| flags & modifier.event_flag() != 0)
         .map(|(_, name)| name.to_string())
         .collect();
+    if function {
+        parts.insert(0, "Fn".to_string());
+    }
     parts.push(key_name(code)?);
     Some(parts.join("+"))
 }
@@ -137,6 +143,9 @@ pub enum Modifier {
     Option,
     Shift,
     Command,
+    /// The Fn key, which macOS's keyboards also mark with a globe, as in macOS 15's shortcuts that
+    /// tile windows, like Fn+Control+F.
+    Function,
 }
 
 pub fn modifier(name: &str) -> Option<Modifier> {
@@ -145,6 +154,7 @@ pub fn modifier(name: &str) -> Option<Modifier> {
         "alt" | "option" | "alt_l" | "alt_r" | "meta" => Some(Modifier::Option),
         "shift" | "shift_l" | "shift_r" => Some(Modifier::Shift),
         "super" | "command" | "cmd" | "super_l" | "super_r" | "win" | "logo" => Some(Modifier::Command),
+        "fn" | "function" | "globe" => Some(Modifier::Function),
         _ => None,
     }
 }
@@ -157,6 +167,7 @@ impl Modifier {
             Modifier::Shift => 0x38,
             Modifier::Option => 0x3A,
             Modifier::Control => 0x3B,
+            Modifier::Function => 0x3F,
         }
     }
 
@@ -167,16 +178,19 @@ impl Modifier {
             Modifier::Control => 1 << 18,
             Modifier::Option => 1 << 19,
             Modifier::Command => 1 << 20,
+            Modifier::Function => 1 << 23,
         }
     }
 
     /// Its flag for Carbon's hotkeys.
-    pub fn carbon_flag(self) -> u32 {
+    /// Its flag for a hotkey macOS watches for, which Fn has none of.
+    pub fn carbon_flag(self) -> Option<u32> {
         match self {
-            Modifier::Command => 0x100,
-            Modifier::Shift => 0x200,
-            Modifier::Option => 0x800,
-            Modifier::Control => 0x1000,
+            Modifier::Command => Some(0x100),
+            Modifier::Shift => Some(0x200),
+            Modifier::Option => Some(0x800),
+            Modifier::Control => Some(0x1000),
+            Modifier::Function => None,
         }
     }
 }
@@ -258,6 +272,7 @@ mod tests {
         assert_eq!(label(&typed).as_deref(), Some("⌃⌥T"));
         assert_eq!(label("Super+Shift+Left").as_deref(), Some("⇧⌘←"));
         assert_eq!(label("Control+Alt+space").as_deref(), Some("⌃⌥Space"));
+        assert_eq!(label("Fn+Control+F").as_deref(), Some("fn ⌃F"));
     }
 
     #[test]

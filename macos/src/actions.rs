@@ -71,13 +71,16 @@ fn post(event: CGEventRef) {
 }
 
 /// Presses keys together, like `Control+Shift+T`: the modifiers down, the key, then the
-/// modifiers up, each with the flags of what's held, so apps see them as typed.
+/// modifiers up, each with the flags of what's held, so apps see them as typed. Fn is only a flag
+/// on the others: pressed on its own, it can show the emoji or start dictation.
 pub fn press(combo_text: &str) -> Result<(), String> {
     let combo = keycodes::parse_combo(combo_text)?;
     let mut flags = 0;
     for modifier in &combo.modifiers {
         flags |= modifier.event_flag();
-        key_event(modifier.key_code(), true, flags);
+        if *modifier != keycodes::Modifier::Function {
+            key_event(modifier.key_code(), true, flags);
+        }
     }
     if let Some(key) = combo.key {
         let flags = flags | keycodes::key_flags(key);
@@ -86,7 +89,9 @@ pub fn press(combo_text: &str) -> Result<(), String> {
     }
     for modifier in combo.modifiers.iter().rev() {
         flags &= !modifier.event_flag();
-        key_event(modifier.key_code(), false, flags);
+        if *modifier != keycodes::Modifier::Function {
+            key_event(modifier.key_code(), false, flags);
+        }
     }
     Ok(())
 }
