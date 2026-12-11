@@ -739,7 +739,7 @@ impl Configuration {
         // Programs are told by their windows' classes and environment, which only Linux has.
         // macOS keeps them in the configuration, unused.
         #[cfg(target_os = "linux")]
-        crate::programs::set_from_config(&self.own_programs, &self.programs_on);
+        crate::programs::set_from_config(&self.own_programs, &self.programs_on, &self.gestures_paused);
     }
 }
 

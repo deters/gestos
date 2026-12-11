@@ -216,21 +216,25 @@ pub struct Listed {
     pub on: bool,
 }
 
-/// The user's own programs, each as its text, and the IDs of those turned on, from their
-/// configuration. Set as it's loaded or saved, as windows are matched where it isn't at hand.
-static FROM_CONFIG: std::sync::RwLock<(Vec<String>, Vec<String>)> = std::sync::RwLock::new((Vec::new(), Vec::new()));
+/// The user's own programs, each as its text, the IDs of those turned on, and the IDs of those
+/// where gestures are disabled, from their configuration. Set as it's loaded or saved, as windows
+/// are matched where it isn't at hand.
+static FROM_CONFIG: std::sync::RwLock<(Vec<String>, Vec<String>, Vec<String>)> =
+    std::sync::RwLock::new((Vec::new(), Vec::new(), Vec::new()));
 
 /// Makes these the user's own programs, and these IDs the ones turned on, from their
-/// configuration.
-pub fn set_from_config(own: &std::collections::BTreeMap<String, String>, on: &[String]) {
+/// configuration. `paused` is the apps where gestures are disabled, as gestures name them: the
+/// programs among them are told apart by their windows too, even while they're off.
+pub fn set_from_config(own: &std::collections::BTreeMap<String, String>, on: &[String], paused: &[String]) {
+    let paused = paused.iter().filter_map(|app| app.strip_prefix(APP_PREFIX)).map(str::to_string).collect();
     if let Ok(mut from_config) = FROM_CONFIG.write() {
-        *from_config = (own.values().cloned().collect(), on.to_vec());
+        *from_config = (own.values().cloned().collect(), on.to_vec(), paused);
     }
 }
 
 /// The programs offered, by name.
 pub fn list() -> Vec<Listed> {
-    let (own, on) = FROM_CONFIG.read().map(|from| from.clone()).unwrap_or_default();
+    let (own, on, _) = FROM_CONFIG.read().map(|from| from.clone()).unwrap_or_default();
     let mut listed = list_from(&own, &on);
     listed.sort_by(|a, b| a.program.name.to_lowercase().cmp(&b.program.name.to_lowercase()));
     listed
@@ -266,21 +270,37 @@ fn list_from(own: &[String], on: &[String]) -> Vec<Listed> {
 
 /// The programs turned on, in the order they're matched in.
 pub fn turned_on() -> Vec<Program> {
-    let (own, on) = FROM_CONFIG.read().map(|from| from.clone()).unwrap_or_default();
+    let (own, on, _) = FROM_CONFIG.read().map(|from| from.clone()).unwrap_or_default();
     list_from(&own, &on).into_iter().filter(|listed| listed.on).map(|listed| listed.program).collect()
+}
+
+/// The programs windows are told apart by, in the order they're matched in: those turned on, and
+/// those where gestures are disabled, so that disabling them works while they're off too.
+fn told_apart() -> Vec<Program> {
+    let (own, on, paused) = FROM_CONFIG.read().map(|from| from.clone()).unwrap_or_default();
+    told_apart_from(&own, &on, &paused)
+}
+
+fn told_apart_from(own: &[String], on: &[String], paused: &[String]) -> Vec<Program> {
+    list_from(own, on)
+        .into_iter()
+        .filter(|listed| listed.on || paused.contains(&listed.program.id))
+        .map(|listed| listed.program)
+        .collect()
 }
 
 /// The program a gesture names among its apps, as `program:<id>`, whether it's on or not.
 pub fn find(app: &str) -> Option<Program> {
     let id = app.strip_prefix(APP_PREFIX)?;
-    let (own, on) = FROM_CONFIG.read().map(|from| from.clone()).unwrap_or_default();
+    let (own, on, _) = FROM_CONFIG.read().map(|from| from.clone()).unwrap_or_default();
     list_from(&own, &on).into_iter().map(|listed| listed.program).find(|program| program.id == id)
 }
 
-/// The program turned on that a window is, as gestures name it, if any. Its process's
-/// environment is only read if a program asks for a variable, and the window says its process.
+/// The program turned on, or with gestures disabled, that a window is, as gestures name it, if
+/// any. Its process's environment is only read if a program asks for a variable, and the window
+/// says its process.
 pub fn matching(window: &WindowIds) -> Option<String> {
-    matching_in(&turned_on(), window, &|variable| {
+    matching_in(&told_apart(), window, &|variable| {
         window.pid.is_some_and(|pid| crate::processes::has_variable(pid, variable))
     })
 }
@@ -380,10 +400,22 @@ windows:
 
     #[test]
     fn a_program_is_found_by_how_gestures_name_it() {
-        set_from_config(&[("my-game".to_string(), MINE.to_string())].into_iter().collect(), &[]);
+        set_from_config(&[("my-game".to_string(), MINE.to_string())].into_iter().collect(), &[], &[]);
         assert_eq!(find("program:my-game").map(|program| program.name).as_deref(), Some("My Game"));
         assert_eq!(find("program:steam-games").map(|program| program.app_id()).as_deref(), Some("program:steam-games"));
         assert_eq!(find("my-game"), None);
         assert!(turned_on().is_empty());
+    }
+
+    #[test]
+    fn programs_where_gestures_are_disabled_are_told_apart_while_they_are_off() {
+        let ids = |programs: Vec<Program>| programs.into_iter().map(|program| program.id).collect::<Vec<_>>();
+        assert!(told_apart_from(&[], &[], &[]).is_empty());
+        assert_eq!(ids(told_apart_from(&[], &[], &["steam-games".to_string()])), ["steam-games"]);
+        assert_eq!(
+            ids(told_apart_from(&[MINE.to_string()], &["my-game".to_string()], &["windows-programs".to_string()])),
+            ["my-game", "windows-programs"]
+        );
+        assert!(told_apart_from(&[], &[], &["no-such-program".to_string()]).is_empty());
     }
 }

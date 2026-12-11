@@ -805,8 +805,9 @@ fn import_action_template(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window
 }
 
 /// The apps Gestos tells by their windows, which users see as apps like any other, each with a
-/// switch to list it with the apps or not, and a way to save it to a file. Imported ones are the
-/// user's own, and can be removed; one with the ID of one that came with Gestos takes its place.
+/// switch to list it with the apps or not, one to disable gestures in it, and a way to save it to
+/// a file. Imported ones are the user's own, and can be removed; one with the ID of one that came
+/// with Gestos takes its place.
 pub fn programs_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("Custom Apps")
@@ -814,13 +815,13 @@ pub fn programs_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> 
         .build();
     let group = adw::PreferencesGroup::builder()
         .title("Custom Apps")
-        .description("Apps that Gestos recognizes by their windows, such as games, so you can pause gestures in them or make gestures for them. Those you turn on are listed with your other apps.")
+        .description("Apps that Gestos recognizes by their windows, such as games, so you can disable gestures in them or make gestures for them. Those you turn on are listed with your other apps.")
         .build();
     let import = gtk::Button::with_mnemonic("_Import…");
     import.set_valign(gtk::Align::Center);
     group.set_header_suffix(Some(&import));
     page.add(&group);
-    let rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
+    let rows: Rc<RefCell<Vec<adw::ExpanderRow>>> = Rc::default();
     let fill: Rc<dyn Fn()> = {
         let state_rc = Rc::downgrade(state_rc);
         let group = group.clone();
@@ -857,15 +858,16 @@ pub fn programs_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> 
 }
 
 /// Its row: its name and description, a button to export it, one to remove it if it's the user's
-/// own, and a switch to list it with the apps or not.
+/// own, and a switch to list it with the apps or not. Under it, a switch to disable gestures in
+/// it, shown from the start while they are.
 fn program_row(
     state_rc: &Rc<RefCell<AppState>>,
     dialog: &gtk::Window,
     listed: &gestos::programs::Listed,
     refill: Option<Rc<dyn Fn()>>,
-) -> adw::ActionRow {
+) -> adw::ExpanderRow {
     let program = &listed.program;
-    let row = adw::ActionRow::builder()
+    let row = adw::ExpanderRow::builder()
         .title(glib::markup_escape_text(&program.name).as_str())
         .subtitle(glib::markup_escape_text(&program.description).as_str())
         .build();
@@ -904,7 +906,9 @@ fn program_row(
         });
         show_until_answered(chooser);
     });
-    row.add_suffix(&export);
+    // Before libadwaita 1.4, an expander row's widgets at its end are its actions.
+    #[allow(deprecated)]
+    row.add_action(&export);
 
     if listed.own {
         let remove = gtk::Button::from_icon_name("user-trash-symbolic");
@@ -925,9 +929,11 @@ fn program_row(
                 (id.clone(), state_remove.clone(), dialog_remove.clone(), refill.clone());
             show_confirm_dialog(&dialog_remove, &format!("Remove \u{201c}{name}\u{201d}?"), message, "Remove", true, move || {
                 let Some(state_rc) = state_remove.upgrade() else { return };
-                if change_programs(&state_rc, &parent, |own, on| {
+                let app = format!("{}{id}", gestos::programs::APP_PREFIX);
+                if change_programs(&state_rc, &parent, |own, on, paused| {
                     own.remove(&id);
                     on.retain(|on| *on != id);
+                    paused.retain(|paused| *paused != app);
                 }) {
                     if let Some(refill) = &refill {
                         refill();
@@ -935,7 +941,8 @@ fn program_row(
                 }
             });
         });
-        row.add_suffix(&remove);
+        #[allow(deprecated)]
+        row.add_action(&remove);
     }
 
     let switch = settings_switch(&program.name);
@@ -945,7 +952,7 @@ fn program_row(
     let parent = dialog.clone();
     switch.connect_state_set(move |_, on| {
         let Some(state_rc) = state_switch.upgrade() else { return glib::Propagation::Proceed };
-        let changed = change_programs(&state_rc, &parent, |_, turned_on| {
+        let changed = change_programs(&state_rc, &parent, |_, turned_on, _| {
             turned_on.retain(|turned| *turned != id);
             if on {
                 turned_on.push(id.clone());
@@ -957,24 +964,54 @@ fn program_row(
             glib::Propagation::Stop
         }
     });
-    row.add_suffix(&switch);
-    row.set_activatable_widget(Some(&switch));
+    #[allow(deprecated)]
+    row.add_action(&switch);
+
+    let app = program.app_id();
+    let paused = state_rc.borrow().config.gestures_paused.contains(&app);
+    let paused_row = adw::ActionRow::builder()
+        .title("Disable Gestures")
+        .subtitle("Gestures do not run while this app is in use.")
+        .build();
+    let paused_switch = settings_switch("Disable Gestures");
+    paused_switch.set_active(paused);
+    let state_paused = Rc::downgrade(state_rc);
+    paused_switch.connect_state_set(move |_, paused| {
+        let Some(state_rc) = state_paused.upgrade() else { return glib::Propagation::Proceed };
+        crate::ui::main_window::set_gestures_paused(&state_rc, &app, paused);
+        // If it couldn't be saved, it's said why, and the switch stays as it was.
+        let saved = state_rc.try_borrow().map_or(true, |state| state.config.gestures_paused.contains(&app) == paused);
+        if saved {
+            glib::Propagation::Proceed
+        } else {
+            glib::Propagation::Stop
+        }
+    });
+    paused_row.add_suffix(&paused_switch);
+    paused_row.set_activatable_widget(Some(&paused_switch));
+    row.add_row(&paused_row);
+    row.set_expanded(paused);
     row
 }
 
-/// Changes the user's own apps told by their windows, or which are on, in their configuration,
-/// and has the daemon and the list of apps follow. Whether it was saved; if not, it's said why, and nothing changed.
+/// Changes the user's own apps told by their windows, which are on, or the apps where gestures are
+/// disabled, in their configuration, and has the daemon and the list of apps follow. Whether it
+/// was saved; if not, it's said why, and nothing changed.
 fn change_programs(
     state_rc: &Rc<RefCell<AppState>>,
     parent: &gtk::Window,
-    change: impl FnOnce(&mut std::collections::BTreeMap<String, String>, &mut Vec<String>),
+    change: impl FnOnce(&mut std::collections::BTreeMap<String, String>, &mut Vec<String>, &mut Vec<String>),
 ) -> bool {
     let mut state = state_rc.borrow_mut();
-    let before = (state.config.own_programs.clone(), state.config.programs_on.clone());
+    let before = (
+        state.config.own_programs.clone(),
+        state.config.programs_on.clone(),
+        state.config.gestures_paused.clone(),
+    );
     let config = &mut state.config;
-    change(&mut config.own_programs, &mut config.programs_on);
+    change(&mut config.own_programs, &mut config.programs_on, &mut config.gestures_paused);
     if let Err(e) = state.config.save_to_file() {
-        (state.config.own_programs, state.config.programs_on) = before;
+        (state.config.own_programs, state.config.programs_on, state.config.gestures_paused) = before;
         drop(state);
         show_error_dialog(parent, &format!("Couldn't save your apps: {e}"));
         return false;
@@ -1017,7 +1054,7 @@ fn import_program(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window, refill
         let replaces = state_rc.borrow().config.own_programs.contains_key(&program.id);
         let (parent_import, refill, id) = (parent.clone(), Rc::clone(&refill), program.id.clone());
         let import = move || {
-            if change_programs(&state_rc, &parent_import, |own, on| {
+            if change_programs(&state_rc, &parent_import, |own, on, _| {
                 own.insert(id.clone(), text);
                 if !on.contains(&id) {
                     on.push(id);

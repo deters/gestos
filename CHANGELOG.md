@@ -14,6 +14,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New category "Open Folder": a gesture can open a folder, such as Downloads or one you choose.
 - New option "Never Minimize" in Settings: tiling does not minimize the windows of the apps in this list. (GNOME, macOS)
 - New button "Open in Script Editor" for AppleScript steps. (macOS)
+- New option "Disable Gestures" for each app on the page "Custom Apps": gestures do not run while this app is in use. (GNOME, KDE, Sway, Hyprland, X11)
 
 ### Changed
 
@@ -32,6 +33,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tiled windows now move next to a snapped window when it moves to the other side. (macOS)
 - AppleScript steps can control other apps again. (macOS)
 - Shortcuts that use the Fn key, such as "Fill", now press Fn. Make gestures for them again. (macOS)
+- Gestures still ran in an app from "Custom Apps" that was turned off, even when it was in the list "Disable Gestures In". (GNOME, KDE, Sway, Hyprland, X11)
 
 ## [10.0.0] - 2026-12-06
 
