@@ -267,8 +267,18 @@ class WindowActions {
             (_display, window) => this._onGrabEnd(window));
         this._workAreasId = global.display.connect('workareas-changed',
             () => this._onWorkAreasChanged());
-        // Gestos's Preferences change the gap too, and windows follow it right away.
-        this._gapId = settings.connect('changed::window-gap', () => this._onWorkAreasChanged());
+        // Gestos's Preferences change the gap too, and windows follow it right away. Both settings
+        // are read here once, not every time windows are laid out, which is every frame of a drag.
+        // GSettings only says a key changed once it's read after connecting.
+        this._gapId = settings.connect('changed::window-gap', () => {
+            this._gap = settings.get_int('window-gap');
+            this._onWorkAreasChanged();
+        });
+        this._gap = settings.get_int('window-gap');
+        this._neverMinimizedId = settings.connect('changed::never-minimized-apps', () => {
+            this._neverMinimizedApps = new Set(settings.get_strv('never-minimized-apps'));
+        });
+        this._neverMinimizedApps = new Set(settings.get_strv('never-minimized-apps'));
         // Gestos's Preferences can tile every workspace, as they come, without tiling each one.
         this._autoId = settings.connect('changed::tile-automatically', () => this._onAutoChanged());
         // The Shell says when the session is about to end once the user confirms it.
@@ -304,8 +314,10 @@ class WindowActions {
         this._activeWorkspaceId = global.workspace_manager.connect('active-workspace-changed',
             () => this._onActiveWorkspaceChanged());
         // Dragging with the middle button held moves the window under the pointer, and scrolling
-        // resizes it, as the daemon reports.
+        // resizes it, as the daemon reports. It reports moves more often than frames are drawn, so
+        // the window is moved once a frame, to where the pointer is then.
         this._middle = null;
+        this._middleMoveId = 0;
         const middleHandlers = {
             MiddleDragStarted: () => this._onMiddleDragStarted(),
             MiddleDragMoved: () => this._onMiddleDragMoved(),
@@ -345,6 +357,7 @@ class WindowActions {
         global.display.disconnect(this._grabEndId);
         global.display.disconnect(this._workAreasId);
         this._settings.disconnect(this._gapId);
+        this._settings.disconnect(this._neverMinimizedId);
         this._settings.disconnect(this._autoId);
         Gio.DBus.session.signal_unsubscribe(this._endSessionId);
         for (const id of this._middleIds)
@@ -1192,7 +1205,7 @@ class WindowActions {
     // come back where there's room again. Those come after the others, so they only take room no
     // other window needs.
     _layout(tiling, dragged = null) {
-        const gap = this._settings.get_int('window-gap');
+        const gap = this._gap;
         const parked = dragged ? []
             : [...tiling.parked.keys()].filter(window => window.get_workspace() === tiling.workspace);
         // One snapped while it's still tiled isn't resized or minimized, and keeps its side.
@@ -1319,9 +1332,11 @@ class WindowActions {
     // can't be resized at all keeps its size.
     // The windows of a group whose apps are never minimized for room, by their index.
     _neverMinimized(group) {
-        const apps = this._settings.get_strv('never-minimized-apps');
+        const apps = this._neverMinimizedApps;
+        if (apps.size === 0)
+            return new Set();
         return new Set(group.flatMap((window, i) =>
-            apps.includes(appIdOf(window)?.replace(/\.desktop$/, '')) ? [i] : []));
+            apps.has(appIdOf(window)?.replace(/\.desktop$/, '')) ? [i] : []));
     }
 
     _minimumsOf(tiling, group, area) {
@@ -1819,6 +1834,16 @@ class WindowActions {
     }
 
     _onMiddleDragMoved() {
+        if (this._middleMoveId)
+            return;
+        this._middleMoveId = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._middleMoveId = 0;
+            this._moveMiddle();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _moveMiddle() {
         const middle = this._middle;
         if (!middle?.hold || !middle.window.get_compositor_private())
             return;
@@ -1850,6 +1875,13 @@ class WindowActions {
     }
 
     _onMiddleReleased() {
+        // A move still waiting for the next frame happens first, so the window ends where the
+        // pointer was let go.
+        if (this._middleMoveId) {
+            global.compositor.get_laters().remove(this._middleMoveId);
+            this._middleMoveId = 0;
+            this._moveMiddle();
+        }
         const middle = this._middle;
         this._middle = null;
         if (!middle?.window)
