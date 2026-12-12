@@ -33,6 +33,12 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - AppleScript steps can control other apps again. (macOS)
 - Shortcuts that use the Fn key, such as "Fill", now press Fn. Make gestures for them again. (macOS)
 
+### Security
+
+- Before you import gestures, the confirmation now also shows the AppleScripts that they run. (macOS)
+- Other programs can no longer load their code into Gestos to use its permissions, such as Accessibility. (macOS)
+- The debugging information no longer includes the text that commands print. (macOS)
+
 ## [10.0.0] - 2026-12-06
 
 ### Added

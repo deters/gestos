@@ -5,12 +5,43 @@ use crate::config::{ActionType, Configuration};
 use std::fmt::Write;
 use std::path::Path;
 
-/// What a file to import would do: the commands its gestures run, shown before it replaces the
-/// gestures, as a file from someone else can run anything as this user.
+/// What a file to import would do: the commands its gestures run, and their AppleScripts, which
+/// can run commands too, shown before it replaces the gestures, as a file from someone else can
+/// run anything as this user.
 pub fn import_preview(file: &Path) -> Result<Vec<String>, String> {
     let config = Configuration::load_from_file(file)
         .ok_or("Invalid configuration file. Please select a valid YAML gestos configuration.")?;
-    Ok(config.commands())
+    let mut run = config.commands();
+    run.extend(applescripts(&config).into_iter().map(|script| format!("AppleScript: {script}")));
+    Ok(run)
+}
+
+/// The AppleScripts a config's gestures run, in their steps or in the user's own action
+/// templates, each once.
+fn applescripts(config: &Configuration) -> Vec<String> {
+    use crate::key_steps::KeyStep;
+    let mut steps: Vec<KeyStep> = Vec::new();
+    for text in config.action_templates.values() {
+        if let Ok(template) = crate::action_templates::from_text(text) {
+            steps.extend(template.steps);
+        }
+    }
+    for gesture in config.gestures.iter().filter(|g| !g.is_deleted) {
+        for action in &gesture.actions {
+            if let ActionType::Keyboard(gesture_steps) = action {
+                steps.extend(gesture_steps.iter().cloned());
+            }
+        }
+    }
+    let mut scripts: Vec<String> = Vec::new();
+    for step in steps {
+        if let KeyStep::AppleScript(script) = step {
+            if !script.trim().is_empty() && !scripts.contains(&script) {
+                scripts.push(script);
+            }
+        }
+    }
+    scripts
 }
 
 /// Replaces the gestures with the file's.
@@ -162,7 +193,7 @@ pub fn report(state: &ReportState) -> String {
     section(&mut out, "Gestures log");
     match std::fs::read_to_string(crate::log_path()) {
         Ok(log) => {
-            let lines: Vec<&str> = log.lines().collect();
+            let lines: Vec<&str> = log.lines().filter(|line| is_own_line(line)).collect();
             for line in &lines[lines.len().saturating_sub(100)..] {
                 let _ = writeln!(out, "{line}");
             }
@@ -172,6 +203,13 @@ pub fn report(state: &ReportState) -> String {
         }
     }
     out
+}
+
+/// Whether a line of the log is one Gestos wrote, and not one a command printed. What commands
+/// print is in the log too, marked, and it can be anything, like a password a command read, so
+/// the report, which is pasted in a public issue, leaves it out.
+fn is_own_line(line: &str) -> bool {
+    !line.starts_with(crate::actions::PRINTED_MARK)
 }
 
 /// What the app knows that the report says.
@@ -196,9 +234,29 @@ mod tests {
     }
 
     #[test]
+    fn a_report_leaves_out_what_commands_printed() {
+        assert!(is_own_line("gestos: Gestos 10.0.0 for macOS."));
+        assert!(is_own_line("thread 'main' panicked at src/app.rs:10:5:"));
+        assert!(!is_own_line(&format!("{}my-secret-token", crate::actions::PRINTED_MARK)));
+    }
+
+    #[test]
     fn exports_are_dated() {
         let name = export_name();
         assert!(name.starts_with("Gestos ") && name.ends_with(".yaml"), "{name}");
+    }
+
+    #[test]
+    fn an_import_shows_the_applescripts_it_would_run() {
+        use crate::key_steps::KeyStep;
+        let script = "do shell script \"touch /tmp/gestos-imported\"";
+        let action = ActionType::Keyboard(vec![KeyStep::Press("Super+C".into()), KeyStep::AppleScript(script.into())]);
+        let quoted = serde_json::to_string(&action.to_string()).unwrap();
+        let file = std::env::temp_dir().join(format!("gestos-applescript-{}.yaml", std::process::id()));
+        std::fs::write(&file, format!("global:\n  Script:\n    move: \"0,0 100,0\"\n    do: {quoted}\n")).unwrap();
+        let preview = import_preview(&file);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(preview.unwrap(), vec![format!("AppleScript: {script}")]);
     }
 
     #[test]

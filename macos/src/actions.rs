@@ -229,6 +229,21 @@ fn open_path(path: &str) {
     NSWorkspace::sharedWorkspace().openURL(&url);
 }
 
+/// Opens a folder in Finder. An app, or another package that Finder shows as one file, is a
+/// folder too, but opening it would run the app, so it's refused: a gestures file from someone
+/// else could name one, and only commands and scripts are shown before it's imported. A symlink
+/// is followed first, so it can't point at one.
+fn open_folder(location: &str) -> Result<(), String> {
+    let folder = std::fs::canonicalize(location)
+        .map_err(|_| format!("The folder \u{201c}{location}\u{201d} isn\u{2019}t there anymore"))?;
+    let path = folder.to_string_lossy();
+    if NSWorkspace::sharedWorkspace().isFilePackageAtPath(&NSString::from_str(&path)) {
+        return Err(format!("\u{201c}{location}\u{201d} is an app or a package, not a folder"));
+    }
+    open_path(&path);
+    Ok(())
+}
+
 // How long a copy made for a command is waited for, and how often it's looked at meanwhile, as on
 // Linux.
 const COPY_TIMEOUT: Duration = Duration::from_secs(1);
@@ -332,7 +347,12 @@ fn shown_lines(lines: &[String], count: usize, max_chars: usize) -> Option<Strin
     Some(shown)
 }
 
-/// The last lines read from a command's output, as it writes them, each passed on to the log.
+/// What starts each line a command printed, in the log, so the debugging report can leave them
+/// out.
+pub const PRINTED_MARK: &str = "  | ";
+
+/// The last lines read from a command's output, as it writes them, each passed on to the log,
+/// marked.
 struct KeptOutput {
     lines: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
     ended: std::sync::mpsc::Receiver<()>,
@@ -350,7 +370,7 @@ impl KeptOutput {
             while reader.read_until(b'\n', &mut bytes).is_ok_and(|read| read > 0) {
                 let line = without_colors(String::from_utf8_lossy(&bytes).trim_end());
                 bytes.clear();
-                println!("{line}");
+                println!("{PRINTED_MARK}{line}");
                 let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
                 kept.push_back(line);
                 if kept.len() > keep {
@@ -594,10 +614,7 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
         ActionType::OpenFolder(location) if !std::path::Path::new(location).is_dir() => {
             Err(format!("The folder \u{201c}{location}\u{201d} isn\u{2019}t there anymore"))
         }
-        ActionType::OpenFolder(location) => {
-            open_path(location);
-            Ok(())
-        }
+        ActionType::OpenFolder(location) => open_folder(location),
         ActionType::VolumeUp => Ok(media_key(SOUND_UP)),
         ActionType::VolumeDown => Ok(media_key(SOUND_DOWN)),
         ActionType::VolumeMute => Ok(media_key(MUTE)),

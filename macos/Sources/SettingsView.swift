@@ -412,8 +412,9 @@ enum Confirmation {
         switch self {
         case .importFile(_, let commands):
             var message = "Are you sure you want to import this configuration? This will overwrite your existing gestures."
+                + " Import only files from people you trust: gestures can also open apps and press keys in them."
             guard !commands.isEmpty else { return message }
-            message += "\n\nIts gestures run these commands:\n"
+            message += "\n\nIts gestures run these commands and AppleScripts:\n"
             for command in commands.prefix(10) {
                 message += "\n" + (command.count > 200 ? String(command.prefix(200)) + "…" : command)
             }
