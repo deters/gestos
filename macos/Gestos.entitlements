@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- What Gestos may still do under the hardened runtime, which sign-app.sh signs it with. The
+     hardened runtime keeps other programs from loading their code into Gestos to use its
+     permissions, like Accessibility. -->
+<plist version="1.0">
+<dict>
+	<!-- AppleScript steps tell other apps what to do. macOS still asks the user first. -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+	<!-- Tiling works out where windows go with JavaScriptCore, in Gestos itself, which needs
+	     this on Apple silicon. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

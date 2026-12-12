@@ -41,6 +41,9 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A gesture no longer runs when Gestos cannot check in time whether the screen is locked. (Linux)
 - Other programs can no longer use Gestos to see which app is in use, open apps, close windows, or show the question that asks which gesture you meant. (GNOME)
 - Messages about gestures, such as the output of a command, and the path of a gesture no longer show over the lock screen. (GNOME)
+- Before you import gestures, the confirmation now also shows the AppleScripts that they run. (macOS)
+- Other programs can no longer load their code into Gestos to use its permissions, such as Accessibility. (macOS)
+- The debugging information no longer includes the text that commands print. (macOS)
 
 ## [10.0.0] - 2026-12-06
 
