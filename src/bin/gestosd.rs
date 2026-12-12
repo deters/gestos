@@ -728,14 +728,25 @@ fn update_standing_aside() {
     }
 }
 
-/// Bounded by a timeout, so a hung bus can't hold up the daemon.
+/// Connects to the system bus ahead of the first gesture, so that its check of the lock screen
+/// doesn't wait for the connection.
+#[cfg(target_os = "linux")]
+fn connect_for_lock_checks() {
+    std::thread::spawn(|| {
+        let _ = gestos::bus::system();
+    });
+}
+
+/// Bounded by a timeout, so a hung bus can't hold up the daemon. A desktop that can't say is
+/// taken as unlocked, but no answer in time is taken as locked: the screen may be locked, and
+/// running the gesture then would let someone at it run commands.
 #[cfg(target_os = "linux")]
 fn screen_is_locked() -> bool {
     ask_if_screen_is_locked()()
 }
 
 /// Asks whether the screen is locked, and gives what waits for the answer, so that other questions
-/// can be asked meanwhile.
+/// can be asked meanwhile. No answer in time counts as locked, as in `screen_is_locked`.
 #[cfg(target_os = "linux")]
 fn ask_if_screen_is_locked() -> impl FnOnce() -> bool {
     let (done, finished) = std::sync::mpsc::channel();
@@ -744,7 +755,12 @@ fn ask_if_screen_is_locked() -> impl FnOnce() -> bool {
             .is_ok_and(|conn| session_is_locked(&conn, LOGIND_NAME).unwrap_or(false));
         let _ = done.send(locked);
     });
-    move || finished.recv_timeout(LOCK_CHECK_TIMEOUT).unwrap_or(false)
+    move || {
+        finished.recv_timeout(LOCK_CHECK_TIMEOUT).unwrap_or_else(|_| {
+            println!("Couldn't tell in time whether the screen is locked.");
+            true
+        })
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1209,6 +1225,7 @@ fn run_grabber(
     wayland_ctx: gestos::wayland::WaylandContext,
 ) -> Result<(), std::io::Error> {
     SHOW_PATH.store(config.show_path, Ordering::Relaxed);
+    connect_for_lock_checks();
     let signals = spawn_signal_thread();
     let failures = std::sync::Mutex::new(signals.clone());
     gestos::wayland::report_failures_to(move |reason| {

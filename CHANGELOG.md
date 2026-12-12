@@ -33,6 +33,13 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - AppleScript steps can control other apps again. (macOS)
 - Shortcuts that use the Fn key, such as "Fill", now press Fn. Make gestures for them again. (macOS)
 
+### Security
+
+- "Look Up Selection" no longer opens a mail for selected text that has "?" after the address, because some mail apps then attach files that the text names. (Linux)
+- Gestos no longer copies the gestures of a file "gestos.yaml" from the folder where it starts. These gestures can run commands. (Linux)
+- A new configuration file can only be read by you, because its commands can contain passwords.
+- A gesture no longer runs when Gestos cannot check in time whether the screen is locked. (Linux)
+
 ## [10.0.0] - 2026-12-06
 
 ### Added

@@ -81,10 +81,14 @@ fn web_address(text: &str) -> Option<String> {
     (labels_ok && WEB_ENDINGS.contains(&ending)).then(|| format!("https://{text}"))
 }
 
+/// An address alone. A `mailto:` link can also fill in the subject, the text or, in some mail
+/// apps, files to attach after a `?`, so text that has one isn't written to: selected text from a
+/// web page must not choose what the mail sends.
 fn is_email(text: &str) -> bool {
     let Some((name, domain)) = text.split_once('@') else { return false };
     !name.is_empty()
         && !text.contains(char::is_whitespace)
+        && !text.contains(['?', '#', '&'])
         && !domain.contains('@')
         && domain.split('.').count() >= 2
         && domain.split('.').all(|label| !label.is_empty())
@@ -292,6 +296,10 @@ mod tests {
     fn an_email_address_is_written_to() {
         assert_eq!(look_up("me@example.com"), Some(Lookup::Email("me@example.com".into())));
         assert!(matches!(look_up("me@localhost"), Some(Lookup::Search(_))));
+        // What else a mail link can fill in is searched for, never put in a mail.
+        for text in ["me@example.com?attach=/home/me/.ssh/id_rsa", "me@example.com?body=hi", "me@example.com#x", "me@example.com&cc=a@b.com"] {
+            assert!(matches!(look_up(text), Some(Lookup::Search(_))), "{text}");
+        }
     }
 
     #[test]
