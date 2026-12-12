@@ -476,7 +476,7 @@ fn toggle_middle_button_windows() {
         "Middle button doesn't control windows"
     };
     gestos::wayland::action_result(text.to_string(), "input-mouse-symbolic");
-    let reloaded = zbus::blocking::Connection::session().and_then(|conn| {
+    let reloaded = gestos::bus::session().and_then(|conn| {
         let name = gestos::config::get_dbus_name();
         conn.call_method(Some(name), DBUS_PATH, Some(DBUS_INTERFACE), "Reload", &()).map(|_| ())
     });
@@ -713,16 +713,20 @@ fn update_standing_aside() {
 /// Bounded by a timeout, so a hung bus can't hold up the daemon.
 #[cfg(target_os = "linux")]
 fn screen_is_locked() -> bool {
-    static SYSTEM_BUS: OnceLock<Option<zbus::blocking::Connection>> = OnceLock::new();
+    ask_if_screen_is_locked()()
+}
+
+/// Asks whether the screen is locked, and gives what waits for the answer, so that other questions
+/// can be asked meanwhile.
+#[cfg(target_os = "linux")]
+fn ask_if_screen_is_locked() -> impl FnOnce() -> bool {
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let conn = SYSTEM_BUS.get_or_init(|| zbus::blocking::Connection::system().ok());
-        let locked = conn
-            .as_ref()
-            .is_some_and(|conn| session_is_locked(conn, LOGIND_NAME).unwrap_or(false));
+        let locked = gestos::bus::system()
+            .is_ok_and(|conn| session_is_locked(&conn, LOGIND_NAME).unwrap_or(false));
         let _ = done.send(locked);
     });
-    finished.recv_timeout(LOCK_CHECK_TIMEOUT).unwrap_or(false)
+    move || finished.recv_timeout(LOCK_CHECK_TIMEOUT).unwrap_or(false)
 }
 
 #[cfg(target_os = "linux")]
@@ -735,11 +739,9 @@ fn dispatch_gesture(
     wayland_ctx: &WaylandContext,
 ) {
     // A gesture can run commands and press keys, which nobody at a locked screen should be able
-    // to do with this user's rights.
-    if screen_is_locked() {
-        println!("Ignoring a gesture because the screen is locked.");
-        return;
-    }
+    // to do with this user's rights. The app in use is looked up while the answer comes, and
+    // nothing is done with it before.
+    let locked = ask_if_screen_is_locked();
 
     // With "Target App" set to "App Under Pointer", the gesture is for the app of the window under
     // the pointer where it started, as the GNOME extension saw it.
@@ -748,6 +750,10 @@ fn dispatch_gesture(
         Some(Ok(app)) => (app.map(gestos::active_app::gnome_app), false),
         _ => focused_app(config, wayland_ctx),
     };
+    if locked() {
+        println!("Ignoring a gesture because the screen is locked.");
+        return;
+    }
     if let Some(app) = &app {
         println!("App in use: {app}");
         // Where the desktop says when the app in use changes, the button doesn't draw there at all.

@@ -66,7 +66,7 @@ fn localed_layout(layouts: &str, variants: &str, options: &str) -> Option<Layout
 
 /// The layout set for the whole system, asked of systemd-localed.
 fn system_layout() -> Option<LayoutName> {
-    let conn = zbus::blocking::Connection::system().ok()?;
+    let conn = crate::bus::system().ok()?;
     let locale = zbus::blocking::Proxy::new(
         &conn,
         "org.freedesktop.locale1",

@@ -46,7 +46,7 @@ fn call_extension(conn: &zbus::blocking::Connection, shell: &str, method: &str) 
 /// The app with focus, or None with none, as on the desktop. An error if the extension can't be
 /// asked, as when it's off, or out of date.
 pub fn focused_app_in_gnome_extension() -> zbus::Result<Option<String>> {
-    let conn = zbus::blocking::Connection::session()?;
+    let conn = crate::bus::session()?;
     ask_focused_app(&conn, GNOME_SHELL_NAME)
 }
 
@@ -66,7 +66,7 @@ fn ask_focused_app(conn: &zbus::blocking::Connection, shell: &str) -> zbus::Resu
 /// GNOME extension, by its desktop file ID, as `FocusedApp` gives the focused one's. `None` when
 /// there was no window there.
 pub fn gesture_app_in_gnome_extension() -> zbus::Result<Option<String>> {
-    let conn = zbus::blocking::Connection::session()?;
+    let conn = crate::bus::session()?;
     let reply = conn.call_method(Some(GNOME_SHELL_NAME), GESTOS_EXTENSION_PATH, Some(GESTOS_EXTENSION_INTERFACE), "GestureApp", &())?;
     let app: String = reply.body().deserialize()?;
     Ok((!app.is_empty()).then_some(app))
@@ -75,7 +75,7 @@ pub fn gesture_app_in_gnome_extension() -> zbus::Result<Option<String>> {
 /// Makes the window that was under the pointer where the gesture being run started the active
 /// one, through the GNOME extension. Whether there was one to make active.
 pub fn activate_gesture_window_in_gnome_extension() -> zbus::Result<bool> {
-    let conn = zbus::blocking::Connection::session()?;
+    let conn = crate::bus::session()?;
     let reply = conn.call_method(Some(GNOME_SHELL_NAME), GESTOS_EXTENSION_PATH, Some(GESTOS_EXTENSION_INTERFACE), "ActivateGestureWindow", &())?;
     reply.body().deserialize()
 }
@@ -104,7 +104,7 @@ const OPEN_APP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// get it, a notification says the rest didn't run. Elsewhere it's started, and given a moment.
 pub fn open_app_for_steps(app: &str, is_gnome: bool) -> bool {
     if is_gnome {
-        if let Ok(conn) = zbus::blocking::Connection::session() {
+        if let Ok(conn) = crate::bus::session() {
             if let Ok(found) = open_app_in(&conn, GNOME_SHELL_NAME, app) {
                 if !found {
                     let name = crate::key_steps::app_name(app);
@@ -166,7 +166,7 @@ fn wait_for_focus(
 /// pointer. `None` means the user cancelled. An error means the extension can't ask, such as when
 /// it isn't running, or is a version from before it could.
 pub fn choose_in_gnome_extension(entries: &[ChooserEntry]) -> zbus::Result<Option<usize>> {
-    let conn = zbus::blocking::Connection::session()?;
+    let conn = crate::bus::session()?;
     choose_in_extension(&conn, GNOME_SHELL_NAME, entries)
 }
 
@@ -509,7 +509,7 @@ fn extension_needed_body(conn: &zbus::blocking::Connection, shell: &str) -> &'st
 /// thread, so that a busy Shell can't hold up the next gesture.
 pub fn tell_gesture_needs_extension() {
     std::thread::spawn(|| {
-        let Ok(conn) = zbus::blocking::Connection::session() else { return };
+        let Ok(conn) = crate::bus::session() else { return };
         let body = extension_needed_body(&conn, GNOME_SHELL_NAME);
         let summary = "This gesture needs the \u{201c}Gestos\u{201d} GNOME extension";
         if let Err(e) = notify(&conn, NOTIFICATIONS_NAME, summary, body) {
@@ -686,7 +686,7 @@ fn first_installed<'a>(
 /// On its own thread, so that a busy Shell can't hold up the next gesture.
 fn spawn_extension_action(method: &'static str) {
     std::thread::spawn(move || {
-        let result = zbus::blocking::Connection::session().and_then(|conn| {
+        let result = crate::bus::session().and_then(|conn| {
             run_extension_action(&conn, GNOME_SHELL_NAME, NOTIFICATIONS_NAME, method)
         });
         if let Err(e) = result {
@@ -1155,7 +1155,7 @@ impl WaylandContext {
     /// Closes the focused window in the extension, as its close button does. A pressed shortcut
     /// is only the way when the extension isn't running.
     fn close_gnome_window(&self, uinput_handler: &dyn Fn(&str)) {
-        let closed = zbus::blocking::Connection::session()
+        let closed = crate::bus::session()
             .and_then(|conn| call_extension(&conn, GNOME_SHELL_NAME, "CloseWindow"));
         if closed.is_err() {
             self.run_gnome_shortcut("close", "Alt_L+F4", uinput_handler);
@@ -1230,7 +1230,7 @@ impl WaylandContext {
     /// with the tools for it elsewhere. None if nothing is, or it can't be read.
     fn selected_text(&self) -> Option<String> {
         if self.is_gnome {
-            let text = zbus::blocking::Connection::session()
+            let text = crate::bus::session()
                 .and_then(|conn| ask_selected_text(&conn, GNOME_SHELL_NAME));
             return match text {
                 Ok(text) => Some(text),
@@ -1435,7 +1435,7 @@ impl WaylandContext {
     /// What's copied and selected, which a command can't read itself on GNOME.
     fn copied(&self) -> Result<Copied, String> {
         if self.is_gnome {
-            let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+            let conn = crate::bus::session().map_err(|e| e.to_string())?;
             return ask_copied(&conn, GNOME_SHELL_NAME).map_err(|e| {
                 log::warn!("Couldn't ask the extension what's copied: {e}");
                 extension_failure(&conn)
@@ -1492,7 +1492,7 @@ impl WaylandContext {
     /// is there. Says whether it could, as otherwise the command could get what was copied before.
     pub fn clear_copied(&self) -> bool {
         let cleared = if self.is_gnome {
-            zbus::blocking::Connection::session().map_err(|e| e.to_string()).and_then(|conn| {
+            crate::bus::session().map_err(|e| e.to_string()).and_then(|conn| {
                 call_extension(&conn, GNOME_SHELL_NAME, "ClearClipboard").map_err(|e| {
                     log::warn!("Couldn't ask the extension to clear what's copied: {e}");
                     extension_failure(&conn)
