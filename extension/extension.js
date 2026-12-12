@@ -1889,7 +1889,8 @@ class WindowActions {
 
     _moveMiddle() {
         const middle = this._middle;
-        if (!middle?.hold || !middle.window.get_compositor_private())
+        // A move that waited for the next frame can come after the screen locked.
+        if (!middle?.hold || !middle.window.get_compositor_private() || Main.sessionMode.isLocked)
             return;
         const [x, y] = global.get_pointer();
         const size = middle.rect ?? middle.window.get_frame_rect();
