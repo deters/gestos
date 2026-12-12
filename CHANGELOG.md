@@ -39,6 +39,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Gestos no longer copies the gestures of a file "gestos.yaml" from the folder where it starts. These gestures can run commands. (Linux)
 - A new configuration file can only be read by you, because its commands can contain passwords.
 - A gesture no longer runs when Gestos cannot check in time whether the screen is locked. (Linux)
+- Other programs can no longer use Gestos to see which app is in use, open apps, close windows, or show the question that asks which gesture you meant. (GNOME)
+- Messages about gestures, such as the output of a command, and the path of a gesture no longer show over the lock screen. (GNOME)
 
 ## [10.0.0] - 2026-12-06
 
