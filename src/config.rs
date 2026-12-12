@@ -938,13 +938,18 @@ pub fn initialize_user_config_if_missing() -> std::io::Result<PathBuf> {
         return Ok(user_path);
     }
 
-    let sys_paths = vec![
+    let mut sys_paths = vec![
         PathBuf::from("/etc/gestos"),
         PathBuf::from("/usr/local/etc/gestos"),
         PathBuf::from("/usr/share/gestos"),
         PathBuf::from("/usr/local/share/gestos"),
-        PathBuf::from("."),
     ];
+    // The folder it runs in only while developing, to start from the repository's gestos.yaml.
+    // An installed Gestos must not copy one from wherever it was started, such as a downloaded
+    // folder, as its gestures can run commands.
+    if cfg!(debug_assertions) {
+        sys_paths.push(PathBuf::from("."));
+    }
 
     let suffix = get_environment_suffix();
     let mut default_content = None;
@@ -979,8 +984,7 @@ pub fn initialize_user_config_if_missing() -> std::io::Result<PathBuf> {
         if let Some(parent) = user_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&user_path, &content)?;
-        keep_private_from_other_users(&user_path, &user_path)?;
+        write_new_private_file(&user_path, content.as_bytes())?;
         println!(
             "Initialized user configuration from template at: {}",
             user_path.display()
@@ -989,8 +993,7 @@ pub fn initialize_user_config_if_missing() -> std::io::Result<PathBuf> {
         if let Some(parent) = user_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&user_path, format!("{}\nglobal:\n", file_header()))?;
-        keep_private_from_other_users(&user_path, &user_path)?;
+        write_new_private_file(&user_path, format!("{}\nglobal:\n", file_header()).as_bytes())?;
         println!(
             "Initialized empty user configuration at: {}",
             user_path.display()
@@ -1055,6 +1058,19 @@ fn keep_private_from_other_users(source: &Path, file: &Path) -> std::io::Result<
     use std::os::unix::fs::PermissionsExt;
     let mode = fs::metadata(source)?.permissions().mode();
     fs::set_permissions(file, fs::Permissions::from_mode(mode & !0o022))
+}
+
+/// Writes a config that doesn't exist yet, readable only by this user, as its commands can hold
+/// passwords or other private things. A config that exists keeps its permissions when saved.
+fn write_new_private_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?
+        .write_all(content)
 }
 
 /// For a config that arrived from elsewhere, such as an import, whose permissions came with it.
@@ -1341,10 +1357,15 @@ impl Configuration {
         temp_name.push(format!(".{}.tmp", std::process::id()));
         let temp_path = PathBuf::from(temp_name);
 
-        let result = fs::write(&temp_path, content)
+        // One left by a process that had this ID and stopped while saving.
+        let _ = fs::remove_file(&temp_path);
+        let result = write_new_private_file(&temp_path, content.as_bytes())
             .and_then(|_| {
-                let source = if target.exists() { &target } else { &temp_path };
-                keep_private_from_other_users(source, &temp_path)
+                if target.exists() {
+                    keep_private_from_other_users(&target, &temp_path)
+                } else {
+                    Ok(())
+                }
             })
             .and_then(|_| fs::rename(&temp_path, &target));
         if result.is_err() {
@@ -2065,6 +2086,30 @@ mod tests {
         config.save_to_file().unwrap();
         assert_eq!(fs::metadata(&file.0).unwrap().permissions().mode() & 0o777, 0o644);
         assert!(Configuration::load_trusted(&file.0).is_ok());
+    }
+
+    #[test]
+    fn a_new_config_is_only_readable_by_its_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("private");
+        let path = dir.0.join("gestos.yaml");
+        let config = Configuration {
+            gestures: Vec::new(),
+            user_config_path: path.clone(),
+            button: None,
+            overview_click: false,
+            middle_button_windows: false,
+            act_on_window_under_pointer: false,
+            show_path: true,
+            disabled_templates: Vec::new(),
+            action_templates: Default::default(),
+            programs_on: Vec::new(),
+            own_programs: Default::default(),
+            gestures_paused: Vec::new(),
+        };
+        config.save_to_file().unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(Configuration::load_trusted(&path).is_ok());
     }
 
     #[test]
