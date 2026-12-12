@@ -32,6 +32,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tiled windows now move next to a snapped window when it moves to the other side. (macOS)
 - AppleScript steps can control other apps again. (macOS)
 - Shortcuts that use the Fn key, such as "Fill", now press Fn. Make gestures for them again. (macOS)
+- Tiled windows sometimes kept the size of their tile after Gestos quit or restarted after an update. Gestos then also took 3 seconds to quit. (macOS)
 
 ### Security
 

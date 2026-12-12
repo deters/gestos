@@ -452,6 +452,14 @@ pub fn focused_window() -> Option<Element> {
     system.child("AXFocusedApplication")?.child("AXFocusedWindow")
 }
 
+/// How long Gestos waits for an app to answer Accessibility, for every element: the time set for
+/// an app's own element is for that element only, not for its windows, which macOS would wait 6
+/// seconds for.
+pub fn limit_waits() {
+    let system = Element(unsafe { AXUIElementCreateSystemWide() });
+    unsafe { AXUIElementSetMessagingTimeout(system.0, 1.0) };
+}
+
 /// Accessibility's error for an app that didn't answer in time.
 const AX_CANNOT_COMPLETE: AXError = -25204;
 
@@ -728,36 +736,89 @@ impl OwnWindow {
 }
 
 /// Set as Gestos quits, when the main thread waits for tiling to put windows back: then tiling
-/// leaves Gestos's own windows alone, as asking the main thread would wait forever.
+/// leaves Gestos's own windows alone, as asking the main thread would wait forever. A thread
+/// already waiting for the main thread stops waiting, unless the main thread has started its work.
 pub static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 extern "C" {
     static _dispatch_main_q: c_void;
-    fn dispatch_sync_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
 }
 
-struct Job<'a, R> {
-    run: Option<Box<dyn FnOnce() -> R + Send + 'a>>,
-    result: Option<R>,
+/// Work handed to the main thread by `on_main_sync`, shared by the thread that waits for it and
+/// the main thread, which may get to it after that thread stopped waiting.
+struct MainJob {
+    /// Taken by the main thread as it starts the work, or by the waiting thread as it gives up.
+    run: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>,
+    done: std::sync::Mutex<bool>,
+    finished: std::sync::Condvar,
 }
 
-extern "C" fn run_job<R>(context: *mut c_void) {
-    let job = unsafe { &mut *(context as *mut Job<R>) };
-    job.result = job.run.take().map(|run| run());
+extern "C" fn run_main_job(context: *mut c_void) {
+    let job = unsafe { std::sync::Arc::from_raw(context as *const MainJob) };
+    let run = job.run.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(run) = run {
+        run();
+    }
+    *job.done.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    job.finished.notify_all();
 }
+
+/// Where the main thread puts the result, on the stack of the thread waiting for it.
+struct ResultSlot<R>(*mut Option<R>);
+// Written only by the main thread while the thread that owns it waits.
+unsafe impl<R: Send> Send for ResultSlot<R> {}
+
+/// How often a thread waiting for the main thread checks whether Gestos quits.
+const QUIT_CHECK: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Runs something on the main thread and waits for it, or at once on the main thread. Nothing,
-/// as Gestos quits.
+/// as Gestos quits: the main thread then waits for tiling, so tiling waiting for the main thread
+/// would hold both until Gestos gives up on putting windows back.
 pub fn on_main_sync<R: Send>(run: impl FnOnce() -> R + Send) -> Option<R> {
+    use std::sync::atomic::Ordering;
     if objc2_foundation::MainThreadMarker::new().is_some() {
         return Some(run());
     }
-    if QUITTING.load(std::sync::atomic::Ordering::Relaxed) {
+    if QUITTING.load(Ordering::Relaxed) {
         return None;
     }
-    let mut job = Job { run: Some(Box::new(run)), result: None };
-    unsafe { dispatch_sync_f(&_dispatch_main_q as *const c_void, &mut job as *mut Job<R> as *mut c_void, run_job::<R>) };
-    job.result
+    let mut result: Option<R> = None;
+    let slot = ResultSlot(&mut result as *mut Option<R>);
+    let work: Box<dyn FnOnce() + Send + '_> = Box::new(move || {
+        let slot = slot;
+        unsafe { *slot.0 = Some(run()) };
+    });
+    // The work borrows from this thread, so it must not run once this function returns. It
+    // doesn't: this function returns only once the work finished, or after taking the work back,
+    // which the main thread then finds gone.
+    let work: Box<dyn FnOnce() + Send + 'static> = unsafe { std::mem::transmute(work) };
+    let job = std::sync::Arc::new(MainJob {
+        run: std::sync::Mutex::new(Some(work)),
+        done: std::sync::Mutex::new(false),
+        finished: std::sync::Condvar::new(),
+    });
+    let context = std::sync::Arc::into_raw(job.clone()) as *mut c_void;
+    unsafe { dispatch_async_f(&_dispatch_main_q as *const c_void, context, run_main_job) };
+    let mut done = job.done.lock().unwrap_or_else(|e| e.into_inner());
+    while !*done {
+        if QUITTING.load(Ordering::Relaxed) {
+            drop(done);
+            let not_started = job.run.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if not_started.is_some() {
+                return None;
+            }
+            // The main thread is doing it now, so it ends soon.
+            done = job.done.lock().unwrap_or_else(|e| e.into_inner());
+            while !*done {
+                done = job.finished.wait(done).unwrap_or_else(|e| e.into_inner());
+            }
+            break;
+        }
+        done = job.finished.wait_timeout(done, QUIT_CHECK).unwrap_or_else(|e| e.into_inner()).0;
+    }
+    drop(done);
+    result
 }
 
 /// The main screen's height, which turns AppKit's frames, from the bottom left, into the top-left
