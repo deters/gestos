@@ -32,6 +32,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tiled windows now move next to a snapped window when it moves to the other side. (macOS)
 - AppleScript steps can control other apps again. (macOS)
 - Shortcuts that use the Fn key, such as "Fill", now press Fn. Make gestures for them again. (macOS)
+- After an update, Gestos could lose its Accessibility access while System Settings still showed it as on, and turning it off and on did not help. Releases are now signed the same way each time, so Gestos keeps the access, and when macOS keeps it for an earlier build, Settings says so and offers "Reset Permission and Open Settings". (macOS)
 
 ### Security
 

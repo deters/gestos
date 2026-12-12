@@ -345,6 +345,23 @@ pub fn open_accessibility_settings() {
     }
 }
 
+/// Whether Gestos isn't given the Accessibility permission because macOS keeps it for an earlier
+/// build, signed another way, which turning it off and on in Settings doesn't change.
+pub fn permission_kept_for_another_build() -> bool {
+    !is_trusted() && crate::permission::given_to_another_build()
+}
+
+/// Takes Gestos out of the Accessibility list, with the permission kept for another build, then
+/// lists it again, off, and opens Settings there, so the user only has to turn it on.
+pub fn reset_accessibility() {
+    match crate::permission::reset() {
+        Ok(()) => println!("gestos: Took Gestos out of the Accessibility list, so this build can be given the permission."),
+        Err(e) => eprintln!("gestos: Couldn't reset the Accessibility permission: {e}"),
+    }
+    open_accessibility_settings();
+    with_state(|state| notify(state));
+}
+
 pub fn open_gestures_file() {
     crate::gestures::make_starter_file();
     open_file(&crate::gestures::path());
@@ -375,6 +392,17 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
     let trusted = windows::is_trusted(true);
     TRUSTED.store(trusted, std::sync::atomic::Ordering::Relaxed);
     println!("gestos: Started. {}", if trusted { "Gestos may control windows." } else { "Waiting for the Accessibility permission." });
+    if trusted {
+        crate::permission::remember_given();
+    } else {
+        // Off the main thread, as codesign takes a moment.
+        std::thread::spawn(|| {
+            if crate::permission::given_to_another_build() {
+                println!("gestos: macOS keeps the Accessibility permission for an earlier build of Gestos, signed another way, so turning it off and on doesn't help. Remove Gestos from the list and add it again, or reset the permission in Settings.");
+                tell_changed();
+            }
+        });
+    }
 
     let keep = watch_workspace().into_iter().chain(watch_mouse()).chain(watch_own_windows()).collect();
     STATE.with(|state| {
@@ -441,6 +469,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
                 TRUSTED.store(trusted, std::sync::atomic::Ordering::Relaxed);
                 println!("gestos: {}", if trusted { "Gestos may control windows now." } else { "Gestos may no longer control windows." });
                 if trusted {
+                    crate::permission::remember_given();
                     set_automatic(state, &settings::load());
                 }
                 notify(state);

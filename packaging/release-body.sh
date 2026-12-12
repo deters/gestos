@@ -61,7 +61,7 @@ if [ -n "$mac" ]; then
 	echo
 	echo "Or download \`$mac\`, open it, and move Gestos to Applications. Gestos isn't signed by Apple, so macOS refuses to open it the first time: then open System Settings, go to Privacy & Security, and click Open Anyway."
 	echo
-	echo "Gestos asks for Accessibility access, which it needs to draw gestures and tile windows. After updating Gestos, turn its Accessibility access off and on again."
+	echo "Gestos asks for Accessibility access, which it needs to draw gestures and tile windows. If it stops working after an update, turning it off and on in System Settings doesn't help: open Gestos's Settings and click Reset Permission and Open Settings, or remove Gestos from the Accessibility list with the − button and add it again."
 	echo
 fi
 echo "On GNOME, log out and back in after installing, then turn on the Gestos extension in Settings."

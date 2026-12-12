@@ -262,6 +262,9 @@ final class GestosModel: ObservableObject {
     static let shared = GestosModel()
 
     @Published private(set) var trusted = false
+    /// Whether macOS keeps the Accessibility permission for an earlier build of Gestos, signed
+    /// another way, which turning it off and on in Settings doesn't change.
+    @Published private(set) var permissionKeptForAnotherBuild = false
     @Published private(set) var tiling = false
     /// Whether gestures run, or the user stopped them.
     @Published private(set) var running = true
@@ -271,6 +274,7 @@ final class GestosModel: ObservableObject {
 
     func refresh() {
         trusted = gestos_is_trusted()
+        permissionKeptForAnotherBuild = !trusted && gestos_permission_kept_for_another_build()
         tiling = gestos_is_tiling()
         running = gestos_gestures_running()
         let decoder = JSONDecoder()
@@ -355,7 +359,13 @@ struct MenuContent: View {
     @EnvironmentObject private var model: GestosModel
 
     var body: some View {
-        if !model.trusted {
+        if model.permissionKeptForAnotherBuild {
+            Button("Reset Accessibility Permission…") {
+                gestos_reset_accessibility()
+                model.refresh()
+            }
+            Divider()
+        } else if !model.trusted {
             Button("Allow Gestos to Control Windows…") { gestos_open_accessibility_settings() }
             Divider()
         }

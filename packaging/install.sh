@@ -319,6 +319,13 @@ remove_user_copy() {
 
 # On a Mac, Gestos is an app in a zip, which goes in Applications. Downloaded with curl, it isn't
 # marked as coming from the internet, so macOS opens it without asking first.
+# The designated requirement of an app, which macOS keeps its permissions with: its own hash when
+# it's signed ad hoc, or its certificate. Nothing when there's no app there.
+signature_of() {
+	[ -d "$1" ] || return 0
+	codesign -d -r- "$1" 2>&1 | sed -n 's/^designated => //p'
+}
+
 install_mac() {
 	want_beta=$1
 	macos=$(sw_vers -productVersion)
@@ -377,6 +384,9 @@ install_mac() {
 	app="$applications/Gestos.app"
 	updating=false
 	[ -d "$app" ] && updating=true
+	# What macOS checks a build against for its permissions. When the new one is signed another
+	# way, the Accessibility permission macOS keeps is for the old one.
+	old_signature=$(signature_of "$app")
 
 	# The one running is quit, so the new one takes its place.
 	if pkill -x gestos 2>/dev/null; then
@@ -395,9 +405,9 @@ install_mac() {
 		say "The beta of Gestos $(version_of "$chosen_package") is installed in $applications."
 	fi
 	open "$app"
-	if $updating; then
-		say "macOS gives Accessibility access to one build of Gestos at a time. If gestures and tiling don't work, open System Settings, go to Privacy & Security, then Accessibility, and turn Gestos off and on again."
-	else
+	if $updating && [ "$old_signature" != "$(signature_of "$app")" ]; then
+		say "This Gestos is signed differently from the one it replaces, so macOS may keep its Accessibility access for the old one. If gestures and tiling don't work, open Gestos's Settings and click Reset Permission and Open Settings, or, in System Settings, Privacy & Security, Accessibility, remove Gestos with the − button and add it again. Turning it off and on doesn't help."
+	elif ! $updating; then
 		say "Gestos asks for Accessibility access, which it needs to draw gestures and tile windows."
 	fi
 }
