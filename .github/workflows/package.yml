@@ -234,19 +234,50 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-macos-cargo-
 
-      # Signed ad hoc: there's no Apple Developer ID to sign it with, or to notarize it.
+      # macOS keeps the Accessibility permission with how the app is signed. Signed with the same
+      # certificate each time, from the repository's secrets, which make-release-certificate.sh
+      # makes, every release keeps it. Without them, ad hoc, which makes every release new to
+      # macOS. There's no Apple Developer ID to sign it with, or to notarize it.
+      - name: Add the signing certificate
+        id: certificate
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then
+            echo "::warning::No MACOS_SIGNING_CERTIFICATE secret, so the Mac app is signed ad hoc, and loses its Accessibility permission with each update."
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(openssl rand -hex 16)
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign >/dev/null
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          # By its hash, which names it whatever it's called.
+          hash=$(security find-certificate -a -Z "$keychain" | awk '/SHA-1/ { print $NF; exit }')
+          [ -n "$hash" ] || { echo "::error::MACOS_SIGNING_CERTIFICATE has no certificate in it."; exit 1; }
+          echo "identity=$hash" >> "$GITHUB_OUTPUT"
+
       - name: Build the app
         env:
           ARCHS: arm64 x86_64
           VERSION: ${{ inputs.beta || github.ref_name }}
           NUMBER: ${{ needs.beta.outputs.number }}
+          IDENTITY: ${{ steps.certificate.outputs.identity }}
         run: |
           version=${VERSION#v}
           file=$version
           if [ -n "$NUMBER" ]; then
             file="$version-beta$NUMBER"
           fi
-          macos/build-app.sh - "$version"
+          macos/build-app.sh "${IDENTITY:--}" "$version"
           mkdir -p mac
           ditto -c -k --keepParent macos/target/Gestos.app "mac/Gestos-$file-macos.zip"
 

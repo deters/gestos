@@ -7,6 +7,8 @@ void gestos_start(void (*changed)(void), void (*drawn)(const char *json));
 void gestos_stop(void);
 bool gestos_is_trusted(void);
 void gestos_open_accessibility_settings(void);
+bool gestos_permission_kept_for_another_build(void);
+void gestos_reset_accessibility(void);
 bool gestos_is_tiling(void);
 void gestos_toggle_tiling(void);
 void gestos_open_gestures_file(void);

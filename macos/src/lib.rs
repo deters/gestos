@@ -15,6 +15,7 @@ mod keycodes;
 mod mac_actions;
 mod menus;
 mod mouse;
+mod permission;
 mod trail;
 
 // Gestures, their configuration and matching, shared with Linux. Built from the files directly, as

@@ -28,7 +28,21 @@ struct SettingsView: View {
             // box of rows, with their controls at the end.
             Clamped(width: 600, margin: 12) {
                 VStack(alignment: .leading, spacing: 24) {
-                    if !model.trusted {
+                    if model.permissionKeptForAnotherBuild {
+                        WarningBox {
+                            Text("Gestos Needs Accessibility Access Again")
+                                .font(.headline)
+                            Text("macOS still lists Gestos in Accessibility, but for an earlier build, so turning it off and on there doesn't help. Reset the permission, then turn Gestos on in the list.")
+                                .foregroundStyle(.secondary)
+                            Button("Reset Permission and Open Settings…") {
+                                gestos_reset_accessibility()
+                                model.refresh()
+                            }
+                            Text("Or remove Gestos from the list with the − button, and add it again with +.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if !model.trusted {
                         WarningBox {
                             Text("Gestos Needs Accessibility Access")
                                 .font(.headline)

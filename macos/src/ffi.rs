@@ -23,7 +23,8 @@ pub extern "C" fn gestos_free(text: *mut c_char) {
 #[no_mangle]
 pub extern "C" fn gestos_start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const c_char)>) {
     crate::log_to_file();
-    println!("gestos: Gestos {} for macOS.", env!("CARGO_PKG_VERSION"));
+    let version = crate::permission::version().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    println!("gestos: Gestos {version} for macOS.");
     app::start(changed, drawn);
 }
 
@@ -40,6 +41,16 @@ pub extern "C" fn gestos_is_trusted() -> bool {
 #[no_mangle]
 pub extern "C" fn gestos_open_accessibility_settings() {
     app::open_accessibility_settings();
+}
+
+#[no_mangle]
+pub extern "C" fn gestos_permission_kept_for_another_build() -> bool {
+    app::permission_kept_for_another_build()
+}
+
+#[no_mangle]
+pub extern "C" fn gestos_reset_accessibility() {
+    app::reset_accessibility();
 }
 
 #[no_mangle]
