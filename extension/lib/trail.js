@@ -33,6 +33,8 @@ export class GestureTrail {
     constructor(settings) {
         this._settings = settings;
         this._points = [];
+        // The path's curves, worked out once for each point added, not for each frame or line drawn.
+        this._curves = null;
         this._particles = [];
         // When the gesture ended, while the particles of its path are still fading.
         this._endedAt = null;
@@ -74,6 +76,7 @@ export class GestureTrail {
         this._endedAt = null;
         this._lastFrame = GLib.get_monotonic_time();
         this._points = [];
+        this._curves = null;
         this._bounds = null;
         this._add();
         this._area.show();
@@ -86,15 +89,19 @@ export class GestureTrail {
         if (last && last[0] === x && last[1] === y)
             return;
         this._points.push([x, y]);
+        this._curves = null;
         const b = this._bounds;
-        this._bounds = b
-            ? {left: Math.min(b.left, x), top: Math.min(b.top, y),
-                right: Math.max(b.right, x), bottom: Math.max(b.bottom, y)}
-            : {left: x, top: y, right: x, bottom: y};
-        // Room for the line's width, or the particles, around the path.
-        const {left, top, right, bottom} = this._bounds;
-        this._area.set_position(left - this._room, top - this._room);
-        this._area.set_size(right - left + 2 * this._room, bottom - top + 2 * this._room);
+        // The area only moves and grows when the path goes past it, as a new size is a new canvas.
+        if (!b || x < b.left || y < b.top || x > b.right || y > b.bottom) {
+            this._bounds = b
+                ? {left: Math.min(b.left, x), top: Math.min(b.top, y),
+                    right: Math.max(b.right, x), bottom: Math.max(b.bottom, y)}
+                : {left: x, top: y, right: x, bottom: y};
+            // Room for the line's width, or the particles, around the path.
+            const {left, top, right, bottom} = this._bounds;
+            this._area.set_position(left - this._room, top - this._room);
+            this._area.set_size(right - left + 2 * this._room, bottom - top + 2 * this._room);
+        }
         this._area.queue_repaint();
     }
 
@@ -110,12 +117,20 @@ export class GestureTrail {
         this._lastFrame = now;
         if (this._endedAt === null)
             this._emit(style);
-        this._particles = this._particles.filter(p => (p.age += seconds) < p.life);
-        for (const p of this._particles) {
+        // In place, as up to a few thousand of them change each frame, and a new list each time
+        // leaves the Shell more to collect.
+        const particles = this._particles;
+        let alive = 0;
+        for (const p of particles) {
+            p.age += seconds;
+            if (p.age >= p.life)
+                continue;
             p.vy += style.gravity * seconds;
             p.x += p.vx * seconds;
             p.y += p.vy * seconds;
+            particles[alive++] = p;
         }
+        particles.length = alive;
         if (this._endedAt !== null && !this._particles.length &&
             now - this._endedAt > FADE_TIME * 1000)
             this._finish();
@@ -165,6 +180,7 @@ export class GestureTrail {
         this._frames.stop();
         this._area.hide();
         this._points = [];
+        this._curves = null;
         this._particles = [];
         this._endedAt = null;
     }
@@ -188,6 +204,7 @@ export class GestureTrail {
             onComplete: () => {
                 this._area.hide();
                 this._points = [];
+                this._curves = null;
             },
         });
     }
@@ -219,7 +236,8 @@ export class GestureTrail {
         cr.setLineCap(Cairo.LineCap.ROUND);
         cr.setLineJoin(Cairo.LineJoin.ROUND);
         cr.moveTo(...this._points[0]);
-        for (const curve of smoothPath(this._points))
+        this._curves ??= smoothPath(this._points);
+        for (const curve of this._curves)
             cr.curveTo(...curve);
     }
 
