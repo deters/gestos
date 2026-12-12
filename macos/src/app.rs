@@ -199,6 +199,11 @@ fn start_watchdog() {
         let mut tiles_stalled = false;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
+            // As Gestos quits, the main thread waits for tiling on purpose, and says itself when
+            // tiling takes too long.
+            if windows::QUITTING.load(Ordering::Relaxed) {
+                return;
+            }
             on_main(Box::new(move || MAIN_SEEN.store(now(), Ordering::Relaxed)));
             on_tiles(move || TILES_SEEN.store(now(), Ordering::Relaxed));
             let stall = STALL.as_millis() as u64;
@@ -366,6 +371,7 @@ fn notify(state: &State) {
 /// told through `changed` when what they show changes.
 pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const std::ffi::c_char)>) {
     let mtm = mtm();
+    windows::limit_waits();
     refresh_areas();
     if let Err(e) = start_tiling_thread() {
         eprintln!("gestos: Can't tile: {e}");
