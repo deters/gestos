@@ -27,6 +27,15 @@ extern "C" {
     static kCFBooleanTrue: *const std::ffi::c_void;
 }
 
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {
+    /// Fills a rectangle in the view being drawn with the given compositing operation.
+    fn NSRectFillUsingOperation(rect: NSRect, operation: usize);
+}
+
+/// The compositing operation that makes what it fills transparent.
+const COMPOSITE_CLEAR: usize = 0;
+
 /// Lets Gestos hide the pointer while another app is in front, as gestures are drawn over it.
 fn allow_hiding_pointer() {
     static ALLOWED: std::sync::Once = std::sync::Once::new();
@@ -48,7 +57,10 @@ define_class!(
 
     impl TrailView {
         #[unsafe(method(drawRect:))]
-        fn draw_rect(&self, _dirty: NSRect) {
+        fn draw_rect(&self, dirty: NSRect) {
+            // Only the part that changed is drawn again, and it's cleared first, so the path isn't
+            // drawn over itself there and made darker.
+            unsafe { NSRectFillUsingOperation(dirty, COMPOSITE_CLEAR) };
             let points = self.ivars().borrow();
             let Some(first) = points.first() else { return };
             let path = NSBezierPath::bezierPath();
@@ -64,6 +76,15 @@ define_class!(
         }
     }
 );
+
+/// Where a piece of the path from one point to the next is drawn, with room for the line's width
+/// and its round ends, in whole points.
+fn piece_bounds(from: NSPoint, to: NSPoint) -> NSRect {
+    let margin = LINE_WIDTH + 2.0;
+    let (left, bottom) = ((from.x.min(to.x) - margin).floor(), (from.y.min(to.y) - margin).floor());
+    let (right, top) = ((from.x.max(to.x) + margin).ceil(), (from.y.max(to.y) + margin).ceil());
+    NSRect::new(NSPoint::new(left, bottom), NSSize::new(right - left, top - bottom))
+}
 
 pub struct Trail {
     window: Retained<NSWindow>,
@@ -158,8 +179,16 @@ impl Trail {
             self.pointer_hidden = true;
         }
         let point = self.in_view(x, y);
-        self.view.ivars().borrow_mut().push(point);
-        self.view.setNeedsDisplay(true);
+        let last = {
+            let mut points = self.view.ivars().borrow_mut();
+            let last = points.last().copied().unwrap_or(point);
+            points.push(point);
+            last
+        };
+        // Only around the new piece of the path: the window covers every screen, and drawing all
+        // of it again for each point the mouse moves costs far more.
+        let changed = piece_bounds(last, point);
+        let _: () = unsafe { msg_send![&*self.view, setNeedsDisplayInRect: changed] };
     }
 
     pub fn hide(&mut self) {
@@ -170,5 +199,17 @@ impl Trail {
         self.view.ivars().borrow_mut().clear();
         self.window.orderOut(None);
         self.shown = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_piece_of_the_path_is_drawn_in_its_own_room() {
+        let room = piece_bounds(NSPoint::new(100.5, 40.0), NSPoint::new(90.0, 60.2));
+        // The line's width and its round end fit, on every side.
+        assert_eq!(room, NSRect::new(NSPoint::new(84.0, 34.0), NSSize::new(23.0, 33.0)));
     }
 }

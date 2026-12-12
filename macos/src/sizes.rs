@@ -14,6 +14,11 @@ pub const MAX_SIZES_PER_APP: usize = 10;
 const CLOSED_SIZE_DAYS: u64 = 30;
 /// How far from a size a window can be and still count as having it, as `tile.js` has it.
 const SIZE_TOLERANCE: f64 = 32.0;
+/// How long, in seconds, a window given the same size again keeps the time it was given it before.
+/// Tiling gives every window its size each time it arranges them, many times a second while a
+/// window is dragged, and the file would be written each time. The time only tells which sizes are
+/// older than 30 days, and which size was given last.
+const SAME_SIZE_SECONDS: u64 = 60;
 
 /// A size given to a window of an app: its original size, the size given, and when, in seconds
 /// since 1970.
@@ -91,6 +96,14 @@ impl Sizes {
         let time = now();
         let entries = self.apps.entry(app.to_string()).or_default();
         let id = match id.and_then(|id| entries.iter_mut().find(|e| e.id == id)) {
+            // Nothing changed, so nothing is written.
+            Some(entry)
+                if entry.original == original
+                    && entry.given == given
+                    && time.saturating_sub(entry.time) < SAME_SIZE_SECONDS =>
+            {
+                return entry.id;
+            }
             Some(entry) => {
                 *entry = Entry { id: entry.id, original, given, time };
                 entry.id
@@ -190,6 +203,24 @@ mod tests {
             sizes.remember("app", None, size(1000.0 + i as f64, 700.0), size(500.0, 700.0));
         }
         assert_eq!(sizes.apps["app"].len(), MAX_SIZES_PER_APP);
+    }
+
+    #[test]
+    fn the_same_size_given_again_is_not_written_again() {
+        let dir = std::env::temp_dir().join(format!("gestos-sizes-{}", std::process::id()));
+        let path = dir.join("given-sizes.json");
+        let mut sizes = Sizes { path: Some(path.clone()), ..Sizes::default() };
+        let id = sizes.remember("app", None, size(1000.0, 700.0), size(500.0, 700.0));
+        assert!(path.exists());
+        std::fs::remove_file(&path).unwrap();
+        // Arranged again, at the same size.
+        assert_eq!(sizes.remember("app", Some(id), size(1000.0, 700.0), size(500.0, 700.0)), id);
+        assert!(!path.exists());
+        // Given another size, it's written.
+        assert_eq!(sizes.remember("app", Some(id), size(1000.0, 700.0), size(400.0, 700.0)), id);
+        assert!(path.exists());
+        assert_eq!(sizes.apps["app"].len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
