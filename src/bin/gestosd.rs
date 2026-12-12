@@ -4,6 +4,7 @@ use gestos::config::{ActionType, Configuration, Gesture};
 #[cfg(target_os = "linux")]
 use gestos::input_client::InputClient;
 use gestos::modifiers::Modifiers;
+use gestos::protractor::Template;
 use gestos::ipc::DaemonIpc;
 use gestos::wayland::WaylandContext;
 use std::fs;
@@ -595,17 +596,38 @@ fn runs_a_command(action: &ActionType) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn gesture_templates(
-    config: &Configuration,
-    modifiers: Modifiers,
-    app: Option<&str>,
-) -> Vec<(String, Vec<gestos::protractor::Point2D>)> {
+/// Each gesture's template, in the configuration's order, prepared once for every drawing that's
+/// compared with it until the configuration is read again.
+fn prepare_templates(config: &Configuration) -> Vec<Option<Template>> {
     config
         .gestures
         .iter()
-        .filter(|g| !g.is_deleted && g.modifiers == modifiers && g.works_in(app))
-        .map(|g| (g.name.clone(), g.points.clone()))
+        .map(|g| Template::new(g.name.clone(), &g.points))
         .collect()
+}
+
+/// The templates of the gestures that `keep` keeps.
+fn templates_where<'a>(
+    config: &'a Configuration,
+    templates: &'a [Option<Template>],
+    keep: impl Fn(&Gesture) -> bool + 'a,
+) -> impl Iterator<Item = &'a Template> + 'a {
+    config
+        .gestures
+        .iter()
+        .zip(templates)
+        .filter(move |(g, _)| !g.is_deleted && keep(g))
+        .filter_map(|(_, template)| template.as_ref())
+}
+
+#[cfg(target_os = "linux")]
+fn gesture_templates<'a>(
+    config: &'a Configuration,
+    templates: &'a [Option<Template>],
+    modifiers: Modifiers,
+    app: Option<&'a str>,
+) -> impl Iterator<Item = &'a Template> + 'a {
+    templates_where(config, templates, move |g| g.modifiers == modifiers && g.works_in(app))
 }
 
 /// A gesture made for the app in use is an exception to the ones that work everywhere, so when a
@@ -661,15 +683,11 @@ fn ask_focused_app(wayland_ctx: &WaylandContext) -> Option<Option<String>> {
 fn matches_app_gesture(
     points: &[gestos::protractor::Point2D],
     config: &Configuration,
+    templates: &[Option<Template>],
     modifiers: Modifiers,
 ) -> bool {
-    let templates: Vec<_> = config
-        .gestures
-        .iter()
-        .filter(|g| !g.is_deleted && g.modifiers == modifiers)
-        .map(|g| (g.name.clone(), g.points.clone()))
-        .collect();
-    gestos::protractor::match_gesture_candidates(points, &templates)
+    let templates = templates_where(config, templates, |g| g.modifiers == modifiers);
+    gestos::protractor::match_candidates(points, templates)
         .iter()
         .any(|name| config.gestures.iter().any(|g| &g.name == name && !g.apps.is_empty()))
 }
@@ -726,9 +744,11 @@ fn screen_is_locked() -> bool {
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 fn dispatch_gesture(
     points: &[gestos::protractor::Point2D],
     config: &Configuration,
+    templates: &[Option<Template>],
     modifiers: Modifiers,
     input: &InputClient,
     signals: &std::sync::mpsc::SyncSender<DaemonSignal>,
@@ -758,12 +778,12 @@ fn dispatch_gesture(
     }
     // A gesture for an app that can't be told is one of the user's, and that's what's said.
     let needs_extension =
-        app_unknown && wayland_ctx.is_gnome && matches_app_gesture(points, config, modifiers);
+        app_unknown && wayland_ctx.is_gnome && matches_app_gesture(points, config, templates, modifiers);
     if needs_extension {
         gestos::wayland::tell_gesture_needs_extension();
     }
-    let templates = gesture_templates(config, modifiers, app.as_deref());
-    let candidates: Vec<Gesture> = gestos::protractor::match_gesture_candidates(points, &templates)
+    let templates = gesture_templates(config, templates, modifiers, app.as_deref());
+    let candidates: Vec<Gesture> = gestos::protractor::match_candidates(points, templates)
         .iter()
         .filter_map(|name| config.gestures.iter().find(|g| &g.name == name).cloned())
         .collect();
@@ -1009,6 +1029,7 @@ fn run_session(
 
     let mut lines = LineBuffer::default();
     let mut points = Vec::new();
+    let mut templates = prepare_templates(config);
     let mut updates = UpdateThrottle::default();
     let mut drags = UpdateThrottle::<()>::default();
     // Only asked for once it's on, so an input service from before it existed still serves.
@@ -1025,6 +1046,7 @@ fn run_session(
                         input.send(&Request::SetWheelDrag(uses_middle_button(&new_config)));
                     }
                     *config = new_config;
+                    templates = prepare_templates(config);
                     SHOW_PATH.store(config.show_path, Ordering::Relaxed);
                     *GESTURES_PAUSED.lock().unwrap_or_else(|e| e.into_inner()) = config.gestures_paused.clone();
                     update_standing_aside();
@@ -1115,7 +1137,7 @@ fn run_session(
                         continue;
                     }
                     let modifiers = gestos::keymap::held_modifiers(&held);
-                    dispatch_gesture(&points, config, modifiers, &input, signals, wayland_ctx);
+                    dispatch_gesture(&points, config, &templates, modifiers, &input, signals, wayland_ctx);
                     points.clear();
                 }
                 Some(Event::Chord) => show_overview_on_click(&input, wayland_ctx),
@@ -1983,6 +2005,16 @@ mod tests {
         assert_eq!(version, zbus::zvariant::Value::from(env!("CARGO_PKG_VERSION")));
     }
 
+    /// Gives every gesture a path, as only gestures with one can be compared with a drawing.
+    fn with_paths(mut config: Configuration) -> Configuration {
+        for gesture in &mut config.gestures {
+            gesture.points = (0..2)
+                .map(|i| gestos::protractor::Point2D { x: f64::from(i) * 100.0, y: 0.0 })
+                .collect();
+        }
+        config
+    }
+
     fn sample_gesture(name: &str, modifiers: &str) -> Gesture {
         Gesture {
             id: name.to_string(),
@@ -2210,10 +2242,10 @@ mod tests {
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
         };
+        let config = with_paths(config);
         let names = |modifiers: &str| -> Vec<String> {
-            gesture_templates(&config, Modifiers::parse(modifiers), None)
-                .into_iter()
-                .map(|(name, _)| name)
+            gesture_templates(&config, &prepare_templates(&config), Modifiers::parse(modifiers), None)
+                .map(|template| template.name.clone())
                 .collect()
         };
         assert_eq!(names(""), ["plain"]);
@@ -2240,10 +2272,10 @@ mod tests {
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
         };
+        let config = with_paths(config);
         let names = |app: Option<&str>| -> Vec<String> {
-            gesture_templates(&config, Modifiers::default(), app)
-                .into_iter()
-                .map(|(name, _)| name)
+            gesture_templates(&config, &prepare_templates(&config), Modifiers::default(), app)
+                .map(|template| template.name.clone())
                 .collect()
         };
         assert_eq!(names(Some("org.mozilla.firefox")), ["close", "close-tab"]);
@@ -2277,8 +2309,9 @@ mod tests {
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
         };
-        assert!(matches_app_gesture(&line(10.0), &config, Modifiers::default()));
-        assert!(!matches_app_gesture(&line(0.0), &config, Modifiers::default()));
+        let templates = prepare_templates(&config);
+        assert!(matches_app_gesture(&line(10.0), &config, &templates, Modifiers::default()));
+        assert!(!matches_app_gesture(&line(0.0), &config, &templates, Modifiers::default()));
     }
 
     #[test]
