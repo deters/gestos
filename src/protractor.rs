@@ -255,8 +255,9 @@ fn directions(points: &[Point2D], n: usize) -> Vec<(f64, f64)> {
 const DIRECTION_SLACK: f64 = 0.25;
 
 /// How alike two strokes flow, from 0 to 1: how close their directions are along their lengths,
-/// letting each side be drawn a little longer or shorter than in the other.
-fn flow_similarity(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
+/// letting each side be drawn a little longer or shorter than in the other. Most templates are
+/// nothing like a drawing, so once it's clear the score can't reach `least`, 0 is returned.
+fn flow_similarity(a: &[(f64, f64)], b: &[(f64, f64)], least: f64) -> f64 {
     if a.is_empty() || b.is_empty() {
         return 0.0;
     }
@@ -265,21 +266,33 @@ fn flow_similarity(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
     // How far apart two directions are: 0 alike, 0.5 at a right angle, 1 opposite.
     let cost = |i: usize, j: usize| (1.0 - (a[i].0 * b[j].0 + a[i].1 * b[j].1)) / 2.0;
     // The least total cost to line up the first i and j directions, and how many pairs it took.
-    let mut best = vec![vec![(f64::INFINITY, 0usize); m + 1]; n + 1];
-    best[0][0] = (0.0, 0);
+    // One row after another in a single block, as only the row before is ever looked at.
+    let width = m + 1;
+    let mut best = vec![(f64::INFINITY, 0usize); (n + 1) * width];
+    best[0] = (0.0, 0);
     for i in 1..=n {
         let centre = i * m / n;
+        let (above, row) = best[(i - 1) * width..(i + 1) * width].split_at_mut(width);
+        // The best score any line-up through this row could still end with: the cost so far only
+        // grows, and each pair left adds at most one to how many it's shared by.
+        let mut reachable = f64::NEG_INFINITY;
         for j in centre.saturating_sub(band).max(1)..=(centre + band).min(m) {
-            let previous = [best[i - 1][j - 1], best[i - 1][j], best[i][j - 1]]
+            let previous = [above[j - 1], above[j], row[j - 1]]
                 .into_iter()
                 .min_by(|x, y| x.0.total_cmp(&y.0))
                 .unwrap();
             if previous.0.is_finite() {
-                best[i][j] = (previous.0 + cost(i - 1, j - 1), previous.1 + 1);
+                let (total, pairs) = (previous.0 + cost(i - 1, j - 1), previous.1 + 1);
+                row[j] = (total, pairs);
+                let most_pairs = pairs + (n - i) + (m - j);
+                reachable = reachable.max(1.0 - total / most_pairs as f64);
             }
         }
+        if reachable < least {
+            return 0.0;
+        }
     }
-    let (total, pairs) = best[n][m];
+    let (total, pairs) = best[n * width + m];
     if pairs == 0 { 0.0 } else { 1.0 - total / pairs as f64 }
 }
 
@@ -293,6 +306,37 @@ const SIMILAR_SCORE_MARGIN: f64 = 0.03;
 const CORNER_PENALTY: f64 = 0.06;
 const MAX_CANDIDATES: usize = 3;
 
+/// How many points strokes are resampled to before they're compared.
+const RESAMPLED_POINTS: usize = 64;
+
+/// A gesture as drawings are compared with it. What that takes is worked out once, as a template
+/// stays the same from one drawing to the next.
+#[derive(Debug, Clone)]
+pub struct Template {
+    pub name: String,
+    flow: Vec<(f64, f64)>,
+    turns: Vec<f64>,
+}
+
+impl Template {
+    /// `None` for a path too short to compare with.
+    pub fn new(name: String, points: &[Point2D]) -> Option<Self> {
+        (points.len() >= 2).then(|| Template {
+            name,
+            flow: directions(points, RESAMPLED_POINTS),
+            turns: turn_profile(points, RESAMPLED_POINTS),
+        })
+    }
+}
+
+/// The templates to compare drawings with, from gestures' names and paths.
+pub fn prepare(templates: &[(String, Vec<Point2D>)]) -> Vec<Template> {
+    templates
+        .iter()
+        .filter_map(|(name, points)| Template::new(name.clone(), points))
+        .collect()
+}
+
 struct Scored<'a> {
     name: &'a String,
     score: f64,
@@ -301,23 +345,27 @@ struct Scored<'a> {
 
 fn score_templates<'a>(
     captured_points: &[Point2D],
-    templates: &'a [(String, Vec<Point2D>)],
+    templates: impl IntoIterator<Item = &'a Template>,
 ) -> Vec<Scored<'a>> {
     if captured_points.len() < 2 {
         return Vec::new();
     }
-    let n = 64;
-    let input_flow = directions(captured_points, n);
-    let input_turns = turn_profile(captured_points, n);
+    let input_flow = directions(captured_points, RESAMPLED_POINTS);
+    // Only needed for the few templates that flow alike.
+    let input_turns = std::cell::OnceCell::new();
     let mut scored: Vec<Scored> = templates
-        .iter()
-        .filter(|(_, template_points)| template_points.len() >= 2)
-        .map(|(name, template_points)| Scored {
-            name,
-            score: flow_similarity(&input_flow, &directions(template_points, n)),
-            corners_differ: corners_differ(&input_turns, &turn_profile(template_points, n)),
+        .into_iter()
+        .filter_map(|template| {
+            let score = flow_similarity(&input_flow, &template.flow, THRESHOLD_SCORE);
+            (score >= THRESHOLD_SCORE).then(|| Scored {
+                name: &template.name,
+                score,
+                corners_differ: corners_differ(
+                    input_turns.get_or_init(|| turn_profile(captured_points, RESAMPLED_POINTS)),
+                    &template.turns,
+                ),
+            })
         })
-        .filter(|scored| scored.score >= THRESHOLD_SCORE)
         .collect();
     let ranked = |s: &Scored| s.score - if s.corners_differ { CORNER_PENALTY } else { 0.0 };
     scored.sort_by(|a, b| ranked(b).total_cmp(&ranked(a)));
@@ -329,15 +377,23 @@ fn score_templates<'a>(
 
 /// The templates matching a drawn path, best first: only the best one, plus any others close
 /// enough that the drawing could equally have meant them.
-pub fn match_gesture_candidates(
+pub fn match_candidates<'a>(
     captured_points: &[Point2D],
-    templates: &[(String, Vec<Point2D>)],
+    templates: impl IntoIterator<Item = &'a Template>,
 ) -> Vec<String> {
     score_templates(captured_points, templates)
         .into_iter()
         .take(MAX_CANDIDATES)
         .map(|s| s.name.clone())
         .collect()
+}
+
+/// As `match_candidates`, for templates not prepared yet.
+pub fn match_gesture_candidates(
+    captured_points: &[Point2D],
+    templates: &[(String, Vec<Point2D>)],
+) -> Vec<String> {
+    match_candidates(captured_points, &prepare(templates))
 }
 
 pub fn match_gesture(
@@ -355,7 +411,7 @@ pub fn confused_with(
     captured_points: &[Point2D],
     templates: &[(String, Vec<Point2D>)],
 ) -> Option<String> {
-    score_templates(captured_points, templates)
+    score_templates(captured_points, &prepare(templates))
         .into_iter()
         .find(|s| !s.corners_differ)
         .map(|s| s.name.clone())
