@@ -34,6 +34,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shortcuts that use the Fn key, such as "Fill", now press Fn. Make gestures for them again. (macOS)
 - Gestos had no icon in Finder, the Dock and Launchpad. (macOS)
 - Gestos's windows had no icon in the taskbar and the window switcher. (X11)
+- Tiled windows sometimes kept the size of their tile after Gestos quit or restarted after an update. Gestos then also took 3 seconds to quit. (macOS)
 
 ### Security
 
