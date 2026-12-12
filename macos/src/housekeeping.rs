@@ -141,7 +141,9 @@ pub fn report(state: &ReportState) -> String {
     let _ = writeln!(out, "Gestos debugging information, {}", today().unwrap_or_default());
 
     section(&mut out, "Gestos");
-    line(&mut out, "Version", &format!("{} for macOS", env!("CARGO_PKG_VERSION")));
+    let version = crate::permission::version().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    line(&mut out, "Version", &format!("{version} for macOS"));
+    line(&mut out, "Signed", crate::permission::signed_how());
     line(&mut out, "Gestures", if state.tapping { "drawn with the mouse" } else { "not caught" });
     line(&mut out, "Tiling", if state.tiling { "on" } else { "off" });
 
@@ -152,6 +154,9 @@ pub fn report(state: &ReportState) -> String {
 
     section(&mut out, "Input");
     line(&mut out, "Accessibility permission", yes_no(state.trusted));
+    if !state.trusted {
+        line(&mut out, "Kept for an earlier build", yes_no(crate::permission::given_to_another_build()));
+    }
 
     section(&mut out, "Settings");
     let path = crate::gestures::path();
