@@ -8,6 +8,10 @@
 	<string>Gestos</string>
 	<key>CFBundleDisplayName</key>
 	<string>Gestos</string>
+	<!-- AppIcon.icns in Resources, which compile-app.sh makes from the Linux app's icons. Finder,
+	     the Dock, Launchpad and the list in Privacy & Security show it. -->
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>gestos</string>
 	<key>CFBundlePackageType</key>

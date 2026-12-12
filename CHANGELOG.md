@@ -32,6 +32,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tiled windows now move next to a snapped window when it moves to the other side. (macOS)
 - AppleScript steps can control other apps again. (macOS)
 - Shortcuts that use the Fn key, such as "Fill", now press Fn. Make gestures for them again. (macOS)
+- Gestos had no icon in Finder, the Dock and Launchpad. (macOS)
+- Gestos's windows had no icon in the taskbar and the window switcher. (X11)
 
 ### Security
 

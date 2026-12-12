@@ -30,8 +30,15 @@ fn run_gesture_chooser() {
         .application_id("io.github.deters.Gestos.Chooser")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
+    app.connect_startup(|_| set_window_icon());
     app.connect_activate(move |app| ui::gesture_chooser::build_chooser_ui(app.upcast_ref(), &entries));
     app.run_with_args::<glib::GString>(&[]);
+}
+
+/// Gives Gestos's windows the icon the desktop file names. GTK gives a window no icon of its own,
+/// so on X11 the taskbar and the window switcher otherwise show a blank one.
+fn set_window_icon() {
+    gtk::Window::set_default_icon_name("gestos");
 }
 
 fn main() {
@@ -67,6 +74,7 @@ fn main() {
             "io.github.deters.Gestos"
         })
         .build();
+    app.connect_startup(|_| set_window_icon());
 
     if is_overlay {
         app.connect_activate(|app| build_overlay_ui(app.upcast_ref()));

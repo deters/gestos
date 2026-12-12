@@ -50,6 +50,18 @@ lipo -create $binaries -output "$building/Contents/MacOS/gestos"
 # The action templates, which Gestos reads from its Resources.
 mkdir -p "$building/Contents/Resources/action-templates"
 cp action-templates/*.yaml "$building/Contents/Resources/action-templates/"
+# The app's icon, made from the Linux app's: without it, Finder, the Dock and Launchpad show a
+# blank one. An iconset names each size as macOS wants it; 512 is the largest drawn.
+iconset=target/staging.noindex/building/AppIcon.iconset
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+    cp "../icons/gestos-$size.png" "$iconset/icon_${size}x${size}.png"
+    if [ "$size" -lt 512 ]; then
+        cp "../icons/gestos-$((size * 2)).png" "$iconset/icon_${size}x${size}@2x.png"
+    fi
+done
+iconutil -c icns "$iconset" -o "$building/Contents/Resources/AppIcon.icns"
+rm -rf "$iconset"
 # The bundle's version is numbers only.
 short=$(echo "$version" | sed 's/ .*//')
 # When it was built, in seconds since 1970, so that a newer Gestos takes over from an older one
