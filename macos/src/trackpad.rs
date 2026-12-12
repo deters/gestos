@@ -204,22 +204,21 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
         return 0;
     }
     let fingers = unsafe { std::slice::from_raw_parts(fingers, count as usize) };
-    let touching: Vec<&Finger> = fingers.iter().filter(|f| TOUCHING.contains(&f.state)).collect();
-    let middle = (!touching.is_empty()).then(|| {
-        let n = touching.len() as f64;
-        (
-            touching.iter().map(|f| f.normalized.position.x as f64).sum::<f64>() / n,
-            touching.iter().map(|f| f.normalized.position.y as f64).sum::<f64>() / n,
-        )
-    });
+    // Counted and added up in one pass, with nothing allocated: frames come about a hundred times a
+    // second while any finger is on the trackpad, as when it only moves the pointer.
+    let (touching, x, y) = fingers
+        .iter()
+        .filter(|f| TOUCHING.contains(&f.state))
+        .fold((0usize, 0.0, 0.0), |(n, x, y), f| (n + 1, x + f.normalized.position.x as f64, y + f.normalized.position.y as f64));
+    let middle = (touching > 0).then(|| (x / touching as f64, y / touching as f64));
     let device = device as usize;
     let Ok(mut state) = STATE.lock() else { return 0 };
     match &mut *state {
         // Four fingers, one more than draw gestures, move the window under the pointer.
-        Fingers::Idle if moves_windows(touching.len(), wanted) => {
+        Fingers::Idle if moves_windows(touching, wanted) => {
             start_moving(&mut state, middle.expect("touching"), device);
         }
-        Fingers::Idle if touching.len() == wanted && !crate::mouse::paused_here() => {
+        Fingers::Idle if touching == wanted && !crate::mouse::paused_here() => {
             let middle = middle.expect("touching");
             let screen = pointer();
             let mut recognizer = GestureRecognizer::new(SAMPLE_DISTANCE, MIN_PATH_LENGTH);
@@ -231,7 +230,7 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
             crate::app::hand_over(Drawing::Started(screen.0, screen.1, true));
         }
         Fingers::Moving { from, device: moved_on } if *moved_on == device => {
-            if moves_windows(touching.len(), wanted) {
+            if moves_windows(touching, wanted) {
                 // Only once the main thread has placed the window where they were last.
                 if !MOVE_PENDING.swap(true, Ordering::Relaxed) {
                     let (dx, dy) = on_screen(middle.expect("touching"), *from, (0.0, 0.0), aspect_of(device));
@@ -240,8 +239,8 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
             } else {
                 // A finger lifted: the window stays where it got to, and nothing more starts
                 // until they've all lifted.
-                *state = if touching.is_empty() { Fingers::Idle } else { Fingers::Lifting };
-                if touching.is_empty() {
+                *state = if touching == 0 { Fingers::Idle } else { Fingers::Lifting };
+                if touching == 0 {
                     DRAWING.store(false, Ordering::Relaxed);
                     LIFTED_AT.store(now_millis().max(1), Ordering::Relaxed);
                 }
@@ -252,18 +251,18 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
             if let Some(middle) = middle {
                 *last = middle;
             }
-            if touching.len() == wanted {
+            if touching == wanted {
                 let (x, y) = on_screen(middle.expect("touching"), *start, *screen, aspect_of(device));
                 recognizer.set_x(x);
                 recognizer.set_y(y);
                 if recognizer.sync().is_some() {
                     crate::app::hand_over(Drawing::Moved(x, y));
                 }
-            } else if moves_windows(touching.len(), wanted) {
+            } else if moves_windows(touching, wanted) {
                 // A fourth finger landed: they move the window under the pointer instead.
                 crate::app::hand_over(Drawing::Cancelled);
                 start_moving(&mut state, middle.expect("touching"), device);
-            } else if touching.len() > wanted {
+            } else if touching > wanted {
                 // One more finger landed: it isn't this gesture.
                 *state = Fingers::Lifting;
                 crate::app::hand_over(Drawing::Cancelled);
@@ -281,7 +280,7 @@ extern "C" fn on_frame(device: *mut c_void, fingers: *const Finger, count: i32, 
                 }
             }
         }
-        Fingers::Lifting if touching.is_empty() => {
+        Fingers::Lifting if touching == 0 => {
             *state = Fingers::Idle;
             DRAWING.store(false, Ordering::Relaxed);
             LIFTED_AT.store(now_millis().max(1), Ordering::Relaxed);
