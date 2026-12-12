@@ -84,10 +84,16 @@ const MONITORS_SETTLE_MS = 500;
 // lines and columns, and leave the rest of the tile empty.
 const TILE_SLACK = 40;
 
+// The most gestures the chooser asks about, and the most points each one's preview is drawn with.
+// Gestos asks about a few at most, and longer paths are thinned out.
+const MAX_CHOICES = 8;
+const MAX_PREVIEW_POINTS = 2000;
+
 // Apps without a desktop file get a made-up app for each window, so those go by their own id.
 /**
- * Answers a method only when Gestos's daemon asks, as Wayland keeps what's copied and selected
- * from apps that aren't in use, and this would otherwise give it to any program that asks.
+ * Answers a method only when Gestos's daemon asks. Wayland keeps what's copied and selected, and
+ * which app is in use, from apps that aren't in use, and lets no other app open windows or bring
+ * them to the front. This would otherwise do all that for any program that asks.
  *
  * @param {Gio.DBusMethodInvocation} invocation - refused for any other program
  * @param {function(): void} answer - what answers it
@@ -111,8 +117,39 @@ function answerGestosOnly(invocation, answer) {
                 refuse();
                 return;
             }
-            answer();
+            // An error here would otherwise leave Gestos waiting for an answer that never comes.
+            try {
+                answer();
+            } catch (e) {
+                invocation.return_error_literal(Gio.DBusError, Gio.DBusError.FAILED, `${e}`);
+            }
         });
+}
+
+// Nothing is read, opened, or shown over the lock screen, where anyone at the computer can see it.
+function refuseWhileLocked(invocation) {
+    invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied',
+        'Not while the screen is locked');
+}
+
+/**
+ * A gesture's points for its preview, from its coordinates as x and y in turn. Ones that aren't
+ * numbers are left out, and a long path keeps every few points.
+ *
+ * @param {number[]} coordinates - x and y in turn
+ * @returns {{x: number, y: number}[]} the points
+ */
+function previewPoints(coordinates) {
+    const points = [];
+    for (let i = 0; i + 1 < coordinates.length; i += 2) {
+        const [x, y] = [coordinates[i], coordinates[i + 1]];
+        if (Number.isFinite(x) && Number.isFinite(y))
+            points.push({x, y});
+    }
+    if (points.length <= MAX_PREVIEW_POINTS)
+        return points;
+    const step = (points.length - 1) / (MAX_PREVIEW_POINTS - 1);
+    return Array.from({length: MAX_PREVIEW_POINTS}, (_, i) => points[Math.round(i * step)]);
 }
 
 // What file managers copy files as, as the daemon reads them.
@@ -271,8 +308,9 @@ class WindowActions {
         this._gapId = settings.connect('changed::window-gap', () => this._onWorkAreasChanged());
         // Gestos's Preferences can tile every workspace, as they come, without tiling each one.
         this._autoId = settings.connect('changed::tile-automatically', () => this._onAutoChanged());
-        // The Shell says when the session is about to end once the user confirms it.
-        this._endSessionId = Gio.DBus.session.signal_subscribe(null,
+        // The Shell says when the session is about to end once the user confirms it. Only the Shell
+        // is heard, as any program could say the same.
+        this._endSessionId = Gio.DBus.session.signal_subscribe(Gio.DBus.session.get_unique_name(),
             'org.gnome.SessionManager.EndSessionDialog', null,
             '/org/gnome/SessionManager/EndSessionDialog', null, Gio.DBusSignalFlags.NONE,
             (_conn, _sender, _path, _iface, signal) => {
@@ -315,9 +353,15 @@ class WindowActions {
             // gesture apply to.
             GestureStarted: () => this._onGestureStarted(),
         };
+        // Windows behind the lock screen stay where they are. Letting go is still heard, to stop
+        // a drag that started before the screen locked.
+        const heardWhileLocked = new Set(['MiddleDragEnded']);
         this._middleIds = Object.entries(middleHandlers).map(([signal, handler]) =>
             Gio.DBus.session.signal_subscribe(null, DAEMON_INTERFACE, signal, DAEMON_PATH, null,
-                Gio.DBusSignalFlags.NONE, (...args) => handler(args.at(-1))));
+                Gio.DBusSignalFlags.NONE, (...args) => {
+                    if (!Main.sessionMode.isLocked || heardWhileLocked.has(signal))
+                        handler(args.at(-1));
+                }));
         // Windows on no monitor for a moment are placed once they're on one again.
         this._monitorWaits = new Map();
         this._enteredMonitorId = global.display.connect('window-entered-monitor',
@@ -1892,6 +1936,9 @@ class WindowActions {
      * @returns {boolean} whether any window changed
      */
     ToggleTileWindows() {
+        // Anyone can ask for this, and the windows behind the lock screen stay as they are.
+        if (Main.sessionMode.isLocked)
+            return false;
         const workspace = global.workspace_manager.get_active_workspace();
         let changed = true;
         if (this._tilings.has(workspace)) {
@@ -2005,11 +2052,15 @@ class WindowActions {
      * the apps they work in: `org.mozilla.firefox`. A window without a desktop file goes by its
      * window class, and with no window focused, it's empty.
      *
-     * @returns {string} the app
+     * @param {Array} _params - none
+     * @param {Gio.DBusMethodInvocation} invocation - answered with the app
      */
-    FocusedApp() {
-        const window = global.display.focus_window;
-        return window ? appIdOf(window)?.replace(/\.desktop$/, '') ?? '' : '';
+    FocusedAppAsync(_params, invocation) {
+        answerGestosOnly(invocation, () => {
+            const window = global.display.focus_window;
+            const app = window ? appIdOf(window)?.replace(/\.desktop$/, '') ?? '' : '';
+            invocation.return_value(new GLib.Variant('(s)', [app]));
+        });
     }
 
     _onGestureStarted() {
@@ -2021,41 +2072,56 @@ class WindowActions {
      * The app of the window under the pointer where the gesture being run started, as FocusedApp
      * gives the focused window's.
      *
-     * @returns {string} the app, or nothing with no window there
+     * @param {Array} _params - none
+     * @param {Gio.DBusMethodInvocation} invocation - answered with the app, or nothing with no
+     *   window there
      */
-    GestureApp() {
-        const window = this._gestureWindow;
-        return window?.get_compositor_private() ? appIdOf(window)?.replace(/\.desktop$/, '') ?? '' : '';
+    GestureAppAsync(_params, invocation) {
+        answerGestosOnly(invocation, () => {
+            const window = this._gestureWindow;
+            const app = window?.get_compositor_private()
+                ? appIdOf(window)?.replace(/\.desktop$/, '') ?? '' : '';
+            invocation.return_value(new GLib.Variant('(s)', [app]));
+        });
     }
 
     /**
      * Makes the window under the pointer where the gesture being run started the active one, for
      * the gesture's actions to apply to it.
      *
-     * @returns {boolean} whether there was a window to make active
+     * @param {Array} _params - none
+     * @param {Gio.DBusMethodInvocation} invocation - answered with whether there was a window to
+     *   make active
      */
-    ActivateGestureWindow() {
-        const window = this._gestureWindow;
-        if (!window?.get_compositor_private())
-            return false;
-        if (window !== global.display.focus_window)
-            window.activate(global.display.get_current_time_roundtrip());
-        return true;
+    ActivateGestureWindowAsync(_params, invocation) {
+        answerGestosOnly(invocation, () => {
+            const window = this._gestureWindow;
+            const activated = !Main.sessionMode.isLocked && !!window?.get_compositor_private();
+            if (activated && window !== global.display.focus_window)
+                window.activate(global.display.get_current_time_roundtrip());
+            invocation.return_value(new GLib.Variant('(b)', [activated]));
+        });
     }
 
     /**
      * Opens an app, or brings its window to the front if it's open, as clicking it in the dash
      * does. The Shell lets nothing else bring a window to the front.
      *
-     * @param {string} app - the app's desktop file ID without the extension
-     * @returns {boolean} whether the app is installed
+     * @param {Array} params - the app's desktop file ID without the extension
+     * @param {Gio.DBusMethodInvocation} invocation - answered with whether the app is installed
      */
-    OpenApp(app) {
-        const found = Shell.AppSystem.get_default().lookup_app(`${app}.desktop`);
-        // Outside of an input event the Shell's current time is 0, which counts as older than
-        // anything the user did, so a window that's open wouldn't be given focus.
-        found?.activate_full(-1, global.display.get_current_time_roundtrip());
-        return found !== null;
+    OpenAppAsync([app], invocation) {
+        answerGestosOnly(invocation, () => {
+            if (Main.sessionMode.isLocked) {
+                refuseWhileLocked(invocation);
+                return;
+            }
+            const found = Shell.AppSystem.get_default().lookup_app(`${app}.desktop`);
+            // Outside of an input event the Shell's current time is 0, which counts as older than
+            // anything the user did, so a window that's open wouldn't be given focus.
+            found?.activate_full(-1, global.display.get_current_time_roundtrip());
+            invocation.return_value(new GLib.Variant('(b)', [found !== null]));
+        });
     }
 
     /**
@@ -2066,9 +2132,14 @@ class WindowActions {
      * @param {Gio.DBusMethodInvocation} invocation - answered with the text, empty with none
      */
     SelectedTextAsync(_params, invocation) {
-        answerGestosOnly(invocation, () =>
+        answerGestosOnly(invocation, () => {
+            if (Main.sessionMode.isLocked) {
+                refuseWhileLocked(invocation);
+                return;
+            }
             St.Clipboard.get_default().get_text(St.ClipboardType.PRIMARY, (_clipboard, text) =>
-                invocation.return_value(new GLib.Variant('(s)', [text ?? '']))));
+                invocation.return_value(new GLib.Variant('(s)', [text ?? ''])));
+        });
     }
 
     /**
@@ -2080,6 +2151,10 @@ class WindowActions {
      */
     ClearClipboardAsync(_params, invocation) {
         answerGestosOnly(invocation, () => {
+            if (Main.sessionMode.isLocked) {
+                refuseWhileLocked(invocation);
+                return;
+            }
             St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, '');
             invocation.return_value(null);
         });
@@ -2093,48 +2168,70 @@ class WindowActions {
      * @param {Gio.DBusMethodInvocation} invocation - answered with each, empty if there's none
      */
     CopiedAsync(_params, invocation) {
-        answerGestosOnly(invocation, () => answerCopied(invocation));
+        answerGestosOnly(invocation, () => {
+            if (Main.sessionMode.isLocked) {
+                refuseWhileLocked(invocation);
+                return;
+            }
+            answerCopied(invocation);
+        });
     }
 
     /**
      * Asks which of several similar gestures was meant, on a card at the pointer. Gestos asks here
      * on GNOME, as the Shell can show it without a window that takes focus. A new question
-     * replaces one still open, which counts as cancelled.
+     * replaces one still open, which counts as cancelled. While the screen is locked, nothing is
+     * shown, and it counts as cancelled.
      *
      * @param {Array} params - the gestures, each its name, description, and points as x and y in
      *   turn
      * @param {Gio.DBusMethodInvocation} invocation - answered with the chosen one's index, or -1
      */
     ChooseGestureAsync([gestures], invocation) {
-        this._chooser?.close();
-        const entries = gestures.map(([name, description, coordinates]) => ({
-            name,
-            description,
-            points: Array.from({length: Math.floor(coordinates.length / 2)},
-                (_, i) => ({x: coordinates[2 * i], y: coordinates[2 * i + 1]})),
-        }));
-        const chooser = new GestureChooser(entries, choice => {
-            if (this._chooser === chooser)
-                this._chooser = null;
-            invocation.return_value(new GLib.Variant('(i)', [choice]));
+        answerGestosOnly(invocation, () => {
+            if (Main.sessionMode.isLocked) {
+                invocation.return_value(new GLib.Variant('(i)', [-1]));
+                return;
+            }
+            // Gestos asks in its own window when this can't.
+            if (gestures.length === 0 || gestures.length > MAX_CHOICES) {
+                invocation.return_error_literal(Gio.DBusError, Gio.DBusError.INVALID_ARGS,
+                    `Asks about 1 to ${MAX_CHOICES} gestures`);
+                return;
+            }
+            this._chooser?.close();
+            const entries = gestures.map(([name, description, coordinates]) => ({
+                name,
+                description,
+                points: previewPoints(coordinates),
+            }));
+            const chooser = new GestureChooser(entries, choice => {
+                if (this._chooser === chooser)
+                    this._chooser = null;
+                invocation.return_value(new GLib.Variant('(i)', [choice]));
+            });
+            this._chooser = chooser;
+            chooser.open();
         });
-        this._chooser = chooser;
-        chooser.open();
     }
 
     /**
      * Asks the focused window to close, the way its close button does.
      *
-     * @returns {boolean} whether there was a window to close
+     * @param {Array} _params - none
+     * @param {Gio.DBusMethodInvocation} invocation - answered with whether there was a window to
+     *   close
      */
-    CloseWindow() {
-        const window = global.display.focus_window;
-        if (!window?.can_close())
-            return false;
-        // Outside of an input event the Shell's current time is 0, which Mutter can't ping the
-        // window with to find out whether its app is still responding.
-        window.delete(global.display.get_current_time_roundtrip());
-        return true;
+    CloseWindowAsync(_params, invocation) {
+        answerGestosOnly(invocation, () => {
+            const window = global.display.focus_window;
+            const closing = !Main.sessionMode.isLocked && !!window?.can_close();
+            // Outside of an input event the Shell's current time is 0, which Mutter can't ping the
+            // window with to find out whether its app is still responding.
+            if (closing)
+                window.delete(global.display.get_current_time_roundtrip());
+            invocation.return_value(new GLib.Variant('(b)', [closing]));
+        });
     }
 }
 

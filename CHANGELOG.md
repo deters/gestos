@@ -33,6 +33,11 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - AppleScript steps can control other apps again. (macOS)
 - Shortcuts that use the Fn key, such as "Fill", now press Fn. Make gestures for them again. (macOS)
 
+### Security
+
+- Other programs can no longer use Gestos to see which app is in use, open apps, close windows, or show the question that asks which gesture you meant. (GNOME)
+- Messages about gestures, such as the output of a command, and the path of a gesture no longer show over the lock screen. (GNOME)
+
 ## [10.0.0] - 2026-12-06
 
 ### Added

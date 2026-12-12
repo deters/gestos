@@ -65,8 +65,11 @@ export class ActionPanel {
         this._box.destroy();
     }
 
-    // A command's output is shown for the time given, in milliseconds.
+    // A command's output is shown for the time given, in milliseconds. Nothing is shown over the
+    // lock screen, where anyone at the computer could read it.
     _show(iconName, text, failed, printedTime = 0) {
+        if (Main.sessionMode.isLocked)
+            return;
         this._icon.icon_name = iconName;
         this._label.text = text;
         this._label.style = printedTime ? PRINTED_STYLE : LABEL_STYLE;

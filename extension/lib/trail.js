@@ -62,7 +62,8 @@ export class GestureTrail {
 
     _start() {
         this._area.remove_all_transitions();
-        if (!this._settings.get_boolean('show-gesture-path')) {
+        // Gestures don't run while the screen is locked, so their path isn't drawn over it.
+        if (!this._settings.get_boolean('show-gesture-path') || Main.sessionMode.isLocked) {
             this._area.hide();
             return;
         }
