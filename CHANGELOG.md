@@ -37,6 +37,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Gestos's windows had no icon in the taskbar and the window switcher. (X11)
 - Gestos ran several "gestosd" processes when a keyboard or another device also works as a mouse. Now one "gestosd" reads every mouse, and starting it again replaces the one running. (Linux)
 - Tiled windows sometimes kept the size of their tile after Gestos quit or restarted after an update. Gestos then also took 3 seconds to quit. (macOS)
+- Shortcuts with a number, such as Ctrl+1, did nothing when the number row is remapped to type other symbols. Gestos now presses the number on the keypad, which needs Num Lock on. (Linux)
 
 ### Security
 
