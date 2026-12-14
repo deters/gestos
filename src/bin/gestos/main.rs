@@ -2,6 +2,7 @@ mod state;
 mod suggestions;
 mod action_templates;
 mod actions;
+mod command_line;
 mod daemon;
 mod debug_info;
 mod extension;
@@ -62,6 +63,20 @@ fn main() {
     if args.iter().any(|arg| arg == "--choose-gesture") {
         run_gesture_chooser();
         return;
+    }
+
+    match gestos::cli::parse(&args[1..]) {
+        Ok(Some(command)) => {
+            if let Some(status) = command_line::run(command) {
+                std::process::exit(status);
+            }
+        }
+        Ok(None) => {}
+        Err(word) => {
+            eprintln!("gestos: Unknown command \"{word}\".\n");
+            eprint!("{}", gestos::cli::HELP);
+            std::process::exit(gestos::cli::EXIT_USAGE);
+        }
     }
 
     let is_overlay = args.iter().any(|arg| arg == "--overlay");

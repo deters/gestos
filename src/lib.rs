@@ -4,6 +4,7 @@ pub mod app_cache;
 pub mod app_shortcuts;
 pub mod bus;
 pub mod chooser;
+pub mod cli;
 pub mod command_variables;
 pub mod config;
 pub mod folders;
