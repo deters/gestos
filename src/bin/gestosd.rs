@@ -196,12 +196,31 @@ fn is_set_up(node: &Path) -> bool {
     fs::metadata(node).is_ok_and(|meta| meta.gid() != 0 || meta.mode() & 0o077 != 0)
 }
 
-/// The devices to draw gestures with that can be opened now.
+/// The devices to draw gestures with that can be opened now, leaving out those X11 was told to
+/// leave alone, which Gestos's own virtual mouse would bring back.
+#[cfg(target_os = "linux")]
+fn usable_pointer_devices(trigger_code: u16) -> Vec<String> {
+    let left_out = gestos::x11_inputs::left_out_by_x11();
+    find_pointer_devices(Path::new("/sys/class/input"), trigger_code)
+        .into_iter()
+        .filter(|node| is_set_up(Path::new(node)))
+        .filter(|node| !is_left_out(node, &left_out))
+        .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
 fn usable_pointer_devices(trigger_code: u16) -> Vec<String> {
     find_pointer_devices(Path::new("/sys/class/input"), trigger_code)
         .into_iter()
         .filter(|node| is_set_up(Path::new(node)))
         .collect()
+}
+
+/// Whether a device node is one of these, however either is named.
+fn is_left_out(node: &str, left_out: &[PathBuf]) -> bool {
+    let resolved = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let node = resolved(Path::new(node));
+    left_out.iter().any(|other| resolved(other) == node)
 }
 
 /// Listens to these mice with this button from now on, in place of the listeners there are. Before
@@ -225,10 +244,22 @@ fn current_trigger_code() -> u16 {
     gestos::uinput::trigger_button_code(CURRENT_BUTTON.load(Ordering::Relaxed)).unwrap_or_default()
 }
 
+/// Listens to other mice, if the devices to draw gestures with aren't the ones in use.
+fn check_mice(why: &str) {
+    let found = usable_pointer_devices(current_trigger_code());
+    if found != *CURRENT_DEVICES.lock().unwrap() {
+        listen_with(why, found, CURRENT_BUTTON.load(Ordering::Relaxed));
+    }
+}
+
 /// Listens to other mice once the devices to draw gestures with aren't the ones in use: a mouse
 /// was plugged in or taken out, came back as another device, or a touchpad is the only one left.
 /// Only once udev has set a new one up, so that it can be opened. Watched in a thread of its own.
 fn restart_when_mice_change() {
+    // A mouse that X11 disables or floats is let go of, and one it enables or attaches again is
+    // listened to.
+    #[cfg(target_os = "linux")]
+    gestos::x11_inputs::watch_x11_inputs(|| check_mice("X11 enabled or disabled a mouse"));
     std::thread::spawn(move || {
         use gio::prelude::*;
         let context = gio::glib::MainContext::new();
@@ -237,18 +268,12 @@ fn restart_when_mice_change() {
             let Ok(monitor) = devices.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) else {
                 return;
             };
-            let check = move || {
-                let found = usable_pointer_devices(current_trigger_code());
-                if found != *CURRENT_DEVICES.lock().unwrap() {
-                    listen_with("The mice changed", found, CURRENT_BUTTON.load(Ordering::Relaxed));
-                }
-            };
             // One may have come or gone while it was starting.
-            check();
+            check_mice("The mice changed");
             monitor.connect_changed(move |_, _, _, event| {
                 use gio::FileMonitorEvent::*;
                 if matches!(event, Created | Deleted | AttributeChanged) {
-                    check();
+                    check_mice("The mice changed");
                 }
             });
             gio::glib::MainLoop::new(Some(&context), false).run();
@@ -1026,6 +1051,7 @@ fn run_session(
 
     let mut lines = LineBuffer::default();
     let mut points = Vec::new();
+    let mut unfinished = Unfinished { signals, drawing: false, dragging: false };
     let mut templates = prepare_templates(config);
     let mut updates = UpdateThrottle::default();
     let mut drags = UpdateThrottle::<()>::default();
@@ -1114,6 +1140,7 @@ fn run_session(
                 Some(Event::Started(x, y)) => {
                     points.clear();
                     updates = UpdateThrottle::default();
+                    unfinished.drawing = true;
                     let _ = signals.try_send(DaemonSignal::GestureStarted(x, y));
                 }
                 Some(Event::Updated(x, y)) => {
@@ -1126,6 +1153,7 @@ fn run_session(
                     if let Some((x, y)) = updates.last() {
                         let _ = signals.try_send(DaemonSignal::GestureUpdated(x, y));
                     }
+                    unfinished.drawing = false;
                     let _ = signals.try_send(DaemonSignal::GestureEnded);
                 }
                 Some(Event::Point(x, y)) => points.push(gestos::protractor::Point2D { x, y }),
@@ -1144,6 +1172,7 @@ fn run_session(
                 Some(Event::Chord) => show_overview_on_click(&input, wayland_ctx),
                 Some(Event::DragStarted) => {
                     drags = UpdateThrottle::default();
+                    unfinished.dragging = true;
                     let _ = signals.try_send(DaemonSignal::MiddleDragStarted);
                 }
                 Some(Event::DragMoved) => {
@@ -1159,6 +1188,7 @@ fn run_session(
                     if drags.last().is_some() {
                         let _ = signals.try_send(DaemonSignal::MiddleDragMoved);
                     }
+                    unfinished.dragging = false;
                     let _ = signals.try_send(DaemonSignal::MiddleDragEnded);
                 }
                 Some(Event::Held(held)) => input.answer_held(held),
@@ -1167,6 +1197,28 @@ fn run_session(
                 }
                 None => eprintln!("gestosd: Ignoring an unknown message from the input service."),
             }
+        }
+    }
+}
+
+/// A gesture or a middle-button drag that has started and not ended. If the connection ends
+/// first, as when the mouse is unplugged while it's drawn, it's ended there, so that its path
+/// doesn't stay on the screen.
+#[cfg(target_os = "linux")]
+struct Unfinished<'a> {
+    signals: &'a std::sync::mpsc::SyncSender<DaemonSignal>,
+    drawing: bool,
+    dragging: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        if self.drawing {
+            let _ = self.signals.try_send(DaemonSignal::GestureEnded);
+        }
+        if self.dragging {
+            let _ = self.signals.try_send(DaemonSignal::MiddleDragEnded);
         }
     }
 }
@@ -1592,6 +1644,10 @@ fn restart_when_updated() {
 /// Calls `replaced` once a file has been written or replaced and then left alone for `settle`,
 /// and is a program that can be run. Watched in a thread of its own.
 fn when_replaced(path: std::path::PathBuf, settle: Duration, replaced: impl Fn() + Send + Sync + 'static) {
+    // A mouse that X11 disables or floats is let go of, and one it enables or attaches again is
+    // listened to.
+    #[cfg(target_os = "linux")]
+    gestos::x11_inputs::watch_x11_inputs(|| check_mice("X11 enabled or disabled a mouse"));
     std::thread::spawn(move || {
         use gio::prelude::*;
         let context = gio::glib::MainContext::new();
@@ -2121,6 +2177,19 @@ mod tests {
         assert!(matches!(signals[0], DaemonSignal::GestureStarted(x, y) if x == 1.0 && y == 2.0));
         assert!(matches!(signals[1], DaemonSignal::GestureUpdated(x, y) if x == 3.0 && y == 4.0));
         assert!(matches!(signals[2], DaemonSignal::GestureEnded));
+    }
+
+    #[test]
+    fn a_gesture_or_drag_cut_off_by_a_lost_mouse_is_ended() {
+        let (end, _, signals, _) =
+            session_against("unplugged", "ready\nstarted 1 2\ndragstarted\nrefused 0 Lost device\n");
+        assert!(matches!(end, SessionEnd::Refused { permanent: false, .. }));
+        assert!(matches!(signals[..], [
+            DaemonSignal::GestureStarted(..),
+            DaemonSignal::MiddleDragStarted,
+            DaemonSignal::GestureEnded,
+            DaemonSignal::MiddleDragEnded,
+        ]));
     }
 
     #[test]

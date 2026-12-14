@@ -51,6 +51,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Before you import gestures, the confirmation now also shows the AppleScripts that they run. (macOS)
 - Other programs can no longer load their code into Gestos to use its permissions, such as Accessibility. (macOS)
 - The debugging information no longer includes the text that commands print. (macOS)
+- A mouse turned off with "xinput disable", or detached from the pointer with "xinput float", moved the pointer again while Gestos was on. Gestos now leaves such a mouse alone, and uses it again once it is turned back on. (X11)
+- When a mouse was unplugged while drawing a gesture, the drawn path stayed on the screen. (Linux)
 
 ## [10.0.0] - 2026-12-06
 

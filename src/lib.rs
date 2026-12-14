@@ -33,3 +33,5 @@ pub mod smooth;
 pub mod trail;
 pub mod uinput;
 pub mod wayland;
+#[cfg(target_os = "linux")]
+pub mod x11_inputs;
