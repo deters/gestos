@@ -1280,12 +1280,14 @@ fn listen(
     signals: &std::sync::mpsc::SyncSender<DaemonSignal>,
     mut wake_reader: UnixStream,
     stop: std::sync::Arc<AtomicBool>,
+    reloads_seen: u64,
 ) -> Result<(), std::io::Error> {
     // Takes the mouse from a Gestos of an older version still listening to it, which knows
     // nothing of this one.
     let _device_lock = DaemonIpc::acquire(device_path)
         .map_err(|e| std::io::Error::other(format!("Failed to acquire the lock for {device_path}: {e}")))?;
-    let mut listener = ListenerState { stop, reloads: RELOADS.load(Ordering::Relaxed), opened: false };
+    // Counted from when its settings were read, so a reload asked for since isn't missed.
+    let mut listener = ListenerState { stop, reloads: reloads_seen, opened: false };
     let started = Instant::now();
     loop {
         let end = run_session(
@@ -1338,7 +1340,9 @@ fn run_listeners(
     let (events, received) = std::sync::mpsc::channel();
     let _ = NEW_MICE.set(std::sync::Mutex::new(events.clone()));
     let mut numbers = 0u64;
-    let mut start = |devices: &[String], button: i32, config: &Configuration| -> Vec<Listener> {
+    // The settings given were read before the D-Bus service started, so before any reload.
+    let mut reloads_seen = 0;
+    let mut start = |devices: &[String], button: i32, config: &Configuration, reloads_seen: u64| -> Vec<Listener> {
         let devices = distinct_devices(devices);
         if devices.is_empty() {
             println!("gestosd: Waiting for a mouse with button {button}.");
@@ -1358,7 +1362,7 @@ fn run_listeners(
                     .name(format!("listener {number}"))
                     .spawn(move || {
                         let result =
-                            listen(&path, button, sensitivity, config, &wayland_ctx, &signals, wake_reader, stopped);
+                            listen(&path, button, sensitivity, config, &wayland_ctx, &signals, wake_reader, stopped, reloads_seen);
                         if let Err(error) = result {
                             let _ = events.send(ListenerEvent::Ended(number, error));
                         }
@@ -1371,7 +1375,7 @@ fn run_listeners(
             listeners.iter().filter_map(|listener| listener.wake.try_clone().ok()).collect();
         listeners
     };
-    let mut listeners = start(&devices, button, &config);
+    let mut listeners = start(&devices, button, &config, reloads_seen);
 
     for event in received {
         match event {
@@ -1386,10 +1390,16 @@ fn run_listeners(
                     let _ = listener.thread.join();
                 }
                 button = new_button;
+                // Counted before reading, so a reload asked for while reading is made again.
+                let reloads = RELOADS.load(Ordering::Relaxed);
                 if let Some(newer) = CONFIG_PATH.get().and_then(|path| Configuration::load_trusted(path).ok()) {
                     config = newer;
+                    reloads_seen = reloads;
+                    SHOW_PATH.store(config.show_path, Ordering::Relaxed);
+                    *GESTURES_PAUSED.lock().unwrap_or_else(|e| e.into_inner()) = config.gestures_paused.clone();
+                    update_standing_aside();
                 }
-                listeners = start(&devices, button, &config);
+                listeners = start(&devices, button, &config, reloads_seen);
             }
             ListenerEvent::Ended(number, error) => {
                 let Some(index) = listeners.iter().position(|listener| listener.number == number) else {
