@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 const REPLACE_TIMEOUT: Duration = Duration::from_secs(2);
 const REPLACE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
-/// Per-device single-instance lock, held until the process exits.
+/// Single-instance lock, for this user's daemon or for one device, held until the process exits.
 ///
 /// This is a POSIX record lock on a shared memory object. The kernel releases it when the
 /// holder dies and reports the holder's pid on request, so no pid is stored that could go
@@ -62,10 +62,25 @@ fn lock_holder(file: &File) -> Result<Option<libc::pid_t>, Error> {
     }
 }
 
+/// The lock this user's daemon holds while it runs, whatever mice it listens to.
+fn instance_lock_name() -> String {
+    format!("/gestos_uid_{}_daemon", unsafe { libc::getuid() })
+}
+
 impl DaemonIpc {
     /// Takes the lock for `device_name`, asking any running instance to exit first.
     pub fn acquire(device_name: &str) -> Result<Self, Error> {
-        let c_name = CString::new(shm_name(device_name)).map_err(|_| {
+        Self::acquire_named(&shm_name(device_name))
+    }
+
+    /// Takes the lock of this user's daemon, asking a daemon running already to exit first, so
+    /// that only one runs, however many times it's started.
+    pub fn acquire_instance() -> Result<Self, Error> {
+        Self::acquire_named(&instance_lock_name())
+    }
+
+    fn acquire_named(name: &str) -> Result<Self, Error> {
+        let c_name = CString::new(name).map_err(|_| {
             Error::new(ErrorKind::InvalidInput, "device name contains a NUL byte")
         })?;
 
@@ -158,6 +173,35 @@ mod tests {
         writeln!(stdout, "locked").unwrap();
         stdout.flush().unwrap();
         std::thread::sleep(Duration::from_secs(30));
+    }
+
+    const INSTANCE_HOLDER_ENV: &str = "GESTOS_TEST_INSTANCE_LOCK";
+
+    // Runs as a daemon already running when re-executed by the test below.
+    #[test]
+    fn instance_lock_holder_process() {
+        if std::env::var(INSTANCE_HOLDER_ENV).is_err() {
+            return;
+        }
+        let _ipc = DaemonIpc::acquire_instance().unwrap();
+        println!("locked");
+        std::io::stdout().flush().unwrap();
+        std::thread::sleep(Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_second_daemon_replaces_the_one_running() {
+        let mut running = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "ipc::tests::instance_lock_holder_process", "--nocapture"])
+            .env(INSTANCE_HOLDER_ENV, "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = running.stdout.take().unwrap();
+        assert!(BufReader::new(stdout).lines().map_while(Result::ok).any(|l| l.contains("locked")));
+        let ipc = DaemonIpc::acquire_instance().unwrap();
+        assert_eq!(running.wait().unwrap().signal(), Some(libc::SIGTERM));
+        drop(ipc);
     }
 
     const EDITOR_HOLDER_ENV: &str = "GESTOS_TEST_EDITOR_LOCK";
