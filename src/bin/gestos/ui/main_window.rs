@@ -1499,6 +1499,8 @@ pub fn load_action_options(state: &Rc<RefCell<AppState>>) {
 pub fn build_ui(app: &gtk::Application) {
     let window = adw::ApplicationWindow::new(app);
     window.set_title(Some("Gestos"));
+    println!("gestos: Main window opened, in PID {}.", std::process::id());
+    window.connect_destroy(|_| println!("gestos: Main window closed, in PID {}.", std::process::id()));
     // Wide enough for the sidebar beside a page as wide as it reads best at. Narrower, the sidebar
     // and the page take turns, as in GNOME's Settings.
     window.set_default_size(880, 700);

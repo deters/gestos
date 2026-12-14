@@ -68,7 +68,8 @@ mod service {
         }
     }
 
-    fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
+    /// The process at the other end of a connection, and its user.
+    fn peer_credentials(stream: &UnixStream) -> std::io::Result<libc::ucred> {
         let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
         let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
         let result = unsafe {
@@ -81,7 +82,7 @@ mod service {
             )
         };
         if result == 0 {
-            Ok(credentials.uid)
+            Ok(credentials)
         } else {
             Err(std::io::Error::last_os_error())
         }
@@ -274,7 +275,8 @@ mod service {
     }
 
     fn run_session(mut stream: UnixStream) -> Result<(), Refusal> {
-        let peer = peer_uid(&stream).map_err(|e| refused(false, e.to_string()))?;
+        let credentials = peer_credentials(&stream).map_err(|e| refused(false, e.to_string()))?;
+        let peer = credentials.uid;
         let mut lines = LineBuffer::default();
         if active_uid() != Some(peer) {
             return Err(refused(false, "Only the user active on this seat can use gestures."));
@@ -295,6 +297,13 @@ mod service {
             return Err(refused(true, format!("Sensitivity {sensitivity} is out of range.")));
         }
         let mut dev = open_device(&device, target_button)?;
+        println!(
+            "gestos-input: Reading {device} \"{}\" for gestosd PID {} (user {}), in PID {}.",
+            dev.name().unwrap_or("unknown"),
+            credentials.pid,
+            credentials.uid,
+            std::process::id(),
+        );
         let (threshold, min_path_length) = path_thresholds(&dev, sensitivity);
 
         // Create the virtual device first: a grabbed mouse with nowhere to forward its events
@@ -619,8 +628,13 @@ mod service {
         let Ok(mut reply) = stream.try_clone() else {
             return;
         };
-        if let Err(refusal) = run_session(stream) {
-            eprintln!("gestos-input: {}", refusal.message);
+        let client = peer_credentials(&stream).map_or(0, |credentials| credentials.pid);
+        let result = run_session(stream);
+        if result.is_ok() {
+            println!("gestos-input: Session for gestosd PID {client} ended, as it hung up.");
+        }
+        if let Err(refusal) = result {
+            eprintln!("gestos-input: Session for gestosd PID {client} ended: {}", refusal.message);
             // A session that made the stream non-blocking may lose this, which only costs the
             // daemon the reason.
             let _ = reply.write_all(
@@ -656,7 +670,9 @@ mod service {
 
     pub fn main() -> std::process::ExitCode {
         let args: Vec<String> = std::env::args().skip(1).collect();
+        gestos::process_log::log_signals("gestos-input");
         if args.first().is_some_and(|arg| arg == "--listen") {
+            gestos::process_log::started("gestos-input", "the input service, with a thread for each mouse gestosd listens to");
             let path = args.get(1).map_or(SOCKET_PATH, String::as_str);
             if let Err(e) = listen(path) {
                 eprintln!("gestos-input: Cannot listen on {path}: {e}");
@@ -668,7 +684,12 @@ mod service {
             eprintln!("gestos-input: This is a service. Start it through its socket, or with --listen.");
             return std::process::ExitCode::FAILURE;
         };
+        gestos::process_log::started(
+            "gestos-input",
+            "the input service for one mouse: systemd starts one for each mouse gestosd listens to",
+        );
         serve(stream);
+        gestos::process_log::exiting("gestos-input", "its mouse's session ended");
         std::process::ExitCode::SUCCESS
     }
 

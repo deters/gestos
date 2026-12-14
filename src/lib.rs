@@ -22,8 +22,11 @@ pub mod keymap;
 #[cfg(target_os = "linux")]
 pub mod keys;
 pub mod lookup;
+pub mod mice;
 pub mod modifiers;
 pub mod panel;
+#[cfg(target_os = "linux")]
+pub mod process_log;
 pub mod processes;
 pub mod programs;
 pub mod protractor;

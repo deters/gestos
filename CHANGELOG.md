@@ -15,6 +15,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New option "Never Minimize" in Settings: tiling does not minimize the windows of the apps in this list. (GNOME, macOS)
 - New button "Open in Script Editor" for AppleScript steps. (macOS)
 - Commands to control gestures from a terminal without opening the window: `gestos start`, `gestos stop`, `gestos status`, `gestos reload` and `gestos quit`. (Linux)
+- The log now says when each Gestos process starts and ends, with its process ID and why, when the main window opens and closes, which input devices come and go and whether each is used for gestures and why, and which thread of "gestosd" listens to each mouse. The debugging information in Settings also says what each running Gestos process is for. (Linux)
 
 ### Changed
 

@@ -31,9 +31,20 @@ fn run_gesture_chooser() {
         .application_id("io.github.deters.Gestos.Chooser")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
-    app.connect_startup(|_| set_window_icon());
+    app.connect_startup(|_| {
+        set_window_icon();
+        log_start("the list to choose a gesture from, for a gesture that's drawn the same as others");
+    });
+    app.connect_shutdown(|_| gestos::process_log::exiting("gestos", "a gesture was chosen, or none"));
     app.connect_activate(move |app| ui::gesture_chooser::build_chooser_ui(app.upcast_ref(), &entries));
     app.run_with_args::<glib::GString>(&[]);
+}
+
+/// Logs that this process started, and what for. A second start of the app, which only shows the
+/// one running, logs nothing, as it isn't the one that runs.
+fn log_start(role: &str) {
+    gestos::process_log::started("gestos", role);
+    gestos::process_log::log_signals("gestos");
 }
 
 /// Gives Gestos's windows the icon the desktop file names. GTK gives a window no icon of its own,
@@ -89,7 +100,17 @@ fn main() {
             "io.github.deters.Gestos"
         })
         .build();
-    app.connect_startup(|_| set_window_icon());
+    app.connect_startup(move |_| {
+        set_window_icon();
+        log_start(if is_overlay {
+            "the overlay, which shows the path of a gesture and what it did"
+        } else {
+            "the app, the window that edits gestures and settings"
+        });
+    });
+    app.connect_shutdown(move |_| {
+        gestos::process_log::exiting("gestos", if is_overlay { "the overlay closed" } else { "the app quit" })
+    });
 
     if is_overlay {
         app.connect_activate(|app| build_overlay_ui(app.upcast_ref()));

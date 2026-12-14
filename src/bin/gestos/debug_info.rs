@@ -43,11 +43,13 @@ pub fn report() -> String {
     // process for each mouse, so which is which is seen by their parents and devices.
     section(&mut out, "Processes");
     let processes = gestos_processes();
+    let listening = listening(&processes);
     if processes.is_empty() {
         line(&mut out, "Running", "none");
     }
     for process in &processes {
         line(&mut out, &process.name, &describe_process(process));
+        let _ = writeln!(out, "  {}", role(process, &processes, listening.as_ref()));
     }
 
     section(&mut out, "System");
@@ -99,8 +101,18 @@ pub fn report() -> String {
         &gestos::wayland::read_gnome_setting("org.gnome.desktop.peripherals.mouse", "left-handed")
             .unwrap_or_else(|| "not set".to_string()),
     );
-    for mouse in mice() {
-        line(&mut out, "Mouse", &mouse);
+    // Every pointing device and whether gestures are drawn with it, and if so, by which thread.
+    let button = listening.as_ref().map_or_else(configured_button, |listening| listening.button);
+    let code = gestos::uinput::trigger_button_code(button).unwrap_or_default();
+    for node in gestos::mice::survey_now(code) {
+        if node.verdict == gestos::mice::Verdict::NotAPointer {
+            continue;
+        }
+        let thread = listening
+            .as_ref()
+            .and_then(|listening| Some((listening.pid, listening.thread_for(&node.path())?)));
+        let by = thread.map_or(String::new(), |(pid, thread)| format!(", by gestosd PID {pid}, thread \"{thread}\""));
+        line(&mut out, "Device", &format!("{node}{by}"));
     }
 
     if gestos::config::get_environment_suffix() == Some("gnome") {
@@ -171,6 +183,8 @@ pub fn report() -> String {
         section(&mut out, "Last start from the app");
         let _ = writeln!(out, "{}", std::fs::read_to_string(path).unwrap_or_default().trim());
     }
+    section(&mut out, "App log");
+    log(&mut out, &["--user", "_COMM=gestos"], LOG_LINES, None);
     section(&mut out, "Input service log");
     log(&mut out, &["_COMM=gestos-input"], LOG_LINES, None);
     if gestos::config::get_environment_suffix() == Some("gnome") {
@@ -286,17 +300,61 @@ fn describe_process(process: &gestos::processes::Process) -> String {
     format!("pid {}, parent {}{user}: {}", process.pid, process.ppid, process.args.join(" "))
 }
 
-/// The input devices the kernel lists as mice.
-fn mice() -> Vec<String> {
-    read_trimmed("/proc/bus/input/devices")
-        .split("\n\n")
-        .filter(|device| device.lines().any(|line| line.starts_with("H:") && line.contains("mouse")))
-        .filter_map(|device| {
-            let name = device.lines().find_map(|line| line.strip_prefix("N: Name="))?;
-            let handlers = device.lines().find_map(|line| line.strip_prefix("H: Handlers="))?;
-            Some(format!("{} ({})", name.trim_matches('"'), handlers.trim()))
-        })
-        .collect()
+/// The button gestures are drawn with, as picked in Settings, when no gestosd says.
+fn configured_button() -> i32 {
+    Configuration::load_from_file(gestos::config::get_default_config_path())
+        .and_then(|config| config.button)
+        .unwrap_or(3)
+}
+
+/// Which mice the running gestosd listens to, by which of its threads, as it wrote them.
+fn listening(processes: &[gestos::processes::Process]) -> Option<gestos::mice::Listening> {
+    let text = std::fs::read_to_string(gestos::mice::Listening::path()?).ok()?;
+    let listening = gestos::mice::Listening::decode(&text)?;
+    // Left by one that has ended, it says nothing.
+    processes
+        .iter()
+        .any(|process| process.name == "gestosd" && process.pid as u32 == listening.pid)
+        .then_some(listening)
+}
+
+/// What a process is for, so that it's clear why there are as many as there are.
+fn role(
+    process: &gestos::processes::Process,
+    processes: &[gestos::processes::Process],
+    listening: Option<&gestos::mice::Listening>,
+) -> String {
+    let has = |arg: &str| process.args.iter().any(|a| a == arg);
+    match process.name.as_str() {
+        "gestosd" if processes.iter().any(|other| other.name == "gestosd" && other.pid == process.ppid) => {
+            "An earlier version's process for one mouse, started by the gestosd above it.".to_string()
+        }
+        "gestosd" => match listening.filter(|listening| listening.pid == process.pid as u32) {
+            Some(listening) if !listening.listeners.is_empty() => {
+                let threads: Vec<String> = listening
+                    .listeners
+                    .iter()
+                    .map(|(thread, device)| format!("\"{thread}\" {device}"))
+                    .collect();
+                format!(
+                    "Recognizes gestures. One thread for each mouse it listens to: {}.",
+                    threads.join(", ")
+                )
+            }
+            Some(_) => "Recognizes gestures. It's waiting for a mouse.".to_string(),
+            None => "Recognizes gestures, with one thread for each mouse it listens to.".to_string(),
+        },
+        "gestos-input" if has("--listen") => {
+            "The input service: reads the mice for gestosd, with a thread for each.".to_string()
+        }
+        "gestos-input" => {
+            "The input service for one mouse: systemd starts one for each mouse gestosd listens to.".to_string()
+        }
+        _ if has("--overlay") => "Shows the path of a gesture as it's drawn, and what it did.".to_string(),
+        _ if has("--choose-gesture") => "Lists the gestures drawn the same, to choose one.".to_string(),
+        _ if has("--debug-info") => "Writes this debugging information.".to_string(),
+        _ => "The app, which edits gestures and settings.".to_string(),
+    }
 }
 
 fn extension_version(copy: &Path) -> String {

@@ -95,7 +95,7 @@ impl DaemonDbus {
     }
 
     fn stop(&self) {
-        std::process::exit(0);
+        gestos::process_log::exit("gestosd", 0, "asked to stop, by the app or \"gestos stop\"");
     }
 
     #[zbus(signal)]
@@ -117,112 +117,6 @@ impl DaemonDbus {
     async fn command_output(&self, ctxt: &zbus::object_server::SignalContext<'_>, text: String, seconds: u32) -> zbus::Result<()>;
 }
 
-/// Whether a bit is set in a capability bitmap as sysfs shows it: hex words of the kernel's
-/// `long`, the highest first.
-fn has_capability(bitmap: &str, bit: usize) -> bool {
-    let word_bits = usize::BITS as usize;
-    bitmap
-        .split_whitespace()
-        .rev()
-        .nth(bit / word_bits)
-        .and_then(|word| usize::from_str_radix(word, 16).ok())
-        .is_some_and(|word| word & (1 << (bit % word_bits)) != 0)
-}
-
-/// What kind of pointer an input device is, from its capabilities in sysfs.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Pointer {
-    /// A mouse, trackball or trackpoint, which moves by relative steps.
-    Relative,
-    /// A touchpad or tablet, which reports where it's touched.
-    Absolute,
-}
-
-/// The kind of pointer a device in sysfs is, if it has the trigger button. Gestos's own virtual
-/// devices, which forward a grabbed mouse, are left out, or one would grab what it forwards.
-fn pointer_kind(device: &Path, trigger_code: u16) -> Option<Pointer> {
-    let resolved = fs::canonicalize(device).ok()?;
-    if resolved.to_string_lossy().contains("/devices/virtual/input/") {
-        return None;
-    }
-    let capability = |name: &str| {
-        fs::read_to_string(device.join("device/capabilities").join(name)).unwrap_or_default()
-    };
-    if !has_capability(&capability("key"), trigger_code as usize) {
-        return None;
-    }
-    // X and Y are the first two axes, of either kind.
-    let has_axes = |bitmap: String| has_capability(&bitmap, 0) && has_capability(&bitmap, 1);
-    if has_axes(capability("rel")) {
-        Some(Pointer::Relative)
-    } else if has_axes(capability("abs")) {
-        Some(Pointer::Absolute)
-    } else {
-        None
-    }
-}
-
-/// The devices to draw gestures with: every mouse with the trigger button, as a laptop's touchpad
-/// or a second mouse can come first. Touchpads are only used when there's no mouse, as forwarding
-/// one leaves out what makes it a touchpad, like multitouch.
-fn find_pointer_devices(sys_input: &Path, trigger_code: u16) -> Vec<String> {
-    let mut found: Vec<(u32, Pointer)> = fs::read_dir(sys_input)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let number = name.strip_prefix("event")?.parse().ok()?;
-            Some((number, pointer_kind(&entry.path(), trigger_code)?))
-        })
-        .collect();
-    found.sort_by_key(|(number, _)| *number);
-    let kind = if found.iter().any(|(_, kind)| *kind == Pointer::Relative) {
-        Pointer::Relative
-    } else {
-        Pointer::Absolute
-    };
-    found
-        .into_iter()
-        .filter(|(_, k)| *k == kind)
-        .map(|(number, _)| format!("/dev/input/event{number}"))
-        .collect()
-}
-
-/// Whether udev has set up a device node for the users who may open it. The kernel makes it
-/// root's alone, and udev then gives it to a group, or to the user at the seat.
-fn is_set_up(node: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    fs::metadata(node).is_ok_and(|meta| meta.gid() != 0 || meta.mode() & 0o077 != 0)
-}
-
-/// The devices to draw gestures with that can be opened now, leaving out those X11 was told to
-/// leave alone, which Gestos's own virtual mouse would bring back.
-#[cfg(target_os = "linux")]
-fn usable_pointer_devices(trigger_code: u16) -> Vec<String> {
-    let left_out = gestos::x11_inputs::left_out_by_x11();
-    find_pointer_devices(Path::new("/sys/class/input"), trigger_code)
-        .into_iter()
-        .filter(|node| is_set_up(Path::new(node)))
-        .filter(|node| !is_left_out(node, &left_out))
-        .collect()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn usable_pointer_devices(trigger_code: u16) -> Vec<String> {
-    find_pointer_devices(Path::new("/sys/class/input"), trigger_code)
-        .into_iter()
-        .filter(|node| is_set_up(Path::new(node)))
-        .collect()
-}
-
-/// Whether a device node is one of these, however either is named.
-fn is_left_out(node: &str, left_out: &[PathBuf]) -> bool {
-    let resolved = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let node = resolved(Path::new(node));
-    left_out.iter().any(|other| resolved(other) == node)
-}
-
 /// Listens to these mice with this button from now on, in place of the listeners there are. Before
 /// the listeners start, it starts over instead.
 fn listen_with(why: &str, devices: Vec<String>, button: i32) {
@@ -242,6 +136,33 @@ fn wake_listeners() {
 
 fn current_trigger_code() -> u16 {
     gestos::uinput::trigger_button_code(CURRENT_BUTTON.load(Ordering::Relaxed)).unwrap_or_default()
+}
+
+/// The input devices as they were last looked at, so that what changes can be logged.
+static LAST_SURVEY: std::sync::Mutex<Vec<gestos::mice::InputNode>> = std::sync::Mutex::new(Vec::new());
+
+/// The devices to draw gestures with now. Logs each input device that came, went, or is now used
+/// or left out for another reason, and why, so the log shows why a mouse is listened to or not.
+/// The first time, every device is logged.
+fn usable_pointer_devices(trigger_code: u16) -> Vec<String> {
+    let survey = gestos::mice::survey_now(trigger_code);
+    let mut last = LAST_SURVEY.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_empty() {
+        for node in &survey {
+            println!("gestosd: Device found: {node}");
+        }
+    } else {
+        for line in gestos::mice::changes(&last, &survey) {
+            println!("gestosd: {line}");
+        }
+    }
+    let used = survey
+        .iter()
+        .filter(|node| node.verdict == gestos::mice::Verdict::Used)
+        .map(|node| node.path())
+        .collect();
+    *last = survey;
+    used
 }
 
 /// Listens to other mice, if the devices to draw gestures with aren't the ones in use.
@@ -1133,8 +1054,12 @@ fn run_session(
                 Some(Event::Ready) => {
                     listener.opened = true;
                     println!(
-                        "Listening for events from {} (button {})",
-                        device_path, trigger_button
+                        "gestosd: Listening to {} \"{}\" (button {}) in PID {}, thread \"{}\".",
+                        device_path,
+                        device_name(device_path),
+                        trigger_button,
+                        std::process::id(),
+                        std::thread::current().name().unwrap_or("main"),
                     );
                 }
                 Some(Event::Started(x, y)) => {
@@ -1364,6 +1289,34 @@ fn listen(
     }
 }
 
+/// A device's name, as the kernel has it, from its node, or "unknown".
+fn device_name(device_path: &str) -> String {
+    let resolved = fs::canonicalize(device_path).unwrap_or_else(|_| PathBuf::from(device_path));
+    resolved
+        .file_name()
+        .and_then(|node| fs::read_to_string(Path::new("/sys/class/input").join(node).join("device/name")).ok())
+        .map(|name| name.trim().to_string())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Writes which thread listens to which mouse, for the debugging information.
+#[cfg(target_os = "linux")]
+fn write_listeners(listeners: &[Listener]) {
+    let Some(path) = gestos::mice::Listening::path() else { return };
+    let listening = gestos::mice::Listening {
+        pid: std::process::id(),
+        button: CURRENT_BUTTON.load(Ordering::Relaxed),
+        listeners: listeners
+            .iter()
+            .map(|listener| (format!("listener {}", listener.number), listener.device.clone()))
+            .collect(),
+    };
+    let temporary = path.with_extension("new");
+    if fs::write(&temporary, listening.encode()).is_ok() {
+        let _ = fs::rename(&temporary, &path);
+    }
+}
+
 /// The mice to listen to, each once, however many paths lead to it.
 fn distinct_devices(devices: &[String]) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
@@ -1425,6 +1378,7 @@ fn run_listeners(
             .collect();
         *WAKERS.lock().unwrap_or_else(|e| e.into_inner()) =
             listeners.iter().filter_map(|listener| listener.wake.try_clone().ok()).collect();
+        write_listeners(&listeners);
         listeners
     };
     let mut listeners = start(&devices, button, &config, reloads_seen);
@@ -1462,6 +1416,7 @@ fn run_listeners(
                 eprintln!("gestosd: Stopped listening to {}: {error}", listener.device);
                 *WAKERS.lock().unwrap_or_else(|e| e.into_inner()) =
                     listeners.iter().filter_map(|listener| listener.wake.try_clone().ok()).collect();
+                write_listeners(&listeners);
                 if listeners.is_empty() {
                     return Err(error);
                 }
@@ -1621,12 +1576,12 @@ fn restart_when_hand_changes(started_left_handed: bool) {
 /// Starts over as it was started the first time, in place of this process, so whatever started
 /// it still has it.
 fn restart(why: &str) -> ! {
-    println!("gestosd: {why}. Restarting...");
+    println!("gestosd: {why}. Restarting in place, keeping PID {}...", std::process::id());
     let mut args = std::env::args_os();
     let program = args.next().unwrap_or_else(|| "gestosd".into());
     let error = std::os::unix::process::CommandExt::exec(Command::new(program).args(args));
     eprintln!("gestosd: Could not restart: {error}");
-    std::process::exit(1);
+    gestos::process_log::exit("gestosd", 1, "it couldn't restart");
 }
 
 /// How long the program file must stay unchanged before the new one is run, as an update replaces
@@ -1775,8 +1730,11 @@ fn main() {
     // Turned off in Settings, gestures stay off when they're started at login. Picking a
     // button there takes the mark away and starts them. A mouse named on the command line is
     // listened to all the same.
+    gestos::process_log::started("gestosd", "the gestures daemon, which listens to every mouse in a thread of its own");
+    gestos::process_log::log_signals("gestosd");
     if devices.is_empty() && gestos::config::turned_off_path().exists() {
         println!("Gestures are turned off in Settings, under \"Mouse Gestures\".");
+        gestos::process_log::exiting("gestosd", "gestures are turned off in Settings");
         return;
     }
 
@@ -1798,13 +1756,13 @@ fn main() {
 
     if gestos::uinput::trigger_button_code(button).is_none() {
         eprintln!("Error: trigger {} is not a mouse button.", button);
-        std::process::exit(EXIT_PERMANENT_ERROR);
+        gestos::process_log::exit("gestosd", EXIT_PERMANENT_ERROR, "the button to draw with isn't a mouse button");
     }
 
     // It would run gestures' commands as root, and read root's settings instead of the user's.
     if nix::unistd::getuid().is_root() {
         eprintln!("ERROR: gestosd must run as your own user, not as root.");
-        std::process::exit(EXIT_PERMANENT_ERROR);
+        gestos::process_log::exit("gestosd", EXIT_PERMANENT_ERROR, "it was started as root");
     }
 
     migrate_legacy_files();
@@ -1838,11 +1796,11 @@ fn main() {
         if custom_config.is_none() {
             eprintln!("Please run gestos first to initialize the configuration.");
         }
-        std::process::exit(1);
+        gestos::process_log::exit("gestosd", 1, "there are no settings to read");
     }
     let config = Configuration::load_trusted(&config_path).unwrap_or_else(|problem| {
         eprintln!("ERROR: {problem}");
-        std::process::exit(1);
+        gestos::process_log::exit("gestosd", 1, "its settings couldn't be read");
     });
 
     // Only now, so that a daemon that can't start doesn't take a working one down with it
@@ -1854,7 +1812,7 @@ fn main() {
         Ok(lock) => lock,
         Err(e) => {
             eprintln!("Failed to acquire the gestosd instance lock: {}", e);
-            std::process::exit(1);
+            gestos::process_log::exit("gestosd", 1, "it couldn't tell whether another gestosd is running");
         }
     };
 
@@ -1875,7 +1833,7 @@ fn main() {
     if let Err(e) = run_listeners(devices, button, sensitivity, config, wayland_ctx) {
         eprintln!("gestosd: Daemon error: {}", e);
         let permanent = e.kind() == std::io::ErrorKind::InvalidInput;
-        std::process::exit(if permanent { EXIT_PERMANENT_ERROR } else { 1 });
+        gestos::process_log::exit("gestosd", if permanent { EXIT_PERMANENT_ERROR } else { 1 }, "no mouse is listened to any more");
     }
 }
 
@@ -2363,99 +2321,5 @@ mod tests {
         assert_eq!(names(vec![sample_gesture("close", ""), close_tab]), ["close-tab"]);
         let both = vec![sample_gesture("close", ""), sample_gesture("back", "")];
         assert_eq!(names(both), ["close", "back"]);
-    }
-
-    #[test]
-    fn capability_bits_count_from_the_last_word() {
-        // BTN_RIGHT is 0x111: bit 17 of the fifth 64-bit word, in a mouse's key bitmap.
-        let mouse_keys = "70000 0 0 0 0";
-        assert!(has_capability(mouse_keys, 0x111));
-        assert!(has_capability(mouse_keys, 0x110));
-        assert!(!has_capability(mouse_keys, 0x113));
-        assert!(has_capability("143", 0));
-        assert!(has_capability("143", 1));
-        assert!(!has_capability("140", 0));
-        assert!(!has_capability("", 0));
-    }
-
-    /// A sysfs tree of input devices, like /sys/class/input, that goes away after the test.
-    struct FakeSysfs(PathBuf);
-
-    impl FakeSysfs {
-        fn new(test: &str) -> Self {
-            let root = std::env::temp_dir()
-                .join(format!("gestosd-sysfs-{}-{}", test, std::process::id()));
-            let _ = fs::remove_dir_all(&root);
-            fs::create_dir_all(root.join("class")).unwrap();
-            FakeSysfs(root)
-        }
-
-        fn class(&self) -> PathBuf {
-            self.0.join("class")
-        }
-
-        fn add(&self, event: u32, under: &str, key: &str, rel: &str, abs: &str) {
-            let node = self.0.join(under).join(format!("input{event}/event{event}"));
-            let capabilities = node.join("device/capabilities");
-            fs::create_dir_all(&capabilities).unwrap();
-            for (name, bitmap) in [("key", key), ("rel", rel), ("abs", abs)] {
-                fs::write(capabilities.join(name), format!("{bitmap}\n")).unwrap();
-            }
-            std::os::unix::fs::symlink(&node, self.class().join(format!("event{event}")))
-                .unwrap();
-        }
-    }
-
-    impl Drop for FakeSysfs {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    const MOUSE_KEYS: &str = "1f0000 0 0 0 0";
-    const MOUSE_AXES: &str = "143";
-    const XY: &str = "3";
-    const KEYBOARD_KEYS: &str = "fffffffffffffffe";
-
-    #[test]
-    fn every_mouse_with_the_trigger_button_is_used() {
-        let sysfs = FakeSysfs::new("mice");
-        sysfs.add(3, "devices/pci/usb1", MOUSE_KEYS, MOUSE_AXES, "0");
-        sysfs.add(12, "devices/pci/usb2", MOUSE_KEYS, MOUSE_AXES, "0");
-        sysfs.add(4, "devices/platform/i8042", KEYBOARD_KEYS, "0", "0");
-        assert_eq!(
-            find_pointer_devices(&sysfs.class(), 0x111),
-            ["/dev/input/event3", "/dev/input/event12"]
-        );
-    }
-
-    #[test]
-    fn a_touchpad_is_only_used_without_a_mouse() {
-        let sysfs = FakeSysfs::new("touchpad");
-        // Its buttons, and the touch and finger counts a touchpad has.
-        sysfs.add(5, "devices/platform/i8042", "420 30000 0 0 0 0", "0", XY);
-        assert_eq!(find_pointer_devices(&sysfs.class(), 0x111), ["/dev/input/event5"]);
-        sysfs.add(9, "devices/pci/usb1", MOUSE_KEYS, MOUSE_AXES, "0");
-        assert_eq!(find_pointer_devices(&sysfs.class(), 0x111), ["/dev/input/event9"]);
-    }
-
-    #[test]
-    fn a_mouse_without_the_trigger_button_is_left_out() {
-        let sysfs = FakeSysfs::new("buttons");
-        sysfs.add(3, "devices/pci/usb1", MOUSE_KEYS, MOUSE_AXES, "0");
-        assert!(find_pointer_devices(&sysfs.class(), 0x116).is_empty());
-    }
-
-    #[test]
-    fn gestos_own_forwarders_are_left_out() {
-        let sysfs = FakeSysfs::new("virtual");
-        sysfs.add(3, "devices/pci/usb1", MOUSE_KEYS, MOUSE_AXES, "0");
-        sysfs.add(20, "devices/virtual/input", MOUSE_KEYS, MOUSE_AXES, "0");
-        // Bluetooth LE mice are virtual too, but under uhid, and count.
-        sysfs.add(21, "devices/virtual/misc/uhid/0005:046D:B023.0001", MOUSE_KEYS, MOUSE_AXES, "0");
-        assert_eq!(
-            find_pointer_devices(&sysfs.class(), 0x111),
-            ["/dev/input/event3", "/dev/input/event21"]
-        );
     }
 }
