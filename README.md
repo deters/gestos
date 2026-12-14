@@ -85,6 +85,21 @@ To build without the GNOME extension, add `-Dgnome_extension=false` to `meson se
 
 Updating an older install? Run the install step again. It drops the Set-Group-ID bit `gestosd` used to have and starts the input service.
 
+## Command Line
+
+`gestos` takes commands to control gestures from a terminal or a script, without opening the window:
+
+```sh
+gestos start    # turn gestures on, also at login
+gestos stop     # turn gestures off, also at login
+gestos status   # say whether gestures are on; exits with 0 when they are, 3 when not
+gestos reload   # read your gestures and settings again
+gestos quit     # close the Gestos window; gestures keep working
+gestos open     # open the Gestos window, as gestos alone does
+```
+
+`enable` and `disable` are the same as `start` and `stop`. `gestos --help` lists them all.
+
 ## Troubleshooting
 
 When you [report a bug](https://github.com/deters/gestos/issues), paste the debugging information in it. To copy it, click "Copy" next to "Debugging Information" in Settings, under "Troubleshooting". You can also paste the output of `gestos --debug-info`.

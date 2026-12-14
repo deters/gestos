@@ -275,6 +275,19 @@ pub fn reload_daemon<W: IsA<gtk::Window>>(
         return;
     }
 
+    if let Err(zbus::Error::FDO(ref fdo_err)) = ask_to_reload(conn) {
+        if let Some(p) = parent {
+            // The message alone, like "Invalid configuration file format", doesn't say what failed.
+            show_error_dialog_titled(p, Some("Couldn't Reload Your Gestures"), &fdo_err.to_string());
+        } else {
+            eprintln!("gestos reload error: {}", fdo_err);
+        }
+    }
+}
+
+/// Asks the running daemon to read the gestures and settings again. Only for a daemon known to
+/// run, as asking would start one.
+pub fn ask_to_reload(conn: Option<&zbus::blocking::Connection>) -> zbus::Result<()> {
     let dbus_name = gestos::config::get_dbus_name();
     let reload_via_dbus = || -> zbus::Result<()> {
         let proxy = if let Some(c) = conn {
@@ -296,15 +309,7 @@ pub fn reload_daemon<W: IsA<gtk::Window>>(
         let _: () = proxy.call("Reload", &())?;
         Ok(())
     };
-
-    if let Err(zbus::Error::FDO(ref fdo_err)) = reload_via_dbus() {
-        if let Some(p) = parent {
-            // The message alone, like "Invalid configuration file format", doesn't say what failed.
-            show_error_dialog_titled(p, Some("Couldn't Reload Your Gestures"), &fdo_err.to_string());
-        } else {
-            eprintln!("gestos reload error: {}", fdo_err);
-        }
-    }
+    reload_via_dbus()
 }
 
 #[cfg(test)]

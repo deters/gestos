@@ -14,6 +14,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New category "Open Folder": a gesture can open a folder, such as Downloads or one you choose.
 - New option "Never Minimize" in Settings: tiling does not minimize the windows of the apps in this list. (GNOME, macOS)
 - New button "Open in Script Editor" for AppleScript steps. (macOS)
+- Commands to control gestures from a terminal without opening the window: `gestos start`, `gestos stop`, `gestos status`, `gestos reload` and `gestos quit`. (Linux)
 
 ### Changed
 
