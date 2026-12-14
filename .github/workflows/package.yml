@@ -252,11 +252,28 @@ jobs:
           keychain="$RUNNER_TEMP/signing.keychain-db"
           keychain_password=$(openssl rand -hex 16)
           printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          # OpenSSL 3, as Homebrew installs it, makes bundles the keychain can't import, which it
+          # takes for a wrong password. So it's opened with OpenSSL and made again the old way,
+          # which the keychain imports. A password kept with its line's end is tried without it.
+          ssl="$(brew --prefix openssl@3 2>/dev/null)/bin/openssl"
+          [ -x "$ssl" ] || ssl=openssl
+          export PASSWORD
+          if ! "$ssl" pkcs12 -in "$RUNNER_TEMP/signing.p12" -passin env:PASSWORD -noout 2>/dev/null; then
+            PASSWORD=$(printf '%s' "$PASSWORD" | tr -d '\r\n')
+          fi
+          if ! "$ssl" pkcs12 -in "$RUNNER_TEMP/signing.p12" -passin env:PASSWORD -noout 2>/dev/null; then
+            echo "::error::MACOS_SIGNING_PASSWORD doesn't open MACOS_SIGNING_CERTIFICATE. Set both again from the same Gestos-Release-Signing.p12 and its password.txt."
+            exit 1
+          fi
+          "$ssl" pkcs12 -in "$RUNNER_TEMP/signing.p12" -passin env:PASSWORD -nodes -out "$RUNNER_TEMP/signing.pem" 2>/dev/null
+          "$ssl" pkcs12 -export -legacy -in "$RUNNER_TEMP/signing.pem" -name "Gestos Release Signing" \
+            -passout env:PASSWORD -out "$RUNNER_TEMP/signing-legacy.p12"
+          rm -f "$RUNNER_TEMP/signing.pem" "$RUNNER_TEMP/signing.p12"
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign >/dev/null
-          rm -f "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing-legacy.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign >/dev/null
+          rm -f "$RUNNER_TEMP/signing-legacy.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')

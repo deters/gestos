@@ -49,8 +49,13 @@ CONF
 openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -config "$dir/cert.conf" \
     -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
 password=$(openssl rand -hex 16)
-# The keychain only imports a key with its certificate from a password-protected bundle.
-openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" -name "$name" \
+# The keychain only imports a key with its certificate from a password-protected bundle, made the
+# old way: it can't import what OpenSSL 3, as Homebrew installs it, makes by default.
+legacy=
+if openssl version | grep -q '^OpenSSL 3'; then
+    legacy=-legacy
+fi
+openssl pkcs12 -export $legacy -inkey "$dir/key.pem" -in "$dir/cert.pem" -name "$name" \
     -out "$folder/Gestos-Release-Signing.p12" -passout "pass:$password"
 umask 077
 printf '%s\n' "$password" > "$folder/password.txt"
