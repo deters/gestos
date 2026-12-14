@@ -136,11 +136,41 @@ fn modifier_symbols(name: &str) -> Option<&'static [&'static str]> {
 /// needs Shift or AltGr on it brings that key along. Anything the layout doesn't know falls back
 /// to the fixed table. A shortcut with an unknown key is rejected as a whole, because pressing
 /// only the known part would be a different shortcut.
+///
+/// A digit the number row doesn't type, because the layout or a remap leaves it out, is pressed
+/// on the keypad, which types it while Num Lock is on.
 #[cfg(target_os = "linux")]
 pub fn parse_key_combo_on(
     keys: &str,
     layout: Option<&crate::keymap::LayoutKeys>,
 ) -> Result<Vec<u16>, String> {
+    parse_key_combo_where(keys, layout, || crate::keymap::number_row_digits(layout))
+}
+
+/// The keypad's digit keys, by digit.
+#[cfg(target_os = "linux")]
+const KEYPAD_DIGITS: [KeyCode; 10] = [
+    KeyCode::KEY_KP0,
+    KeyCode::KEY_KP1,
+    KeyCode::KEY_KP2,
+    KeyCode::KEY_KP3,
+    KeyCode::KEY_KP4,
+    KeyCode::KEY_KP5,
+    KeyCode::KEY_KP6,
+    KeyCode::KEY_KP7,
+    KeyCode::KEY_KP8,
+    KeyCode::KEY_KP9,
+];
+
+/// The same, told which digits the number row types, which is only asked when a shortcut has one.
+#[cfg(target_os = "linux")]
+fn parse_key_combo_where(
+    keys: &str,
+    layout: Option<&crate::keymap::LayoutKeys>,
+    number_row: impl FnOnce() -> [bool; 10],
+) -> Result<Vec<u16>, String> {
+    let mut number_row = Some(number_row);
+    let mut row_digits = None;
     let mut codes = Vec::new();
     let mut add = |code: u16| {
         if !codes.contains(&code) {
@@ -148,6 +178,13 @@ pub fn parse_key_combo_on(
         }
     };
     for token in keys.split(['+', ' ']).filter(|token| !token.is_empty()) {
+        if let Some(digit) = token.parse::<usize>().ok().filter(|_| token.len() == 1) {
+            let row = row_digits.get_or_insert_with(|| number_row.take().map_or([true; 10], |f| f()));
+            if !row[digit] {
+                add(KEYPAD_DIGITS[digit].0);
+                continue;
+            }
+        }
         let found = layout.and_then(|layout| {
             modifier_symbols(token)
                 .unwrap_or(&[token])
@@ -245,6 +282,58 @@ mod tests {
         assert_eq!(
             parse_key_combo_on("Control_R+Alt+t", Some(&swapped)),
             Ok(vec![KeyCode::KEY_RIGHTMETA.0, KeyCode::KEY_LEFTALT.0, KeyCode::KEY_T.0])
+        );
+    }
+
+    #[test]
+    fn digits_the_number_row_does_not_type_are_pressed_on_the_keypad() {
+        let without = |digits: &[usize]| {
+            let mut row = [true; 10];
+            for digit in digits {
+                row[*digit] = false;
+            }
+            row
+        };
+        assert_eq!(
+            parse_key_combo_where("Control+1", None, || without(&[1, 2])),
+            Ok(vec![KeyCode::KEY_LEFTCTRL.0, KeyCode::KEY_KP1.0])
+        );
+        assert_eq!(
+            parse_key_combo_where("Super+0", None, || without(&[0])),
+            Ok(vec![KeyCode::KEY_LEFTMETA.0, KeyCode::KEY_KP0.0])
+        );
+        // Digits the row still types stay on it.
+        assert_eq!(
+            parse_key_combo_where("Control+3", None, || without(&[1, 2])),
+            Ok(vec![KeyCode::KEY_LEFTCTRL.0, KeyCode::KEY_3.0])
+        );
+        // A shortcut without a digit doesn't ask.
+        assert_eq!(
+            parse_key_combo_where("Control+t", None, || panic!("asked")),
+            Ok(vec![KeyCode::KEY_LEFTCTRL.0, KeyCode::KEY_T.0])
+        );
+        // Function keys and names with digits aren't digits.
+        assert_eq!(
+            parse_key_combo_where("F1", None, || without(&[1])),
+            Ok(vec![KeyCode::KEY_F1.0])
+        );
+    }
+
+    #[test]
+    fn a_layout_with_digits_on_the_number_row_keeps_them_there() {
+        use crate::keymap::{LayoutKeys, LayoutName};
+        let Some(french) = LayoutKeys::compile(&LayoutName {
+            layout: "fr".to_string(),
+            ..Default::default()
+        }) else {
+            return;
+        };
+        // French types 1 with Shift, on the same key.
+        assert_eq!(
+            parse_key_combo_where("Control+1", Some(&french), || {
+                crate::keymap::number_row_digits(Some(&french))
+            }),
+            Ok(vec![KeyCode::KEY_LEFTCTRL.0, KeyCode::KEY_LEFTSHIFT.0, KeyCode::KEY_1.0])
         );
     }
 

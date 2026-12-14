@@ -397,6 +397,55 @@ pub fn current_layout_keys() -> Option<Arc<LayoutKeys>> {
     keys
 }
 
+/// The number-row keys, by the digit they type on a US layout.
+const NUMBER_ROW: [u16; 10] = [11, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+/// Which digits the number row types, by digit. A layout or a remap can leave them out, as when
+/// the row types symbols and digits come only from the keypad. Each digit counts as typed when
+/// nothing says otherwise.
+pub fn number_row_digits(layout: Option<&LayoutKeys>) -> [bool; 10] {
+    let mut digits = [true; 10];
+    if let Some(layout) = layout {
+        for (digit, typed) in digits.iter_mut().enumerate() {
+            *typed = layout
+                .lookup(&digit.to_string())
+                .is_some_and(|(key, _, _)| NUMBER_ROW.contains(&key));
+        }
+    }
+    // `xmodmap` changes the X server's keys without changing the layout's name.
+    if crate::active_app::is_x11_session() {
+        if let Some(live) = x11_number_row_digits() {
+            for (typed, live) in digits.iter_mut().zip(live) {
+                *typed &= live;
+            }
+        }
+    }
+    digits
+}
+
+/// Which digits the number row types on the X server, its remaps included.
+fn x11_number_row_digits() -> Option<[bool; 10]> {
+    use x11rb::protocol::xproto::ConnectionExt;
+    let (conn, _) = x11rb::connect(None).ok()?;
+    // X key codes are the kernel's plus 8, and the row's run from 1 to 0 in order.
+    let first = (NUMBER_ROW[1] + XKB_KEYCODE_OFFSET as u16) as u8;
+    let reply = conn.get_keyboard_mapping(first, 10).ok()?.reply().ok()?;
+    Some(digits_in_row_keysyms(reply.keysyms_per_keycode, &reply.keysyms))
+}
+
+/// Which digits appear among the symbols of the ten number-row keys, given in order from 1 to 0
+/// with the same number of symbols for each key.
+fn digits_in_row_keysyms(per_key: u8, keysyms: &[u32]) -> [bool; 10] {
+    let mut digits = [false; 10];
+    for symbol in keysyms.iter().take(per_key as usize * 10) {
+        // Digit symbols are their ASCII codes.
+        if (0x30..=0x39).contains(symbol) {
+            digits[(*symbol - 0x30) as usize] = true;
+        }
+    }
+    digits
+}
+
 /// What held keys mean on the layout in use, remaps like Ctrl and Win swapped included.
 pub fn held_modifiers(held: &HeldKeys) -> Modifiers {
     if held.is_empty() {
@@ -415,6 +464,34 @@ mod tests {
 
     fn name(layout: &str, variant: &str) -> LayoutName {
         LayoutName::new(layout, variant)
+    }
+
+    #[test]
+    fn the_x_server_says_which_digits_the_number_row_types() {
+        // Two symbols for each key: 1 and !, 2 and @, and so on, as on a US keyboard.
+        let us: Vec<u32> = "1!2@3#4$5%6^7&8*9(0)".chars().map(|c| c as u32).collect();
+        assert_eq!(digits_in_row_keysyms(2, &us), [true; 10]);
+        // Remapped so the row types its symbols only, as with xmodmap.
+        let symbols: Vec<u32> = "!!@@##$$%%^^&&**(())".chars().map(|c| c as u32).collect();
+        assert_eq!(digits_in_row_keysyms(2, &symbols), [false; 10]);
+        // AZERTY types the digits with Shift, on the same keys.
+        let french: Vec<u32> = [0x26, 0x31, 0xe9, 0x32, 0x22, 0x33, 0x27, 0x34, 0x28, 0x35, 0x2d,
+            0x36, 0xe8, 0x37, 0x5f, 0x38, 0xe7, 0x39, 0xe0, 0x30]
+        .to_vec();
+        assert_eq!(digits_in_row_keysyms(2, &french), [true; 10]);
+    }
+
+    #[test]
+    fn layouts_type_digits_on_the_number_row_with_or_without_shift() {
+        for layout in ["us", "fr", "de"] {
+            let Some(keys) = LayoutKeys::compile(&name(layout, "")) else { return };
+            let digits: Vec<bool> = (0..10)
+                .map(|digit| {
+                    keys.lookup(&digit.to_string()).is_some_and(|(key, _, _)| NUMBER_ROW.contains(&key))
+                })
+                .collect();
+            assert_eq!(digits, vec![true; 10], "{layout}");
+        }
     }
 
     #[test]
