@@ -11,17 +11,15 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use zbus::interface;
 
-static RELOAD_REQUESTED: AtomicBool = AtomicBool::new(false);
-static IS_MANAGER: AtomicBool = AtomicBool::new(false);
-static RELOAD_MANAGER: AtomicBool = AtomicBool::new(false);
+/// Counts the reloads asked for, so that each mouse's listener reloads once for each.
+static RELOADS: AtomicU64 = AtomicU64::new(0);
 /// The mice listened to and the button they draw with, as they are now.
 static CURRENT_DEVICES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static CURRENT_BUTTON: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
@@ -29,10 +27,8 @@ static CURRENT_BUTTON: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI
 static PICKED_BUTTON: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 /// Whether the mice were found, rather than given on the command line, and so change.
 static DEVICES_FOUND: AtomicBool = AtomicBool::new(false);
-/// Listeners the manager is to start in place of the ones it has: their mice and button.
-static NEW_LISTENERS: std::sync::Mutex<Option<(Vec<String>, i32)>> = std::sync::Mutex::new(None);
-static CHILD_PIDS: once_cell::sync::Lazy<std::sync::Mutex<Vec<u32>>> =
-    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(Vec::new()));
+/// Where the mice to listen to, and the button they draw with, are sent once they change.
+static NEW_MICE: OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<ListenerEvent>>> = OnceLock::new();
 
 static CONFIG_PATH: OnceLock<PathBuf> = OnceLock::new();
 /// The app in use, where the desktop says when it changes, and the apps where gestures are
@@ -41,8 +37,8 @@ static CONFIG_PATH: OnceLock<PathBuf> = OnceLock::new();
 static FOCUSED_APP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static GESTURES_PAUSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static STAND_ASIDE: AtomicBool = AtomicBool::new(false);
-// Written to by the D-Bus thread to wake the event loop, which may be waiting for input.
-static RELOAD_WAKE: OnceLock<UnixStream> = OnceLock::new();
+// Written to by the D-Bus thread to wake each mouse's listener, which may be waiting for input.
+static WAKERS: std::sync::Mutex<Vec<UnixStream>> = std::sync::Mutex::new(Vec::new());
 
 // Exit status for errors that restarting can't fix, such as a device without the trigger button.
 const EXIT_PERMANENT_ERROR: i32 = 2;
@@ -70,25 +66,11 @@ const LEGACY_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const DBUS_NAME_ATTEMPTS: u32 = 15;
 const DBUS_NAME_RETRY_INTERVAL: Duration = Duration::from_millis(200);
 
-const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(200);
-const CHILD_RESTART_MIN_DELAY: Duration = Duration::from_secs(1);
-const CHILD_RESTART_MAX_DELAY: Duration = Duration::from_secs(30);
-const CHILD_STABLE_RUNTIME: Duration = Duration::from_secs(30);
 
 fn config_is_valid() -> bool {
     CONFIG_PATH
         .get()
         .is_some_and(|path| Configuration::load_trusted(path).is_ok())
-}
-
-fn kill_children() {
-    let pids = CHILD_PIDS.lock().unwrap();
-    for &pid in pids.iter() {
-        let _ = nix::sys::signal::kill(
-            nix::unistd::Pid::from_raw(pid as i32),
-            nix::sys::signal::Signal::SIGTERM,
-        );
-    }
 }
 
 struct DaemonDbus;
@@ -101,15 +83,8 @@ impl DaemonDbus {
                 "Invalid configuration file format".to_string(),
             ));
         }
-        if IS_MANAGER.load(Ordering::Relaxed) {
-            RELOAD_MANAGER.store(true, Ordering::Relaxed);
-            kill_children();
-        } else {
-            RELOAD_REQUESTED.store(true, Ordering::Relaxed);
-            if let Some(mut wake) = RELOAD_WAKE.get() {
-                let _ = wake.write(&[1]);
-            }
-        }
+        RELOADS.fetch_add(1, Ordering::Relaxed);
+        wake_listeners();
         Ok(())
     }
 
@@ -120,9 +95,6 @@ impl DaemonDbus {
     }
 
     fn stop(&self) {
-        if IS_MANAGER.load(Ordering::Relaxed) {
-            kill_children();
-        }
         std::process::exit(0);
     }
 
@@ -232,17 +204,20 @@ fn usable_pointer_devices(trigger_code: u16) -> Vec<String> {
         .collect()
 }
 
-/// Listens to these mice with this button from now on. The manager only starts new listeners in
-/// place of its own, as long as there are several mice still. Otherwise how the daemon runs
-/// changes, as it reads a single mouse itself, so it starts over.
+/// Listens to these mice with this button from now on, in place of the listeners there are. Before
+/// the listeners start, it starts over instead.
 fn listen_with(why: &str, devices: Vec<String>, button: i32) {
-    if IS_MANAGER.load(Ordering::Relaxed) && devices.len() > 1 {
-        println!("gestosd: {why}. Restarting the listeners...");
-        *CURRENT_DEVICES.lock().unwrap() = devices.clone();
-        CURRENT_BUTTON.store(button, Ordering::Relaxed);
-        *NEW_LISTENERS.lock().unwrap() = Some((devices, button));
-    } else {
-        restart(why);
+    let Some(new_mice) = NEW_MICE.get() else { restart(why) };
+    println!("gestosd: {why}. Restarting the listeners...");
+    *CURRENT_DEVICES.lock().unwrap() = devices.clone();
+    CURRENT_BUTTON.store(button, Ordering::Relaxed);
+    let _ = new_mice.lock().unwrap_or_else(|e| e.into_inner()).send(ListenerEvent::Mice(devices, button));
+}
+
+/// Wakes each mouse's listener, which may be waiting for input, to see what changed.
+fn wake_listeners() {
+    for mut wake in WAKERS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let _ = wake.write(&[1]);
     }
 }
 
@@ -722,9 +697,7 @@ fn update_standing_aside() {
     let app = FOCUSED_APP.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let paused = app.is_some_and(|app| GESTURES_PAUSED.lock().unwrap_or_else(|e| e.into_inner()).contains(&app));
     if STAND_ASIDE.swap(paused, Ordering::Relaxed) != paused {
-        if let Some(mut wake) = RELOAD_WAKE.get() {
-            let _ = wake.write(&[1]);
-        }
+        wake_listeners();
     }
 }
 
@@ -976,6 +949,8 @@ fn show_overview_on_click(input: &InputClient, wayland_ctx: &WaylandContext) {
 enum SessionEnd {
     Refused { permanent: bool, message: String },
     Lost(String),
+    /// Its listener was asked to stop, as the mice changed.
+    Stopped,
 }
 
 /// How often a gesture's moves are passed on: a mouse can say where it is a thousand times a
@@ -1025,7 +1000,7 @@ fn run_session(
     wayland_ctx: &WaylandContext,
     signals: &std::sync::mpsc::SyncSender<DaemonSignal>,
     wake_reader: &mut UnixStream,
-    opened: &mut bool,
+    listener: &mut ListenerState,
 ) -> SessionEnd {
     use gestos::input_protocol::{Event, LineBuffer, Request};
 
@@ -1057,7 +1032,11 @@ fn run_session(
     // Only asked for once it's on, so an input service from before it existed still serves.
     let mut standing_aside = false;
     loop {
-        if RELOAD_REQUESTED.swap(false, Ordering::Relaxed) {
+        if listener.stop.load(Ordering::Relaxed) {
+            return SessionEnd::Stopped;
+        }
+        let reloads = RELOADS.load(Ordering::Relaxed);
+        if std::mem::replace(&mut listener.reloads, reloads) != reloads {
             println!("gestosd: Reloading configuration dynamically...");
             match Configuration::load_trusted(&config.user_config_path) {
                 Ok(new_config) => {
@@ -1126,7 +1105,7 @@ fn run_session(
         while let Some(line) = lines.next_line() {
             match Event::decode(&line) {
                 Some(Event::Ready) => {
-                    *opened = true;
+                    listener.opened = true;
                     println!(
                         "Listening for events from {} (button {})",
                         device_path, trigger_button
@@ -1210,20 +1189,41 @@ fn after_session(end: SessionEnd, opened: bool, waited: Duration) -> Result<Stri
             input_service_is_set_up();
             Err(std::io::Error::other(message))
         }
+        SessionEnd::Stopped => Ok("Its listener was stopped.".to_string()),
     }
 }
 
-/// Stays connected to the input service. Once a connection has worked, losing it is temporary,
-/// as when another user takes the seat or the mouse is unplugged, so it tries again until it can.
-/// A temporary refusal is tried again from the start.
+/// A mouse's listener as it goes: whether it was asked to stop, how many reloads it has made, and
+/// whether the input service has opened its mouse yet.
 #[cfg(target_os = "linux")]
-fn run_grabber(
-    device_path: &str,
-    trigger_button: i32,
-    sensitivity: i32,
-    mut config: gestos::config::Configuration,
-    wayland_ctx: gestos::wayland::WaylandContext,
-) -> Result<(), std::io::Error> {
+struct ListenerState {
+    stop: std::sync::Arc<AtomicBool>,
+    reloads: u64,
+    opened: bool,
+}
+
+/// What the thread that starts the listeners is told.
+enum ListenerEvent {
+    /// Listen to these mice, with this button, in place of the ones listened to now.
+    Mice(Vec<String>, i32),
+    /// The listener with this number ended for good, and why.
+    Ended(u64, std::io::Error),
+}
+
+/// One mouse's listener, which runs in a thread of its own.
+#[cfg(target_os = "linux")]
+struct Listener {
+    number: u64,
+    device: String,
+    stop: std::sync::Arc<AtomicBool>,
+    wake: UnixStream,
+    thread: std::thread::JoinHandle<()>,
+}
+
+/// Starts what every mouse's listener shares: the thread that sends the signals and draws the
+/// path, and what the desktop is watched for.
+#[cfg(target_os = "linux")]
+fn prepare_listeners(config: &Configuration) -> std::sync::mpsc::SyncSender<DaemonSignal> {
     SHOW_PATH.store(config.show_path, Ordering::Relaxed);
     connect_for_lock_checks();
     let signals = spawn_signal_thread();
@@ -1242,10 +1242,6 @@ fn run_grabber(
         let _ = results.lock().unwrap().try_send(signal);
     });
 
-    let (mut wake_reader, wake_writer) = UnixStream::pair()?;
-    wake_writer.set_nonblocking(true)?;
-    let _ = RELOAD_WAKE.set(wake_writer);
-
     *GESTURES_PAUSED.lock().unwrap_or_else(|e| e.into_inner()) = config.gestures_paused.clone();
     // On X11, the app in use is known as it changes, so the button can be left to it before it's
     // pressed.
@@ -1255,8 +1251,41 @@ fn run_grabber(
             update_standing_aside();
         });
     }
+    signals
+}
 
-    let mut opened = false;
+/// Waits until it's woken, or for `timeout`.
+#[cfg(target_os = "linux")]
+fn wait_for_wake(wake_reader: &mut UnixStream, timeout: Duration) {
+    let mut poll_fd = libc::pollfd { fd: wake_reader.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    let millis = timeout.as_millis().min(i32::MAX as u128) as i32;
+    if unsafe { libc::poll(&mut poll_fd, 1, millis) } > 0 {
+        let mut drained = [0u8; 64];
+        let _ = wake_reader.read(&mut drained);
+    }
+}
+
+/// Stays connected to the input service for one mouse, until it's asked to stop. Once a
+/// connection has worked, losing it is temporary, as when another user takes the seat or the
+/// mouse is unplugged, so it tries again until it can. A temporary refusal is tried again from
+/// the start.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+fn listen(
+    device_path: &str,
+    trigger_button: i32,
+    sensitivity: i32,
+    mut config: Configuration,
+    wayland_ctx: &WaylandContext,
+    signals: &std::sync::mpsc::SyncSender<DaemonSignal>,
+    mut wake_reader: UnixStream,
+    stop: std::sync::Arc<AtomicBool>,
+) -> Result<(), std::io::Error> {
+    // Takes the mouse from a Gestos of an older version still listening to it, which knows
+    // nothing of this one.
+    let _device_lock = DaemonIpc::acquire(device_path)
+        .map_err(|e| std::io::Error::other(format!("Failed to acquire the lock for {device_path}: {e}")))?;
+    let mut listener = ListenerState { stop, reloads: RELOADS.load(Ordering::Relaxed), opened: false };
     let started = Instant::now();
     loop {
         let end = run_session(
@@ -1265,54 +1294,133 @@ fn run_grabber(
             trigger_button,
             sensitivity,
             &mut config,
-            &wayland_ctx,
-            &signals,
+            wayland_ctx,
+            signals,
             &mut wake_reader,
-            &mut opened,
+            &mut listener,
         );
-        eprintln!("gestosd: {} Trying again.", after_session(end, opened, started.elapsed())?);
-        std::thread::sleep(INPUT_RECONNECT_INTERVAL);
+        if matches!(end, SessionEnd::Stopped) {
+            return Ok(());
+        }
+        eprintln!("gestosd: {} Trying again.", after_session(end, listener.opened, started.elapsed())?);
+        wait_for_wake(&mut wake_reader, INPUT_RECONNECT_INTERVAL);
+        if listener.stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
     }
 }
 
+/// The mice to listen to, each once, however many paths lead to it.
+fn distinct_devices(devices: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    devices
+        .iter()
+        .filter(|device| seen.insert(fs::canonicalize(device).unwrap_or_else(|_| PathBuf::from(device))))
+        .cloned()
+        .collect()
+}
+
+/// Listens to each mouse in a thread of its own, all in this one process, and to other mice once
+/// they change. Each process would have one more copy of what they share, like the signals and
+/// the path drawn on X11, and there would be one `gestosd` for each mouse to tell apart, with
+/// keyboards that also say they're mice counted too. Returns the error that ended the last
+/// listener, once there's none left, and runs for as long as one is still listening.
+#[cfg(target_os = "linux")]
+fn run_listeners(
+    devices: Vec<String>,
+    mut button: i32,
+    sensitivity: i32,
+    mut config: Configuration,
+    wayland_ctx: WaylandContext,
+) -> Result<(), std::io::Error> {
+    let signals = prepare_listeners(&config);
+    let wayland_ctx = std::sync::Arc::new(wayland_ctx);
+    let (events, received) = std::sync::mpsc::channel();
+    let _ = NEW_MICE.set(std::sync::Mutex::new(events.clone()));
+    let mut numbers = 0u64;
+    let mut start = |devices: &[String], button: i32, config: &Configuration| -> Vec<Listener> {
+        let devices = distinct_devices(devices);
+        if devices.is_empty() {
+            println!("gestosd: Waiting for a mouse with button {button}.");
+        }
+        let listeners: Vec<Listener> = devices
+            .into_iter()
+            .filter_map(|device| {
+                numbers += 1;
+                let number = numbers;
+                let (wake_reader, wake) = UnixStream::pair().ok()?;
+                wake.set_nonblocking(true).ok()?;
+                let stop = std::sync::Arc::new(AtomicBool::new(false));
+                let (config, wayland_ctx, signals, events) =
+                    (config.clone(), std::sync::Arc::clone(&wayland_ctx), signals.clone(), events.clone());
+                let (path, stopped) = (device.clone(), std::sync::Arc::clone(&stop));
+                let thread = std::thread::Builder::new()
+                    .name(format!("listener {number}"))
+                    .spawn(move || {
+                        let result =
+                            listen(&path, button, sensitivity, config, &wayland_ctx, &signals, wake_reader, stopped);
+                        if let Err(error) = result {
+                            let _ = events.send(ListenerEvent::Ended(number, error));
+                        }
+                    })
+                    .ok()?;
+                Some(Listener { number, device, stop, wake, thread })
+            })
+            .collect();
+        *WAKERS.lock().unwrap_or_else(|e| e.into_inner()) =
+            listeners.iter().filter_map(|listener| listener.wake.try_clone().ok()).collect();
+        listeners
+    };
+    let mut listeners = start(&devices, button, &config);
+
+    for event in received {
+        match event {
+            ListenerEvent::Mice(devices, new_button) => {
+                // The listeners there were let go of their mice before others listen, as the
+                // same mouse may be one of them.
+                for listener in &listeners {
+                    listener.stop.store(true, Ordering::Relaxed);
+                    let _ = (&listener.wake).write(&[1]);
+                }
+                for listener in listeners.drain(..) {
+                    let _ = listener.thread.join();
+                }
+                button = new_button;
+                if let Some(newer) = CONFIG_PATH.get().and_then(|path| Configuration::load_trusted(path).ok()) {
+                    config = newer;
+                }
+                listeners = start(&devices, button, &config);
+            }
+            ListenerEvent::Ended(number, error) => {
+                let Some(index) = listeners.iter().position(|listener| listener.number == number) else {
+                    continue;
+                };
+                let listener = listeners.remove(index);
+                let _ = listener.thread.join();
+                eprintln!("gestosd: Stopped listening to {}: {error}", listener.device);
+                *WAKERS.lock().unwrap_or_else(|e| e.into_inner()) =
+                    listeners.iter().filter_map(|listener| listener.wake.try_clone().ok()).collect();
+                if listeners.is_empty() {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(not(target_os = "linux"))]
-fn run_grabber(
-    _device_path: &str,
-    _trigger_button: i32,
+fn run_listeners(
+    _devices: Vec<String>,
+    _button: i32,
     _sensitivity: i32,
-    _config: gestos::config::Configuration,
-    _wayland_ctx: gestos::wayland::WaylandContext,
+    _config: Configuration,
+    _wayland_ctx: WaylandContext,
 ) -> Result<(), std::io::Error> {
     println!("evdev grabbing is only supported on Linux. Mock daemon sleeping...");
     loop {
         std::thread::sleep(std::time::Duration::from_secs(60));
     }
-}
-
-/// A child stopped with SIGTERM was stopped on purpose, either by this manager or by a new
-/// instance taking over its device, so restarting it would fight that decision.
-fn should_restart(status: ExitStatus) -> bool {
-    !status.success()
-        && status.signal() != Some(libc::SIGTERM)
-        && status.code() != Some(EXIT_PERMANENT_ERROR)
-}
-
-/// Returns how long to wait before a restart, and the delay to use after that one.
-fn restart_backoff(delay: Duration, ran_for: Duration) -> (Duration, Duration) {
-    let wait = if ran_for >= CHILD_STABLE_RUNTIME {
-        CHILD_RESTART_MIN_DELAY
-    } else {
-        delay
-    };
-    (wait, (wait * 2).min(CHILD_RESTART_MAX_DELAY))
-}
-
-struct ManagedChild {
-    device: String,
-    process: Option<Child>,
-    started_at: Instant,
-    restart_at: Option<Instant>,
-    restart_delay: Duration,
 }
 
 fn name_has_owner(conn: &zbus::blocking::Connection, name: &str) -> zbus::Result<bool> {
@@ -1342,9 +1450,6 @@ fn request_legacy_stop(conn: &zbus::blocking::Connection, name: &str) -> zbus::R
 /// Stops a MyGestures daemon left running in this session, typically across a package upgrade.
 /// Bounded by a timeout, so a hung bus or daemon can't prevent startup.
 fn stop_legacy_instance() {
-    if std::env::var("GESTOS_CHILD").is_ok() {
-        return;
-    }
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let stopped = (|| -> zbus::Result<bool> {
@@ -1368,9 +1473,6 @@ fn stop_legacy_instance() {
 }
 
 fn start_dbus_service() {
-    if std::env::var("GESTOS_CHILD").is_ok() {
-        return;
-    }
     std::thread::spawn(|| {
         // The bus doesn't queue this request, and an instance being replaced may still own
         // the name for a moment.
@@ -1402,118 +1504,7 @@ fn start_dbus_service() {
     });
 }
 
-fn spawn_device_process(
-    exe: &Path,
-    device: &str,
-    button: i32,
-    sensitivity: i32,
-    custom_config: Option<&str>,
-) -> Option<Child> {
-    let mut cmd = Command::new(exe);
-    cmd.env("GESTOS_CHILD", "1");
-    cmd.arg("-d").arg(device);
-    cmd.arg("-b").arg(button.to_string());
-    cmd.arg("-s").arg(sensitivity.to_string());
-    if let Some(cfg) = custom_config {
-        cmd.arg(cfg);
-    }
-    match cmd.spawn() {
-        Ok(child) => Some(child),
-        Err(e) => {
-            eprintln!("Failed to spawn listener process for {}: {}", device, e);
-            None
-        }
-    }
-}
-
-/// Runs one child process per device, restarting any that fail with an increasing delay.
-fn run_manager(devices: &[String], mut button: i32, sensitivity: i32, custom_config: Option<&str>) {
-    IS_MANAGER.store(true, Ordering::Relaxed);
-    let exe = std::env::current_exe().unwrap();
-    let listeners = |devices: &[String], now: Instant| -> Vec<ManagedChild> {
-        devices
-            .iter()
-            .map(|device| ManagedChild {
-                device: device.clone(),
-                process: None,
-                started_at: now,
-                restart_at: Some(now),
-                restart_delay: CHILD_RESTART_MIN_DELAY,
-            })
-            .collect()
-    };
-    let mut children = listeners(devices, Instant::now());
-
-    loop {
-        // Other mice, or the buttons swapped: the listeners there were are waited for, so that
-        // none is left a zombie or still holds a mouse, and new ones start in their place.
-        if let Some((devices, new_button)) = NEW_LISTENERS.lock().unwrap().take() {
-            let pids: Vec<u32> = children.iter().filter_map(|c| c.process.as_ref().map(Child::id)).collect();
-            end_and_reap(&pids, CHILDREN_STOP_TIMEOUT);
-            // Their IDs may be other programs' now, which a reload mustn't signal.
-            CHILD_PIDS.lock().unwrap().clear();
-            button = new_button;
-            children = listeners(&devices, Instant::now());
-        }
-        let now = Instant::now();
-        for child in &mut children {
-            if let Some(process) = child.process.as_mut() {
-                if let Ok(Some(status)) = process.try_wait() {
-                    child.process = None;
-                    if should_restart(status) {
-                        let (wait, next_delay) =
-                            restart_backoff(child.restart_delay, now - child.started_at);
-                        eprintln!(
-                            "gestosd: Listener for {} exited ({}). Restarting in {}s.",
-                            child.device,
-                            status,
-                            wait.as_secs()
-                        );
-                        child.restart_at = Some(now + wait);
-                        child.restart_delay = next_delay;
-                    }
-                }
-            }
-        }
-
-        let any_running = children.iter().any(|c| c.process.is_some());
-        if !any_running && RELOAD_MANAGER.swap(false, Ordering::Relaxed) {
-            println!("gestosd parent: Config reload triggered. Restarting child processes...");
-            for child in &mut children {
-                child.restart_at = Some(now);
-                child.restart_delay = CHILD_RESTART_MIN_DELAY;
-            }
-        }
-
-        for child in &mut children {
-            if child.restart_at.is_some_and(|at| at <= now) {
-                child.restart_at = None;
-                child.started_at = now;
-                child.process =
-                    spawn_device_process(&exe, &child.device, button, sensitivity, custom_config);
-            }
-        }
-
-        // Exited children are removed here, so a reload never signals a reused pid.
-        *CHILD_PIDS.lock().unwrap() = children
-            .iter()
-            .filter_map(|c| c.process.as_ref().map(Child::id))
-            .collect();
-
-        if children
-            .iter()
-            .all(|c| c.process.is_none() && c.restart_at.is_none())
-        {
-            return;
-        }
-        std::thread::sleep(CHILD_POLL_INTERVAL);
-    }
-}
-
 fn migrate_legacy_files() {
-    if std::env::var("GESTOS_CHILD").is_ok() {
-        return;
-    }
     gestos::config::migrate_legacy_user_files(
         &gestos::config::config_home(),
         gestos::config::autostart_dir().as_deref(),
@@ -1569,47 +1560,11 @@ fn restart_when_hand_changes(started_left_handed: bool) {
 /// it still has it.
 fn restart(why: &str) -> ! {
     println!("gestosd: {why}. Restarting...");
-    // The new program keeps this process's ID, and with it the listeners as its children, which it
-    // doesn't know about. Unless they're waited for first, each one stays a zombie until the
-    // session ends.
-    let pids = CHILD_PIDS.lock().unwrap().clone();
-    end_and_reap(&pids, CHILDREN_STOP_TIMEOUT);
     let mut args = std::env::args_os();
     let program = args.next().unwrap_or_else(|| "gestosd".into());
     let error = std::os::unix::process::CommandExt::exec(Command::new(program).args(args));
     eprintln!("gestosd: Could not restart: {error}");
     std::process::exit(1);
-}
-
-/// How long listeners get to stop on their own before a restart stops them.
-const CHILDREN_STOP_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// Asks these children to stop, and waits for each, stopping any still running after `timeout`.
-/// Only a process still this one's child is ever stopped, as an ID another process reaped may
-/// have gone to some other program since.
-fn end_and_reap(pids: &[u32], timeout: Duration) {
-    use nix::sys::signal::{kill, Signal};
-    use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
-    let still_running = |pid: nix::unistd::Pid| matches!(waitpid(pid, Some(WaitPidFlag::WNOHANG)), Ok(WaitStatus::StillAlive));
-    // Waited for already, or not a child of this process any more, as when the manager's loop has
-    // waited for it: either way its ID may be another program's now, which mustn't be stopped.
-    let mut running: Vec<nix::unistd::Pid> =
-        pids.iter().map(|&pid| nix::unistd::Pid::from_raw(pid as i32)).filter(|&pid| still_running(pid)).collect();
-    for &pid in &running {
-        let _ = kill(pid, Signal::SIGTERM);
-    }
-    let deadline = Instant::now() + timeout;
-    while !running.is_empty() {
-        running.retain(|&pid| still_running(pid));
-        if running.is_empty() || Instant::now() >= deadline {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    for pid in running {
-        let _ = kill(pid, Signal::SIGKILL);
-        let _ = waitpid(pid, None);
-    }
 }
 
 /// How long the program file must stay unchanged before the new one is run, as an update replaces
@@ -1752,8 +1707,8 @@ fn main() {
     }
 
     // Turned off in Settings, gestures stay off when they're started at login. Picking a
-    // button there takes the mark away and starts them. One listener of several, started for a
-    // mouse, was started by one that already looked.
+    // button there takes the mark away and starts them. A mouse named on the command line is
+    // listened to all the same.
     if devices.is_empty() && gestos::config::turned_off_path().exists() {
         println!("Gestures are turned off in Settings, under \"Mouse Gestures\".");
         return;
@@ -1791,38 +1746,18 @@ fn main() {
     if let Some(left_handed) = left_handed {
         restart_when_hand_changes(left_handed);
     }
-    // Only the process that started the others, which start over with it.
-    if std::env::var("GESTOS_CHILD").is_err() {
-        restart_when_updated();
-    }
+    restart_when_updated();
 
     let _ = CONFIG_PATH.set(config_path.clone());
 
-    // The devices found, unless they were given, change as mice come and go, which the process
-    // that started the others watches.
+    // The devices found, unless they were given, change as mice come and go, which is watched.
     if devices.is_empty() {
         let trigger_code = gestos::uinput::trigger_button_code(button).unwrap_or_default();
         devices = usable_pointer_devices(trigger_code);
         DEVICES_FOUND.store(true, Ordering::Relaxed);
-        *CURRENT_DEVICES.lock().unwrap() = devices.clone();
-        if std::env::var("GESTOS_CHILD").is_err() {
-            restart_when_mice_change();
-        }
-    } else {
-        *CURRENT_DEVICES.lock().unwrap() = devices.clone();
     }
+    *CURRENT_DEVICES.lock().unwrap() = devices.clone();
 
-    // If multiple devices are specified, run process manager
-    if devices.len() > 1 {
-        if input_socket_exists() && config_is_valid() {
-            stop_legacy_instance();
-        }
-        start_dbus_service();
-        run_manager(&devices, button, sensitivity, custom_config.as_deref());
-        return;
-    }
-
-    // Single device execution
     // Waited for once there's a mouse to open, rather than given up on, as it may be on its way.
     if !input_socket_exists() {
         println!("gestosd: Waiting for the input service.");
@@ -1847,17 +1782,9 @@ fn main() {
     // Only now, so that a daemon that can't start doesn't take a working one down with it
     stop_legacy_instance();
 
-    // With no mouse yet, as when a Bluetooth one connects after login, it waits for one.
-    let Some(device_path) = devices.first() else {
-        println!("gestosd: Waiting for a mouse with button {button}.");
-        start_dbus_service();
-        loop {
-            std::thread::park();
-        }
-    };
-
-    // Replace any instance already running on this device; the lock is held until exit
-    let _instance_lock = match DaemonIpc::acquire(device_path) {
+    // One gestosd at a time listens to every mouse: one running already, as when it's started at
+    // login and again from the app, exits. The lock is held until this one exits.
+    let _instance_lock = match DaemonIpc::acquire_instance() {
         Ok(lock) => lock,
         Err(e) => {
             eprintln!("Failed to acquire the gestosd instance lock: {}", e);
@@ -1868,13 +1795,18 @@ fn main() {
     // Registered only now, because the instance just replaced owned the bus name until it exited
     start_dbus_service();
 
+    // Only once the mice can be listened to again from here as they change.
+    if DEVICES_FOUND.load(Ordering::Relaxed) {
+        restart_when_mice_change();
+    }
+
     let wayland_ctx = WaylandContext::discover();
 
     println!("Trigger button: {}", button);
     println!("Capture method: gestos-input service");
     println!("Starting grabber...");
 
-    if let Err(e) = run_grabber(device_path, button, sensitivity, config, wayland_ctx) {
+    if let Err(e) = run_listeners(devices, button, sensitivity, config, wayland_ctx) {
         eprintln!("gestosd: Daemon error: {}", e);
         let permanent = e.kind() == std::io::ErrorKind::InvalidInput;
         std::process::exit(if permanent { EXIT_PERMANENT_ERROR } else { 1 });
@@ -1884,28 +1816,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn listeners_are_waited_for_before_a_restart_even_one_that_ignores_being_asked_to_stop() {
-        let polite = Command::new("sleep").arg("30").spawn().unwrap();
-        let stubborn = Command::new("sh").args(["-c", "trap '' TERM; sleep 30 & wait; sleep 30"]).spawn().unwrap();
-        let pids = [polite.id(), stubborn.id()];
-        // As the manager's loop has them: only their IDs.
-        std::mem::forget(polite);
-        std::mem::forget(stubborn);
-        std::thread::sleep(Duration::from_millis(200));
-        let started = Instant::now();
-        end_and_reap(&pids, Duration::from_millis(500));
-        assert!(started.elapsed() < Duration::from_secs(3));
-        for pid in pids {
-            // Reaped: neither running nor a zombie, so no longer a child to wait for.
-            let pid = nix::unistd::Pid::from_raw(pid as i32);
-            assert_eq!(
-                nix::sys::wait::waitpid(pid, Some(nix::sys::wait::WaitPidFlag::WNOHANG)),
-                Err(nix::errno::Errno::ECHILD)
-            );
-        }
-    }
 
     #[test]
     fn a_program_replaced_as_an_update_does_is_noticed_once_it_settles() {
@@ -1945,14 +1855,6 @@ mod tests {
         assert_eq!(updates.moved((5.0, 5.0), at(10)), None);
         assert_eq!(updates.last(), Some((5.0, 5.0)));
         assert_eq!(updates.last(), None);
-    }
-
-    fn exited(code: i32) -> ExitStatus {
-        ExitStatus::from_raw(code << 8)
-    }
-
-    fn killed_by(signal: i32) -> ExitStatus {
-        ExitStatus::from_raw(signal)
     }
 
     struct FakeLegacyDaemon {
@@ -2137,6 +2039,14 @@ mod tests {
         name: &str,
         lines: &'static str,
     ) -> (SessionEnd, bool, Vec<DaemonSignal>, String) {
+        session_stopped_or_not(name, lines, false)
+    }
+
+    fn session_stopped_or_not(
+        name: &str,
+        lines: &'static str,
+        stopped: bool,
+    ) -> (SessionEnd, bool, Vec<DaemonSignal>, String) {
         use std::os::unix::net::UnixListener;
         let socket = std::env::temp_dir().join(format!("gestos-{name}-{}.sock", std::process::id()));
         let _ = fs::remove_file(&socket);
@@ -2145,7 +2055,8 @@ mod tests {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0u8; 256];
             let length = stream.read(&mut request).unwrap();
-            stream.write_all(lines.as_bytes()).unwrap();
+            // A listener told to stop may hang up before hearing these.
+            let _ = stream.write_all(lines.as_bytes());
             String::from_utf8_lossy(&request[..length]).into_owned()
         });
         let mut config = Configuration {
@@ -2164,7 +2075,11 @@ mod tests {
         };
         let (signals, received) = std::sync::mpsc::sync_channel(16);
         let (mut wake_reader, _wake_writer) = UnixStream::pair().unwrap();
-        let mut opened = false;
+        let mut listener = ListenerState {
+            stop: std::sync::Arc::new(AtomicBool::new(stopped)),
+            reloads: RELOADS.load(Ordering::Relaxed),
+            opened: false,
+        };
         let end = run_session(
             socket.to_str().unwrap(),
             "/dev/input/event1",
@@ -2174,11 +2089,11 @@ mod tests {
             &WaylandContext::default(),
             &signals,
             &mut wake_reader,
-            &mut opened,
+            &mut listener,
         );
         let request = service.join().unwrap();
         let _ = fs::remove_file(&socket);
-        (end, opened, received.try_iter().collect(), request)
+        (end, listener.opened, received.try_iter().collect(), request)
     }
 
     #[test]
@@ -2235,6 +2150,28 @@ mod tests {
         assert!(after_session(lost(), false, INPUT_SERVICE_GRACE).is_err());
         // Once one has worked, it's always waited for.
         assert!(after_session(lost(), true, INPUT_SERVICE_GRACE * 10).is_ok());
+    }
+
+    #[test]
+    fn a_listener_asked_to_stop_ends_its_session_and_is_not_tried_again() {
+        let (end, opened, _, _) = session_stopped_or_not("stop", "ready\nstarted 1 2\n", true);
+        assert!(matches!(end, SessionEnd::Stopped));
+        assert!(!opened);
+    }
+
+    #[test]
+    fn each_mouse_is_listened_to_once_however_it_is_named() {
+        let dir = std::env::temp_dir().join(format!("gestosd-distinct-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let event = dir.join("event5");
+        fs::write(&event, "").unwrap();
+        let link = dir.join("by-path-mouse");
+        std::os::unix::fs::symlink(&event, &link).unwrap();
+        let name = |path: &Path| path.to_string_lossy().into_owned();
+        let devices = vec![name(&event), name(&link), name(&event), "/dev/input/event9".to_string()];
+        assert_eq!(distinct_devices(&devices), vec![name(&event), "/dev/input/event9".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2347,43 +2284,6 @@ mod tests {
         assert_eq!(names(vec![sample_gesture("close", ""), close_tab]), ["close-tab"]);
         let both = vec![sample_gesture("close", ""), sample_gesture("back", "")];
         assert_eq!(names(both), ["close", "back"]);
-    }
-
-    #[test]
-    fn restarts_only_children_that_failed_unexpectedly() {
-        assert!(should_restart(exited(1)));
-        assert!(should_restart(exited(101)));
-        assert!(should_restart(killed_by(libc::SIGSEGV)));
-        assert!(should_restart(killed_by(libc::SIGKILL)));
-
-        assert!(!should_restart(exited(0)));
-        assert!(!should_restart(exited(EXIT_PERMANENT_ERROR)));
-        assert!(!should_restart(killed_by(libc::SIGTERM)));
-    }
-
-    #[test]
-    fn restart_delay_doubles_up_to_the_maximum() {
-        let quick = Duration::from_secs(1);
-        assert_eq!(
-            restart_backoff(Duration::from_secs(1), quick),
-            (Duration::from_secs(1), Duration::from_secs(2))
-        );
-        assert_eq!(
-            restart_backoff(Duration::from_secs(16), quick),
-            (Duration::from_secs(16), Duration::from_secs(30))
-        );
-        assert_eq!(
-            restart_backoff(Duration::from_secs(30), quick),
-            (Duration::from_secs(30), Duration::from_secs(30))
-        );
-    }
-
-    #[test]
-    fn restart_delay_resets_after_a_stable_run() {
-        assert_eq!(
-            restart_backoff(Duration::from_secs(30), CHILD_STABLE_RUNTIME),
-            (Duration::from_secs(1), Duration::from_secs(2))
-        );
     }
 
     #[test]

@@ -39,8 +39,8 @@ pub fn report() -> String {
         yes_no(crate::system::get_autostart_file_path().is_some_and(|path| path.exists())),
     );
 
-    // gestosd runs a listener for each mouse when there are several, started by the one that
-    // manages them, so which is which is seen by their parents and devices.
+    // gestosd reads every mouse in one process. One from an earlier version may still run a
+    // process for each mouse, so which is which is seen by their parents and devices.
     section(&mut out, "Processes");
     let processes = gestos_processes();
     if processes.is_empty() {
