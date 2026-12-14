@@ -308,7 +308,9 @@ jobs:
     name: Publish Github Release
     needs: [beta, build-fedora, build-debian, build-alpine, build-macos]
     runs-on: ubuntu-latest
-    if: ${{ !failure() && !cancelled() && (startsWith(github.ref, 'refs/tags/v') || inputs.beta != '') }}
+    # Not when a build was cancelled, as when no Mac was free to build on, so a release never
+    # goes out without one of its packages.
+    if: ${{ !failure() && !cancelled() && !contains(needs.*.result, 'cancelled') && (startsWith(github.ref, 'refs/tags/v') || inputs.beta != '') }}
     permissions:
       contents: write
     steps:
