@@ -18,6 +18,18 @@ pub fn trigger_button_code(button: i32) -> Option<u16> {
     }
 }
 
+/// The button number a trigger button code is given as, the reverse of `trigger_button_code`.
+pub fn button_number(code: u16) -> i32 {
+    match code {
+        0x110 => 1,
+        0x112 => 2,
+        0x111 => 3,
+        0x113 => 8,
+        0x114 => 9,
+        code => code as i32,
+    }
+}
+
 /// Shared handle to the virtual device. The lock is held only for each write, so an action
 /// that is sleeping between key events never delays pointer forwarding.
 #[cfg(target_os = "linux")]
