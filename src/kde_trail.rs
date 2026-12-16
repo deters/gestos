@@ -96,11 +96,13 @@ fn run(events: Sender<Event>, received: &Receiver<Event>, show: impl Fn() -> boo
             wait_for_end(received);
             continue;
         };
-        let name = format!("gestos-pointer-{}", std::process::id());
+        // One name, the same for every run, so a script left loaded by a Gestos that stopped
+        // while drawing is unloaded when the next one loads its own.
+        let name = "gestos-pointer";
         let reply_to = conn.unique_name().map(|name| name.to_string()).unwrap_or_default();
-        let drawn = kwin::load_script(conn, &name, &script(&reply_to))
+        let drawn = kwin::load_script(conn, name, &script(&reply_to))
             .and_then(|_| draw_gesture(connected, received));
-        kwin::unload_script(conn, &name);
+        kwin::unload_script(conn, name);
         // A connection that broke, as when KWin restarted, is made again for the next gesture.
         if let Err(e) = drawn {
             eprintln!("gestosd: Stopped drawing a gesture's path: {e}");
