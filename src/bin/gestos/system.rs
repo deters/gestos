@@ -108,7 +108,10 @@ pub fn stop_overlay() {
 pub fn start_overlay_if_enabled() {
     if get_overlay_autostart_file_path().is_some_and(|path| path.exists()) {
         let exe = std::env::current_exe().unwrap_or_else(|_| "gestos".into());
-        let _ = Command::new(exe).arg("--overlay").spawn();
+        // Waited for, so that it doesn't stay a zombie once it's stopped with the daemon.
+        if let Ok(mut overlay) = Command::new(exe).arg("--overlay").spawn() {
+            std::thread::spawn(move || overlay.wait());
+        }
     }
 }
 

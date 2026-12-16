@@ -11,6 +11,9 @@ use crate::daemon::reload_daemon;
 use crate::extension::{self, ExtensionStatus};
 use crate::system::{follow_login, is_stopped_by_user};
 
+/// Buttons pressed one after another start and stop the daemon in that order, not at once.
+static CHANGING_DAEMON: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A row's subtitle, which also says when a setting couldn't be changed.
 #[derive(Clone)]
 struct Subtitle(adw::ActionRow);
@@ -102,10 +105,18 @@ fn append_button_row(
                 widget.set_sensitive(false);
             }
             let conn = state_rc.borrow().dbus_conn.clone();
-            crate::daemon::turn_off(conn.as_ref());
-            if let Err(e) = follow_login(false) {
-                subtitle.set_text(&format!("Could not change whether gestures start at login: {e}"));
-            }
+            // Stopping waits for the daemon to end, which would freeze the window.
+            let stopped = gio::spawn_blocking(move || {
+                let _one_at_a_time = CHANGING_DAEMON.lock().unwrap_or_else(|e| e.into_inner());
+                crate::daemon::turn_off(conn.as_ref())
+            });
+            let subtitle = subtitle.clone();
+            glib::spawn_future_local(async move {
+                let _ = stopped.await;
+                if let Err(e) = follow_login(false) {
+                    subtitle.set_text(&format!("Could not change whether gestures start at login: {e}"));
+                }
+            });
         });
     }
     buttons.append(&off);
@@ -138,20 +149,31 @@ fn append_button_row(
             }
             let conn = state.dbus_conn.clone();
             drop(state);
-            // From "Off", gestures start, at login too.
-            if turning_on {
-                if let Err(e) = crate::daemon::turn_on(conn.as_ref()) {
+            // From "Off", gestures start, at login too. Starting and stopping wait for the
+            // daemon, which would freeze the window, so they're done on another thread.
+            let changed = gio::spawn_blocking(move || {
+                let _one_at_a_time = CHANGING_DAEMON.lock().unwrap_or_else(|e| e.into_inner());
+                if turning_on {
+                    crate::daemon::turn_on(conn.as_ref())
+                } else if crate::daemon::is_daemon_running(conn.as_ref()) {
+                    crate::daemon::stop_daemon(conn.as_ref());
+                    crate::daemon::start_daemon(conn.as_ref())
+                } else {
+                    Ok(())
+                }
+            });
+            let (dialog, subtitle) = (dialog.clone(), subtitle.clone());
+            glib::spawn_future_local(async move {
+                let result = changed.await.unwrap_or_else(|_| Err("The operation stopped unexpectedly.".to_string()));
+                if let Err(e) = result {
                     show_error_dialog(&dialog, &e);
                 }
-                if let Err(e) = follow_login(true) {
-                    subtitle.set_text(&format!("Could not change whether gestures start at login: {e}"));
+                if turning_on {
+                    if let Err(e) = follow_login(true) {
+                        subtitle.set_text(&format!("Could not change whether gestures start at login: {e}"));
+                    }
                 }
-            } else if crate::daemon::is_daemon_running(conn.as_ref()) {
-                crate::daemon::stop_daemon(conn.as_ref());
-                if let Err(e) = crate::daemon::start_daemon(conn.as_ref()) {
-                    show_error_dialog(&dialog, &e);
-                }
-            }
+            });
         });
         first.get_or_insert(toggle.clone());
         buttons.append(&toggle);
@@ -1254,9 +1276,18 @@ pub fn general_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> a
                                 false,
                                 move || {
                                     let default_path = gestos::config::get_default_config_path();
-                                    let imported = std::fs::copy(&path, &default_path).and_then(|_| {
-                                        gestos::config::remove_write_access_for_others(&default_path)
-                                    });
+                                    // Written beside it and then put in its place, so that the
+                                    // daemon never reads half of it.
+                                    let target = std::fs::canonicalize(&default_path).unwrap_or(default_path.clone());
+                                    let mut temporary = target.clone().into_os_string();
+                                    temporary.push(".import");
+                                    let temporary = std::path::PathBuf::from(temporary);
+                                    let imported = std::fs::copy(&path, &temporary)
+                                        .and_then(|_| gestos::config::remove_write_access_for_others(&temporary))
+                                        .and_then(|_| std::fs::rename(&temporary, &target));
+                                    if imported.is_err() {
+                                        let _ = std::fs::remove_file(&temporary);
+                                    }
                                     if let Err(e) = imported {
                                         show_error_dialog(&parent_confirm, &format!("Failed to copy config file: {}", e));
                                     } else {
