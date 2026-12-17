@@ -137,7 +137,7 @@ An "Advanced Action" with several steps, drawn as a letter.
 
 ## preferences-v10.png
 
-The settings on GNOME, as a user sets them up the first time. This image isn't in the README now: the Features section shows preferences-macos.png.
+The settings on GNOME, as a user sets them up the first time. This image isn't in the README now: the Features section shows preferences-macos-v10.png.
 
 ### What it shows
 
@@ -163,7 +163,7 @@ The settings on GNOME, as a user sets them up the first time. This image isn't i
 2. Select "Settings" in the sidebar and scroll to the top.
 3. Take the screenshot of the main window.
 
-## preferences-macos.png
+## preferences-macos-v10.png
 
 The settings on macOS. The README shows this image in the Features section.
 
