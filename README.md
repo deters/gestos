@@ -6,11 +6,11 @@ Mouse gestures for Linux and macOS.
 
 ## Features
 
-- Different gestures for each app, on GNOME, KDE, Sway, Hyprland, X11 desktops and macOS
-- Ctrl, Alt, Shift and Super turn one gesture into several
-- Draw with the right, middle, back or forward button
-- The path shows on screen while you draw, on GNOME, KDE, X11 desktops and macOS
-- Window tiling that keeps windows from overlapping, on GNOME and macOS
+- **Works across systems:** one app for macOS and Linux, including GNOME, KDE, Sway, Hyprland and X11 desktops
+- **Mouse gestures for system actions:** switch, close, maximize and tile windows, go back and forward, change tracks and more
+- **Gestures per app:** customize what each gesture does in each app
+- **Window tiling:** optional, on GNOME and macOS
+- **Touchpad gestures:** on supported systems
 
 ## Supported Systems
 
