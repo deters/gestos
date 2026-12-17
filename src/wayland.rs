@@ -93,6 +93,10 @@ const COPY_POLL: std::time::Duration = std::time::Duration::from_millis(30);
 // `timeout` says when it's over.
 const CLIPBOARD_READ_TIMEOUT: &str = "1";
 const TIMED_OUT: i32 = 124;
+// What `timeout` says when the program it was to run isn't installed.
+const NOT_FOUND: i32 = 127;
+/// How soon an app that stays open, such as a terminal, must end for that to be a failure to open.
+const LAUNCH_FAILURE_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
 const OPEN_APP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const OPEN_APP_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 // Where nothing can say which app has focus, how long an app gets to open.
@@ -1184,7 +1188,7 @@ impl WaylandContext {
 
     fn run_first_installed(&self, commands: &[&str]) {
         if let Some(parts) = first_installed(commands, is_installed) {
-            self.run_user_cmd(parts[0], &parts[1..]);
+            self.launch_user_program(parts[0], &parts[1..]);
         }
     }
 
@@ -1228,7 +1232,10 @@ impl WaylandContext {
             }
         }
 
-        // GSettings lookup failed or returned disabled. Try temporary binding
+        // GSettings lookup failed or returned disabled. Try temporary binding. One at a time:
+        // two gestures' actions binding the same keys at once would run each other's.
+        static TEMPORARY_BINDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _binding = TEMPORARY_BINDING.lock().unwrap_or_else(|e| e.into_inner());
         for schema in &schemas {
             if let Some(orig_val) = self.gsettings_get(schema, key) {
                 self.gsettings_set(schema, key, "['<Super><Shift><Control><Alt>F12']");
@@ -1299,7 +1306,18 @@ impl WaylandContext {
             &[("wl-paste", &["--primary", "--no-newline"])]
         };
         for (program, args) in readers {
-            match self.build_user_command(program, args).stderr(Stdio::null()).output() {
+            // An app that holds the selection and never answers would keep the gesture waiting.
+            let output = self
+                .build_user_command("timeout", &[&[CLIPBOARD_READ_TIMEOUT, *program], *args].concat())
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output();
+            match output {
+                Ok(output) if output.status.code() == Some(NOT_FOUND) => continue,
+                Ok(output) if output.status.code() == Some(TIMED_OUT) => {
+                    action_failed(format!("{program} didn't answer"));
+                    return None;
+                }
                 Ok(output) => return Some(String::from_utf8_lossy(&output.stdout).into_owned()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(_) => return None,
@@ -1583,6 +1601,38 @@ impl WaylandContext {
             .and_then(|mut child| child.wait());
         if let Some(failure) = command_failure(program, status) {
             action_failed(failure);
+        }
+    }
+
+/// Starts an app that stays open, such as a terminal, without waiting for it to close: the
+    /// gesture's next actions run now. It's waited for on a thread of its own, so it doesn't stay
+    /// a zombie once it closes.
+    fn launch_user_program(&self, program: &str, args: &[&str]) {
+        let started = self
+            .build_user_command(program, args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        match started {
+            Ok(mut child) => {
+                let program = program.to_string();
+                let started_at = std::time::Instant::now();
+                std::thread::spawn(move || {
+                    let status = child.wait();
+                    // Only a failure to open is one: later, it's the user closing the app.
+                    if started_at.elapsed() < LAUNCH_FAILURE_WINDOW {
+                        if let Some(failure) = command_failure(&program, status) {
+                            action_failed(failure);
+                        }
+                    }
+                });
+            }
+            Err(e) => {
+                if let Some(failure) = command_failure(program, Err(e)) {
+                    action_failed(failure);
+                }
+            }
         }
     }
 

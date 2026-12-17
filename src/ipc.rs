@@ -91,7 +91,9 @@ impl DaemonIpc {
         let file = unsafe { File::from_raw_fd(fd) };
 
         if !try_lock(&file)? {
-            if let Some(pid) = lock_holder(&file)? {
+            // A holder in another PID namespace, such as a sandbox, shows as 0, and kill(0) would
+            // stop this process's own group.
+            if let Some(pid) = lock_holder(&file)?.filter(|&pid| pid > 0 && pid as u32 != std::process::id()) {
                 println!("Asking gestosd running on pid {} to exit..", pid);
                 unsafe {
                     libc::kill(pid, libc::SIGTERM);

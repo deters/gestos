@@ -303,15 +303,19 @@ pub(crate) mod kwin {
 
     /// What KWin says the active window's app is, or an empty name for none, and its process.
     pub fn active_app() -> Result<(String, Option<i32>), Error> {
+        // One script at a time: two mice, or a gesture and its actions, asking at once would
+        // unload each other's script, which has one name.
+        static ASKING: Mutex<()> = Mutex::new(());
+        let _asking = ASKING.lock().unwrap_or_else(|e| e.into_inner());
         let conn = zbus::blocking::Connection::session()?;
         let reply_to = conn.unique_name().ok_or("no name on the bus")?.to_string();
         let (sender, answers) = mpsc::channel();
         conn.object_server().at(REPORT_PATH, Report(Mutex::new(sender)))?;
 
-        let name = format!("gestos-active-app-{}", std::process::id());
-        let answer = load_script(&conn, &name, &script(&reply_to))
+        let name = "gestos-active-app";
+        let answer = load_script(&conn, name, &script(&reply_to))
             .and_then(|_| Ok(answers.recv_timeout(ANSWER_TIMEOUT)?));
-        unload_script(&conn, &name);
+        unload_script(&conn, name);
         Ok(parse_answer(&answer?))
     }
 

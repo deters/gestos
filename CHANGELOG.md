@@ -8,6 +8,14 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- When GNOME, KDE or Sway did not answer, a mouse could stop running gestures until Gestos was started again. Now Gestos waits at most 2 seconds for the answer. (Linux)
+- "Open Terminal" made the next actions of the same gesture wait until the terminal was closed. (Linux)
+- "Look Up Selection" could wait forever when the app that has the selection did not answer. (X11, Wayland outside GNOME)
+- On KDE, a gesture path could stay active in KWin after Gestos stopped while a gesture was drawn. (KDE)
+- Two gestures that ran at the same time could find the wrong app in use, or press each other's shortcut. (GNOME, KDE)
+
 ## [10.1.1] - 2026-12-17
 
 ### Fixed

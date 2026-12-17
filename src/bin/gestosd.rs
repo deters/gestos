@@ -583,9 +583,21 @@ fn focused_app(config: &Configuration, wayland_ctx: &WaylandContext) -> (Option<
     (asked.flatten(), unknown)
 }
 
-/// The app in use, by its desktop file ID: None if the desktop can't say, Some(None) if no app
-/// is.
+/// How long the desktop gets to answer a question asked as a gesture ends, such as which app is in
+/// use. Normally it takes milliseconds. One that's stuck must not keep a mouse from drawing.
+const DESKTOP_ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The app in use, by its desktop file ID: None if the desktop can't say, or doesn't in time,
+/// Some(None) if no app is.
 fn ask_focused_app(wayland_ctx: &WaylandContext) -> Option<Option<String>> {
+    let wayland_ctx = wayland_ctx.clone();
+    gestos::bus::within(DESKTOP_ANSWER_TIMEOUT, move || ask_focused_app_now(&wayland_ctx)).unwrap_or_else(|| {
+        println!("The desktop didn't say in time which app is in use.");
+        None
+    })
+}
+
+fn ask_focused_app_now(wayland_ctx: &WaylandContext) -> Option<Option<String>> {
     if wayland_ctx.is_gnome {
         // A window no installed app has is named by its class, which may be a program's.
         gestos::wayland::focused_app_in_gnome_extension().ok().map(|app| app.map(gestos::active_app::gnome_app))
@@ -701,8 +713,10 @@ fn dispatch_gesture(
     // With "Target App" set to "App Under Pointer", the gesture is for the app of the window under
     // the pointer where it started, as the GNOME extension saw it.
     let under_pointer = config.act_on_window_under_pointer && wayland_ctx.is_gnome;
-    let (app, app_unknown) = match under_pointer.then(gestos::wayland::gesture_app_in_gnome_extension) {
-        Some(Ok(app)) => (app.map(gestos::active_app::gnome_app), false),
+    let asked_under_pointer = under_pointer
+        .then(|| gestos::bus::within(DESKTOP_ANSWER_TIMEOUT, gestos::wayland::gesture_app_in_gnome_extension));
+    let (app, app_unknown) = match asked_under_pointer {
+        Some(Some(Ok(app))) => (app.map(gestos::active_app::gnome_app), false),
         _ => focused_app(config, wayland_ctx),
     };
     if locked() {
@@ -854,10 +868,11 @@ fn run_gesture(
 ) {
     println!("Matched gesture: {}", gesture.name);
     if under_pointer && gesture.actions.iter().any(ActionType::acts_on_active_app) {
-        match gestos::wayland::activate_gesture_window_in_gnome_extension() {
-            Ok(true) => println!("Made the window under the pointer active."),
-            Ok(false) => println!("There was no window under the pointer to make active."),
-            Err(e) => println!("Couldn't make the window under the pointer active: {e}"),
+        match gestos::bus::within(DESKTOP_ANSWER_TIMEOUT, gestos::wayland::activate_gesture_window_in_gnome_extension) {
+            Some(Ok(true)) => println!("Made the window under the pointer active."),
+            Some(Ok(false)) => println!("There was no window under the pointer to make active."),
+            Some(Err(e)) => println!("Couldn't make the window under the pointer active: {e}"),
+            None => println!("GNOME didn't make the window under the pointer active in time."),
         }
     }
 
