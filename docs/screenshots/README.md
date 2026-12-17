@@ -137,7 +137,7 @@ An "Advanced Action" with several steps, drawn as a letter.
 
 ## preferences-v10.png
 
-The settings, as a user sets them up the first time.
+The settings on GNOME, as a user sets them up the first time. This image isn't in the README now: the Features section shows preferences-macos.png.
 
 ### What it shows
 
@@ -162,6 +162,33 @@ The settings, as a user sets them up the first time.
 1. Set the options above.
 2. Select "Settings" in the sidebar and scroll to the top.
 3. Take the screenshot of the main window.
+
+## preferences-macos.png
+
+The settings on macOS. The README shows this image in the Features section.
+
+### What it shows
+
+- **Window:** the Settings page of Gestos 10.1.1 on macOS, the window alone, 1032 × 1688 pixels.
+- **Gestures:**
+  - "Mouse Gestures": "Right"
+  - "Touchpad Gestures": "Three Fingers"
+  - "Four Fingers": "Resize Windows"
+  - "Mission Control With Both Buttons": on
+  - "Show Gesture Path": on
+  - "Target App": "App Under Pointer"
+  - "Disable Gestures In": one app, `com.microsoft.rdc.macos`
+- **Window Tiling:**
+  - "Automatic Tiling": "Tile Automatically"
+  - "Window Gap": 28
+  - "Tiling Shortcut": Control-Option-T
+  - "Never Minimize": Gestos
+
+### How to take it
+
+1. On a Mac with Gestos 10.1.1, set the options above in Settings.
+2. Open Settings and scroll to the top.
+3. Take the screenshot of the window alone, with Command-Shift-4 and then Space.
 
 ## Option: extra-gesture-per-app-dialog.png
 
