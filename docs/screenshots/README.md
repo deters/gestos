@@ -8,6 +8,8 @@ These are the images that the main README shows. For each image, this file says:
 
 That way the next update can show the same scene with the current interface. The five scenes follow the images from before 10.0.0. Each one shows the same thing as before, in the 10.x interface.
 
+When you take the images again, give them new file names, such as `-v11` in place of `-v10`, and change the names in the main README. GitHub and browsers can keep showing an old image when the file name stays the same.
+
 ## Common setup
 
 - **System:** Ubuntu 24.04 with GNOME Shell 46 on Wayland. Default Adwaita theme in light mode, English, default font size. The images were taken in a headless shell with `gnome-shell --headless --wayland --virtual-monitor 1920x1080`. A normal GNOME session at 1920 × 1080 gives the same result.
@@ -29,11 +31,11 @@ That way the next update can show the same scene with the current interface. The
   - GNOME Camera (Snapshot), for the advanced action
   - Console
   - Files
-- **Settings:** as in preferences.png below, including "Gesture Path" set to "Line".
+- **Settings:** as in preferences-v10.png below, including "Gesture Path" set to "Line".
 - **Window images:** the window alone, with its shadow, as GNOME's screenshot tool takes it with "Window". The shadow adds a margin of about 60 pixels.
 - **Desktop image:** the whole screen at 1920 × 1080.
 
-## desktop.png
+## desktop-v10.png
 
 The first image in the README, showing Gestos in use on a normal desktop.
 
@@ -65,7 +67,7 @@ In the headless shell, the path was drawn without a real mouse:
 3. Take the screenshot.
 4. Emit `GestureEnded`.
 
-## search-actions.png
+## search-actions-v10.png
 
 Searching for an action that has no gesture yet.
 
@@ -89,7 +91,7 @@ Searching for an action that has no gesture yet.
 2. On "Your Gestures", type "maximize" in "Search gestures and actions…".
 3. Take the screenshot of the main window.
 
-## gesture-per-app.png
+## gesture-per-app-v10.png
 
 A gesture that works only in one app: "Next Track", only in Rhythmbox.
 
@@ -110,7 +112,7 @@ In 10.x, each app has its own page, so the page shows better than the dialog tha
 3. Choose "Next Track" and draw a straight line from left to right. In gestos_gnome.yaml, this is the entry with `apps: [org.gnome.Rhythmbox3]`.
 4. Take the screenshot of the main window on that page.
 
-## custom-action.png
+## custom-action-v10.png
 
 An "Advanced Action" with several steps, drawn as a letter.
 
@@ -133,7 +135,7 @@ An "Advanced Action" with several steps, drawn as a letter.
 3. Hold Super and draw an R.
 4. Open the gesture's editor and take the screenshot of it.
 
-## preferences.png
+## preferences-v10.png
 
 The settings, as a user sets them up the first time.
 
