@@ -12,6 +12,8 @@ Mouse gestures for Linux and macOS.
 - **Window tiling:** optional, on GNOME and macOS
 - **Touchpad gestures:** on supported systems
 
+![Settings: the button to draw with, the gesture path, window tiling and the GNOME extension](docs/screenshots/preferences-v10.png)
+
 ## Supported Systems
 
 - Linux, on Wayland and X11: GNOME, KDE, Sway, Hyprland, XFCE, Cinnamon, MATE and other X11 desktops
@@ -50,8 +52,6 @@ Gestos asks for Accessibility access, which it needs to draw gestures and tile w
 
 - The path shows on screen while you draw, as a "Line", "Fire" or "Magic Powder"
 - Advanced window tiling that keeps windows from overlapping
-
-![Settings: the button to draw with, the gesture path, window tiling and the GNOME extension](docs/screenshots/preferences-v10.png)
 
 ## Install
 
