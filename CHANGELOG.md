@@ -8,6 +8,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [10.1.2] - 2026-12-17
+
 ### Fixed
 
 - Gestos had a generic icon in its title bar, in the taskbar and in the window switcher. (KDE on Wayland)
@@ -616,7 +618,8 @@ Rebuilt the packages, with no changes.
 - Rewritten in Rust, and built with Meson.
 - Gestures are now recognized whatever their size or proportions.
 
-[Unreleased]: https://github.com/deters/gestos/compare/v10.1.1...HEAD
+[Unreleased]: https://github.com/deters/gestos/compare/v10.1.2...HEAD
+[10.1.2]: https://github.com/deters/gestos/compare/v10.1.1...v10.1.2
 [10.1.1]: https://github.com/deters/gestos/compare/v10.1.0...v10.1.1
 [10.1.0]: https://github.com/deters/gestos/compare/v10.0.0...v10.1.0
 [10.0.0]: https://github.com/deters/gestos/compare/v9.1.3...v10.0.0
