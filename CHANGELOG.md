@@ -15,6 +15,10 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Look Up Selection" could wait forever when the app that has the selection did not answer. (X11, Wayland outside GNOME)
 - On KDE, a gesture path could stay active in KWin after Gestos stopped while a gesture was drawn. (KDE)
 - Two gestures that ran at the same time could find the wrong app in use, or press each other's shortcut. (GNOME, KDE)
+- When the gestures file could not be read, such as after a typing error in it, the next change in the window deleted all gestures. Now the file is copied first, to a file in the same folder whose name ends in ".broken". (Linux)
+- Opening Gestos again while it was open made a second window. Changes in one window then replaced the changes in the other. (Linux)
+- The gesture path could be drawn two or more times after gestures were turned on again. (Linux)
+- The buttons in "Mouse Gestures" in Settings froze the window for up to 2 seconds. (Linux)
 
 ## [10.1.1] - 2026-12-17
 

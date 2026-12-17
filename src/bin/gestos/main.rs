@@ -112,10 +112,20 @@ fn main() {
         gestos::process_log::exiting("gestos", if is_overlay { "the overlay closed" } else { "the app quit" })
     });
 
+    // Started again while it runs, as from the app grid or when gestures are turned on, the
+    // window there is shown again. Another would have its own copy of the gestures, which the
+    // two would save over each other's, and another overlay would draw each path twice.
     if is_overlay {
-        app.connect_activate(|app| build_overlay_ui(app.upcast_ref()));
+        app.connect_activate(|app| {
+            if app.windows().is_empty() {
+                build_overlay_ui(app.upcast_ref());
+            }
+        });
     } else {
-        app.connect_activate(|app| build_ui(app.upcast_ref()));
+        app.connect_activate(|app| match app.windows().first() {
+            Some(window) => window.present(),
+            None => build_ui(app.upcast_ref()),
+        });
     }
     app.run_with_args::<glib::GString>(&[]);
 }

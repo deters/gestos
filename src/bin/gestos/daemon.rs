@@ -289,8 +289,9 @@ pub fn reload_daemon<W: IsA<gtk::Window>>(
 /// run, as asking would start one.
 pub fn ask_to_reload(conn: Option<&zbus::blocking::Connection>) -> zbus::Result<()> {
     let dbus_name = gestos::config::get_dbus_name();
-    let reload_via_dbus = || -> zbus::Result<()> {
-        let proxy = if let Some(c) = conn {
+    let conn = conn.cloned();
+    let reload_via_dbus = move || -> zbus::Result<()> {
+        let proxy = if let Some(c) = &conn {
             zbus::blocking::Proxy::new(
                 c,
                 dbus_name.clone(),
@@ -309,8 +310,13 @@ pub fn ask_to_reload(conn: Option<&zbus::blocking::Connection>) -> zbus::Result<
         let _: () = proxy.call("Reload", &())?;
         Ok(())
     };
-    reload_via_dbus()
+    // A daemon that's stuck would otherwise freeze the window at each change saved.
+    gestos::bus::within(RELOAD_TIMEOUT, reload_via_dbus)
+        .unwrap_or_else(|| Err(zbus::Error::Failure("Gestos didn't answer in time".to_string())))
 }
+
+/// How long the daemon gets to say it read the gestures again. It answers at once when it runs.
+const RELOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[cfg(test)]
 mod tests {

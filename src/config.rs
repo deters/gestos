@@ -932,6 +932,29 @@ pub fn get_default_config_path() -> PathBuf {
     }
 }
 
+/// Copies a configuration that can't be read to "<name>.broken" beside it, before anything can
+/// be saved over it. The copy there already is kept if it's another one, with the time added to
+/// this one's name. Nothing new is copied if it's the same. Gives the copy made, if one was.
+fn keep_broken_copy(path: &Path) -> std::io::Result<Option<PathBuf>> {
+    let content = fs::read(path)?;
+    let mut copy = path.as_os_str().to_owned();
+    copy.push(".broken");
+    let mut copy = PathBuf::from(copy);
+    if let Ok(kept) = fs::read(&copy) {
+        if kept == content {
+            return Ok(None);
+        }
+        let seconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let mut named = copy.into_os_string();
+        named.push(format!("-{seconds}"));
+        copy = PathBuf::from(named);
+    }
+    write_new_private_file(&copy, &content)?;
+    Ok(Some(copy))
+}
+
 pub fn initialize_user_config_if_missing() -> std::io::Result<PathBuf> {
     let user_path = get_default_config_path();
     if user_path.exists() {
@@ -1151,8 +1174,20 @@ impl Configuration {
         };
 
         if user_path.exists() {
-            if let Ok(content) = fs::read_to_string(&user_path) {
-                config.parse_and_merge(&content, true);
+            let read = fs::read_to_string(&user_path);
+            let parsed = read.as_ref().is_ok_and(|content| config.parse_and_merge(content, true));
+            // What's shown then has none of the user's gestures, and the next change saved would
+            // replace the file with that. A copy keeps them, to fix and put back.
+            if !parsed {
+                match keep_broken_copy(&user_path) {
+                    Ok(Some(copy)) => eprintln!(
+                        "Couldn't read the gestures in {}. They're kept in {}.",
+                        user_path.display(),
+                        copy.display()
+                    ),
+                    Ok(None) => {}
+                    Err(e) => eprintln!("Couldn't keep a copy of {}, which can't be read: {e}", user_path.display()),
+                }
             }
         }
         config.share_own();
@@ -1407,6 +1442,28 @@ fn slugify(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_configuration_that_cant_be_read_is_copied_once() {
+        let dir = std::env::temp_dir().join(format!("gestos-broken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("gestos.yaml");
+        fs::write(&path, "global: [unclosed").unwrap();
+
+        let copy = keep_broken_copy(&path).unwrap().expect("a copy");
+        assert_eq!(copy, dir.join("gestos.yaml.broken"));
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "global: [unclosed");
+        // The same file again isn't copied again.
+        assert_eq!(keep_broken_copy(&path).unwrap(), None);
+        // Another one is, and the first copy stays.
+        fs::write(&path, "global: {").unwrap();
+        let second = keep_broken_copy(&path).unwrap().expect("a second copy");
+        assert_ne!(second, copy);
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "global: [unclosed");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "global: {");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_actions_on_the_active_app_make_the_window_under_the_pointer_active() {
