@@ -6,7 +6,9 @@
 set -e
 
 cd "$(dirname "$0")"
-name="Gestos Local Signing"
+# Signed with the certificate releases are signed with, so this build and the releases share
+# Gestos's Accessibility permission.
+name="Gestos Release Signing"
 # Where Gestos is installed already, so there's only one copy: macOS ties its permissions to it.
 # The install script puts it in /Applications; this script used to put it in ~/Applications.
 if [ -d /Applications/Gestos.app ]; then
@@ -17,7 +19,8 @@ fi
 built=target/Gestos.app
 
 if ! security find-certificate -c "$name" >/dev/null 2>&1; then
-    ./make-signing-identity.sh
+    echo "There's no \"$name\" certificate in the keychain. make-release-certificate.sh says how to add it." >&2
+    exit 1
 fi
 
 ./build-app.sh "$name"

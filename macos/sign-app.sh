@@ -4,12 +4,12 @@
 # command to open the new one is printed instead.
 #
 # Usage: macos/sign-app.sh [identity]
-#   identity  the signing identity, or - to sign it ad hoc, as a release is. "Gestos Local
-#             Signing" when left out.
+#   identity  the signing identity, or - to sign it ad hoc. "Gestos Release Signing", the
+#             certificate releases are signed with, when left out.
 set -e
 
 cd "$(dirname "$0")"
-identity=${1:-Gestos Local Signing}
+identity=${1:-Gestos Release Signing}
 app=target/Gestos.app
 built=target/staging.noindex/Gestos.app
 # What the app put in place was signed from, and with which identity, to tell a build that's the
@@ -21,6 +21,11 @@ if [ ! -d "$built" ]; then
         exit 0
     fi
     echo "There's no app in $built to sign; compile-app.sh compiles it." >&2
+    exit 1
+fi
+# Stops before signing when the certificate isn't in the keychain, instead of when codesign fails.
+if [ "$identity" != - ] && ! security find-certificate -c "$identity" >/dev/null 2>&1; then
+    echo "There's no \"$identity\" certificate in the keychain. make-release-certificate.sh says how to add it." >&2
     exit 1
 fi
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$built/Contents/Info.plist")
