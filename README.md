@@ -104,11 +104,12 @@ apk add gtk4.0-dev libadwaita-dev meson cargo gcc musl-dev git
 
 Ubuntu 24.04's Rust 1.75 is too old. Get 1.85 or newer from [rustup](https://rustup.rs).
 
-Then build and install:
+Then build and install. The `master` branch is the development version, so the `git checkout` line switches to the latest stable release:
 
 ```bash
 git clone https://github.com/deters/gestos.git
 cd gestos
+git checkout $(git describe --tags --abbrev=0 --match 'v[0-9]*')
 meson setup build --buildtype=release
 meson compile -C build
 sudo meson install -C build
