@@ -7,8 +7,9 @@ Icon=gestos
 Terminal=false
 Categories=Settings;GTK;Utility;
 StartupNotify=true
-# The app ID, which the window has, so GNOME shows it as this app.
-StartupWMClass=io.github.deters.Gestos
+# Hidden from the menus: only kept so that a Gestos pinned before the desktop file was named
+# as the app's ID still opens. io.github.deters.Gestos.desktop is the one shown.
+NoDisplay=true
 Actions=Start;Stop;
 
 [Desktop Action Start]

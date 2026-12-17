@@ -247,6 +247,7 @@ remove_local_copy() {
 		"$local_root/lib/systemd/system/gestos-input.socket" \
 		"$local_root/lib/systemd/system/gestos-input@.service" \
 		"$local_root/lib/systemd/user/gestosd.service" \
+		"$local_root/share/applications/io.github.deters.Gestos.desktop" \
 		"$local_root/share/applications/gestos.desktop" \
 		"$local_root/share/dbus-1/services/io.github.deters.Gestos.Daemon.service" \
 		"$local_root/share/gestos" \
@@ -292,6 +293,7 @@ remove_user_copy() {
 	for path in \
 		"$HOME/.local/bin/gestos" \
 		"$HOME/.local/bin/gestosd" \
+		"$data/applications/io.github.deters.Gestos.desktop" \
 		"$data/applications/gestos.desktop" \
 		"$data/dbus-1/services/io.github.deters.Gestos.Daemon.service" \
 		"$data/systemd/user/gestosd.service" \

@@ -60,6 +60,9 @@ install_data('packaging/gestos.conf', install_dir: modulesloaddir)
 
 # Install desktop entry, icon and default configuration
 datadir = prefix / get_option('datadir')
+# Named as the app's ID, which its windows have, so that desktops such as KDE find its icon.
+install_data('io.github.deters.Gestos.desktop', install_dir: datadir / 'applications')
+# Its name before, hidden from the menus, so that a Gestos pinned with it still opens.
 install_data('gestos.desktop', install_dir: datadir / 'applications')
 install_data('gestos.svg', install_dir: datadir / 'icons/hicolor/scalable/apps')
 # Drawn at the usual sizes too, for where the SVG isn't shown, as on Ubuntu.

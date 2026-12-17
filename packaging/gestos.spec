@@ -69,6 +69,7 @@ systemctl enable --now gestos-input.socket >/dev/null 2>&1 || :
 %{_bindir}/gestos
 %{_udevrulesdir}/99-gestos.rules
 /lib/modules-load.d/gestos.conf
+%{_datadir}/applications/io.github.deters.Gestos.desktop
 %{_datadir}/applications/gestos.desktop
 %{_datadir}/icons/hicolor/scalable/apps/gestos.svg
 %{_datadir}/icons/hicolor/*/apps/gestos.png

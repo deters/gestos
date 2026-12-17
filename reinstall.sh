@@ -40,6 +40,7 @@ if [ "$1" = --remove ]; then
     for path in \
         "$local_bin/gestos" \
         "$local_bin/gestosd" \
+        "$local_root/applications/io.github.deters.Gestos.desktop" \
         "$local_root/applications/gestos.desktop" \
         "$local_root/dbus-1/services/io.github.deters.Gestos.Daemon.service" \
         "$local_root/systemd/user/gestosd.service" \

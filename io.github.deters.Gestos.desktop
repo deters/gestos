@@ -1,0 +1,20 @@
+# Named as the app's ID, which Gestos's windows have, so that every desktop finds this file and
+# its icon for them, KDE on Wayland included.
+[Desktop Entry]
+Type=Application
+Name=Gestos
+Comment=Configure Gestos Mouse Gestures
+Exec=gestos
+Icon=gestos
+Terminal=false
+Categories=Settings;GTK;Utility;
+StartupNotify=true
+Actions=Start;Stop;
+
+[Desktop Action Start]
+Name=Start Gestures
+Exec=gestos --start
+
+[Desktop Action Stop]
+Name=Stop Gestures
+Exec=gestos --stop
