@@ -8,6 +8,10 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- On Cinnamon, MATE and other X11 desktops, actions such as "Close Window" and "Workspace Left" failed with the message "This desktop can't run this action".
+
 ## [10.1.0] - 2026-12-14
 
 ### Added
