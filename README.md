@@ -12,7 +12,7 @@ Mouse gestures for Linux and macOS.
 - **Window tiling:** optional, on GNOME and macOS
 - **Touchpad gestures:** on supported systems
 
-![Settings: the button to draw with, the gesture path, window tiling and the GNOME extension](docs/screenshots/preferences-v10.png)
+![Settings on macOS: mouse and touchpad gestures, the gesture path and window tiling](docs/screenshots/preferences-macos.png)
 
 ## Supported Systems
 
