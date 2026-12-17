@@ -16,6 +16,12 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On KDE, a gesture path could stay active in KWin after Gestos stopped while a gesture was drawn. (KDE)
 - Two gestures that ran at the same time could find the wrong app in use, or press each other's shortcut. (GNOME, KDE)
 
+## [10.1.1] - 2026-12-17
+
+### Fixed
+
+- On Cinnamon, MATE and other X11 desktops, actions such as "Close Window" and "Workspace Left" failed with the message "This desktop can't run this action".
+
 ## [10.1.0] - 2026-12-14
 
 ### Added
@@ -603,7 +609,8 @@ Rebuilt the packages, with no changes.
 - Rewritten in Rust, and built with Meson.
 - Gestures are now recognized whatever their size or proportions.
 
-[Unreleased]: https://github.com/deters/gestos/compare/v10.1.0...HEAD
+[Unreleased]: https://github.com/deters/gestos/compare/v10.1.1...HEAD
+[10.1.1]: https://github.com/deters/gestos/compare/v10.1.0...v10.1.1
 [10.1.0]: https://github.com/deters/gestos/compare/v10.0.0...v10.1.0
 [10.0.0]: https://github.com/deters/gestos/compare/v9.1.3...v10.0.0
 [9.1.3]: https://github.com/deters/gestos/compare/v9.1.2...v9.1.3

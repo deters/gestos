@@ -1,40 +1,61 @@
 # Gestos
 
-Mouse gestures for Linux.
+Mouse gestures for Linux and macOS.
 
-![A GNOME desktop with tiled windows, Gestos's list of gestures, and a gesture's path drawn over Files](docs/screenshots/desktop.png)
+![A GNOME desktop with Gestos's list of gestures, a terminal, and a gesture's path drawn over Files](docs/screenshots/desktop-v10.png)
 
 ## Features
 
-- Different gestures for each app, on GNOME, KDE and X11 desktops
-- Ctrl, Alt, Shift and Super turn one gesture into several
-- Draw with the right, middle, back or forward button
-- Wayland and X11
-- GNOME, KDE, Sway, Hyprland and XFCE
+- **Works across systems:** one app for macOS and Linux, including GNOME, KDE, Sway, Hyprland and X11 desktops
+- **Mouse gestures for system actions:** switch, close, maximize and tile windows, go back and forward, change tracks and more
+- **Gestures per app:** customize what each gesture does in each app
+- **Window tiling:** optional, on GNOME and macOS
+- **Touchpad gestures:** on supported systems
 
-![A Next Track gesture limited to Audio Player](docs/screenshots/gesture-per-app.png)
+![Settings on macOS: mouse and touchpad gestures, the gesture path and window tiling](docs/screenshots/preferences-macos-v10.png)
+
+## Supported Systems
+
+- Linux, on Wayland and X11: GNOME, KDE, Sway, Hyprland, XFCE, Cinnamon, MATE and other X11 desktops
+- macOS 14 and later, on Macs with Apple silicon or Intel
+
+![A Next Track gesture that works only in Rhythmbox](docs/screenshots/gesture-per-app-v10.png)
 
 ## Actions Supported
 
 - The actions GNOME and KDE expose, such as moving windows, switching workspaces and media controls
+- Window, workspace and media actions on the other desktops, such as "Close Window" and "Workspace Left"
 - Opening an app, or switching to it if it's already open
+- Opening a folder, such as Downloads or one you choose
+- Actions inside apps, with a page for each app
 - Keyboard shortcuts
 - Typing text, line breaks and accents included
 - Shell commands
-- Custom actions that chain apps, shortcuts, text and pauses
+- "Advanced Action": steps that chain apps, shortcuts, text, commands and pauses
 
-![Searching for "maximize" lists GNOME's window actions to create a gesture for](docs/screenshots/search-actions.png)
+![Searching for "maximize" lists GNOME's window actions to create a gesture for](docs/screenshots/search-actions-v10.png)
 
-![A custom action that opens Camera and presses two shortcuts, drawn as an R with Super held](docs/screenshots/custom-action.png)
+![An advanced action that opens Camera and presses R and T, drawn as an R with Super held](docs/screenshots/custom-action-v10.png)
+
+## macOS
+
+- "Touchpad Gestures": draw gestures with three or four fingers. "Four Fingers" can move or resize windows.
+- Window actions, such as "Left Half", "Center" and "Move Window to Next Display"
+- System actions, such as "Sleep" and "Brightness Up"
+- Actions for Finder, such as "Copy Path" and "Open in Terminal"
+- An "AppleScript" step in "Advanced Action"
+- Window tiling, with "Automatic Tiling" and "Tiling Shortcut"
+
+Gestos asks for Accessibility access, which it needs to draw gestures and tile windows.
 
 ## GNOME Gestos Extension
 
-- The path shows on screen while you draw
+- The path shows on screen while you draw, as a "Line", "Fire" or "Magic Powder"
 - Advanced window tiling that keeps windows from overlapping
 
-![Settings: start at login, the button to draw with, the gesture path and window tiling](docs/screenshots/preferences.png)
-
 ## Install
+
+### Linux
 
 ```bash
 curl -fsSL https://github.com/deters/gestos/releases/latest/download/install.sh | sh
@@ -53,6 +74,18 @@ Or download the package for your system from the [releases page](https://github.
 | Alpine on ARM | `gestos-<version>-aarch64.apk` | `doas apk add --allow-untrusted ./gestos-*-aarch64.apk` |
 
 On GNOME, log out and back in after installing, then turn on the Gestos extension in Settings.
+
+### macOS
+
+Run the same command in Terminal:
+
+```bash
+curl -fsSL https://github.com/deters/gestos/releases/latest/download/install.sh | sh
+```
+
+It installs Gestos in Applications, or updates it, after checking it against the release's checksums, and opens it.
+
+Or download `Gestos-<version>-macos.zip` from the [releases page](https://github.com/deters/gestos/releases), open it, and move Gestos to Applications. Gestos isn't signed by Apple, so macOS asks before it opens Gestos the first time: in System Settings, open Privacy & Security, then click "Open Anyway".
 
 ### From source
 
@@ -83,11 +116,13 @@ sudo meson install -C build
 
 To build without the GNOME extension, add `-Dgnome_extension=false` to `meson setup`.
 
+On a Mac with [Rust](https://rustup.rs) and Xcode's command line tools, `macos/build.sh` builds Gestos, signs it with a certificate it makes for that Mac, installs it in Applications and opens it.
+
 Updating an older install? Run the install step again. It drops the Set-Group-ID bit `gestosd` used to have and starts the input service.
 
 ## Command Line
 
-`gestos` takes commands to control gestures from a terminal or a script, without opening the window:
+On Linux, `gestos` takes commands to control gestures from a terminal or a script, without opening the window:
 
 ```sh
 gestos start    # turn gestures on, also at login
@@ -102,11 +137,13 @@ gestos open     # open the Gestos window, as gestos alone does
 
 ## Troubleshooting
 
-When you [report a bug](https://github.com/deters/gestos/issues), paste the debugging information in it. To copy it, click "Copy" next to "Debugging Information" in Settings, under "Troubleshooting". You can also paste the output of `gestos --debug-info`.
+When you [report a bug](https://github.com/deters/gestos/issues), paste the debugging information in it. To copy it, click "Copy" next to "Debugging Information" in Settings, at the end of the sidebar, under "Troubleshooting". The button for "Report a Problem", under it, opens a new issue on GitHub. On Linux, you can also paste the output of `gestos --debug-info`.
+
+On macOS, if gestures and tiling stop working after an update, click "Reset Permission and Open Settings" in Settings.
 
 ## Security
 
-Mouse gestures need access to input devices, and that access normally lets a program read every key you type. Many gesture tools get it by adding you to the `input` group, which gives that access to every program you run. We didn't want that, so Gestos keeps it in one small system service, `gestos-input`, which runs as a user of its own, with no network, no access to your home folder and no files it can write. It passes your mouse on, sends only the path you draw, and never reads what you type: right after a gesture, it only checks which of Ctrl, Alt, Shift and Super are held.
+On Linux, mouse gestures need access to input devices, and that access normally lets a program read every key you type. Many gesture tools get it by adding you to the `input` group, which gives that access to every program you run. We didn't want that, so Gestos keeps it in one small system service, `gestos-input`, which runs as a user of its own, with no network, no access to your home folder and no files it can write. It passes your mouse on, sends only the path you draw, and never reads what you type: right after a gesture, it only checks which of Ctrl, Alt, Shift and Super are held.
 
 Everything else runs as you, with no extra rights: `gestosd`, the background process that recognizes gestures and runs their actions, and `gestos`, the graphical interface, open only while it's on the screen. `gestos-input` only answers the user at the screen, and `gestosd` ignores gestures while the screen is locked, on desktops that report it.
 

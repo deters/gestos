@@ -707,6 +707,8 @@ pub struct WaylandContext {
     pub is_sway: bool,
     pub is_hypr: bool,
     pub is_xfce: bool,
+    /// Another X11 desktop, such as Cinnamon or MATE, whose window manager is asked as EWMH says.
+    pub is_other_x11: bool,
     pub sway_sock: String,
     pub hypr_sig: String,
     pub uid: u32,
@@ -781,6 +783,13 @@ impl WaylandContext {
             }
         }
 
+        ctx.is_other_x11 = !ctx.is_gnome
+            && !ctx.is_kde
+            && !ctx.is_xfce
+            && !ctx.is_sway
+            && !ctx.is_hypr
+            && crate::active_app::is_x11_session();
+
         ctx
     }
 
@@ -822,6 +831,8 @@ impl WaylandContext {
                     self.execute_kde(action, uinput_handler);
                 } else if self.is_xfce {
                     self.execute_xfce(action, uinput_handler);
+                } else if self.is_other_x11 {
+                    self.execute_other_x11(action, uinput_handler);
                 } else {
                     action_failed("This desktop can't run this action".to_string());
                 }
@@ -1100,6 +1111,42 @@ impl WaylandContext {
         }
     }
 
+    /// On X11 desktops without a way of their own, the window manager does what it can as EWMH
+    /// says, and the rest are the keys Cinnamon and MATE both have by default.
+    fn execute_other_x11(&self, action: &ActionType, uinput_handler: &dyn Fn(&str)) {
+        if let Some(request) = crate::x11_windows::Request::for_action(action) {
+            match crate::x11_windows::send(request) {
+                Ok(true) => {}
+                Ok(false) if matches!(request, crate::x11_windows::Request::Workspace(_)) => {}
+                Ok(false) => action_failed("No window is active".to_string()),
+                Err(e) => action_failed(format!("Couldn't ask the window manager: {e}")),
+            }
+            return;
+        }
+        match action {
+            ActionType::ShowOverview | ActionType::ShowAppGrid => uinput_handler("Super_L"),
+            ActionType::LockScreen => uinput_handler("Control_L+Alt_L+l"),
+            ActionType::Terminal => self.open_terminal(),
+            ActionType::VolumeUp => uinput_handler("XF86AudioRaiseVolume"),
+            ActionType::VolumeDown => uinput_handler("XF86AudioLowerVolume"),
+            ActionType::VolumeMute => uinput_handler("XF86AudioMute"),
+            ActionType::MediaPlay => uinput_handler("XF86AudioPlay"),
+            ActionType::MediaNext => uinput_handler("XF86AudioNext"),
+            ActionType::MediaPrev => uinput_handler("XF86AudioPrev"),
+            ActionType::Www => uinput_handler("XF86WWW"),
+            ActionType::Home => uinput_handler("XF86Explorer"),
+            ActionType::Email => uinput_handler("XF86Mail"),
+            ActionType::Search => uinput_handler("XF86Search"),
+            ActionType::Calculator => uinput_handler("XF86Calculator"),
+            ActionType::ControlCenter => self.open_control_center(),
+            ActionType::Logout => uinput_handler("Control_L+Alt_L+Delete"),
+            ActionType::Screenshot => uinput_handler("Print"),
+            ActionType::ScreenshotWindow => uinput_handler("Alt_L+Print"),
+            ActionType::ScreenshotArea => uinput_handler("Shift_L+Print"),
+            _ => action_failed("This desktop can't run this action".to_string()),
+        }
+    }
+
     fn control_center_candidates(&self) -> &'static [&'static str] {
         // Sway and Hyprland have no settings app of their own, so use whichever is installed.
         if self.is_sway || self.is_hypr {
@@ -1108,6 +1155,8 @@ impl WaylandContext {
             &["gnome-control-center"]
         } else if self.is_kde {
             &["systemsettings"]
+        } else if self.is_other_x11 {
+            &["cinnamon-settings", "mate-control-center", "xfce4-settings-manager"]
         } else {
             &["xfce4-settings-manager"]
         }
@@ -1122,6 +1171,9 @@ impl WaylandContext {
             &["xfce4-terminal"]
         } else if self.is_sway || self.is_hypr {
             &["foot", "kitty", "alacritty"]
+        } else if self.is_other_x11 {
+            // Debian's choice of the user's terminal, then Cinnamon's and MATE's own.
+            &["x-terminal-emulator", "gnome-terminal", "mate-terminal"]
         } else {
             // A new window, because Ptyxis otherwise only brings an open one forward.
             &["ptyxis --new-window", "kgx", "gnome-terminal"]
@@ -2044,6 +2096,23 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(kde.control_center_candidates(), ["systemsettings"]);
+        let other = WaylandContext {
+            is_other_x11: true,
+            ..Default::default()
+        };
+        assert_eq!(other.control_center_candidates()[..2], ["cinnamon-settings", "mate-control-center"]);
+    }
+
+    #[test]
+    fn other_x11_desktops_try_their_own_terminals_first() {
+        let other = WaylandContext {
+            is_other_x11: true,
+            ..Default::default()
+        }
+        .terminal_candidates();
+        let position = |text: &str| other.iter().position(|c| *c == text).unwrap();
+        assert!(position("x-terminal-emulator") < position("ptyxis --new-window"));
+        assert!(position("mate-terminal") < position("xterm"));
     }
 
     #[test]
