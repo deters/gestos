@@ -443,9 +443,15 @@ pub fn start() -> usize {
     if let Ok(mut aspects) = ASPECTS.lock() {
         aspects.clear();
     }
-    // A drawing the fingers were making isn't finished by the trackpads read before.
+    // A drawing the fingers were making isn't finished by the trackpads read before. It's ended
+    // here, or its path would stay on the screen, the pointer hidden, and a window being moved
+    // would stay held.
     if let Ok(mut state) = STATE.lock() {
-        *state = Fingers::Idle;
+        match std::mem::replace(&mut *state, Fingers::Idle) {
+            Fingers::Drawing { .. } => crate::app::hand_over(Drawing::Cancelled),
+            Fingers::Moving { .. } => crate::app::hand_over(Drawing::MoveEnded),
+            Fingers::Idle | Fingers::Lifting => {}
+        }
     }
     DRAWING.store(false, Ordering::Relaxed);
     let list = (framework.create_list)();

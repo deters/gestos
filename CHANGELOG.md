@@ -19,6 +19,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Opening Gestos again while it was open made a second window. Changes in one window then replaced the changes in the other. (Linux)
 - The gesture path could be drawn two or more times after gestures were turned on again. (Linux)
 - The buttons in "Mouse Gestures" in Settings froze the window for up to 2 seconds. (Linux)
+- When a trackpad was connected again, or the Mac woke from sleep, during a gesture, the gesture path stayed on the screen and the pointer stayed hidden. A window being moved stayed held. (macOS)
+- When macOS turned off the mouse listener during a gesture, the gesture path stayed on the screen and the next gesture could be lost. (macOS)
 
 ## [10.1.1] - 2026-12-17
 

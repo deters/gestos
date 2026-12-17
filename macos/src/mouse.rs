@@ -227,6 +227,16 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
     // The main thread decides whether to switch it on again, as that takes asking macOS, which
     // the tap mustn't wait for.
     if kind == TAP_DISABLED_BY_TIMEOUT || kind == TAP_DISABLED_BY_USER_INPUT {
+        // While it's off, the button's release can pass without the tap seeing it: a drawing
+        // under way would stay on the screen, and a release waited for would swallow the next
+        // gesture's.
+        if let Ok(mut tap) = TAP.lock() {
+            if tap.take().is_some() {
+                crate::app::hand_over(Drawing::Cancelled);
+            }
+        }
+        CHORD_TAKEN.store(false, Ordering::Relaxed);
+        CHORD_LEFT_UP_TAKEN.store(false, Ordering::Relaxed);
         crate::app::on_main(Box::new(crate::app::tap_switched_off));
         return event;
     }
