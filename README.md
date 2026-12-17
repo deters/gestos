@@ -2,7 +2,7 @@
 
 Mouse gestures for Linux and macOS.
 
-![A GNOME desktop with tiled windows, Gestos's list of gestures, and a gesture's path drawn over Files](docs/screenshots/desktop.png)
+![A GNOME desktop with Gestos's list of gestures, a terminal, and a gesture's path drawn over Files](docs/screenshots/desktop.png)
 
 ## Features
 
@@ -17,7 +17,7 @@ Mouse gestures for Linux and macOS.
 - Linux, on Wayland and X11: GNOME, KDE, Sway, Hyprland, XFCE, Cinnamon, MATE and other X11 desktops
 - macOS 14 and later, on Macs with Apple silicon or Intel
 
-![A Next Track gesture limited to Audio Player](docs/screenshots/gesture-per-app.png)
+![A Next Track gesture that works only in Rhythmbox](docs/screenshots/gesture-per-app.png)
 
 ## Actions Supported
 
@@ -33,7 +33,7 @@ Mouse gestures for Linux and macOS.
 
 ![Searching for "maximize" lists GNOME's window actions to create a gesture for](docs/screenshots/search-actions.png)
 
-![A custom action that opens Camera and presses two shortcuts, drawn as an R with Super held](docs/screenshots/custom-action.png)
+![An advanced action that opens Camera and presses R and T, drawn as an R with Super held](docs/screenshots/custom-action.png)
 
 ## macOS
 
@@ -51,7 +51,7 @@ Gestos asks for Accessibility access, which it needs to draw gestures and tile w
 - The path shows on screen while you draw, as a "Line", "Fire" or "Magic Powder"
 - Advanced window tiling that keeps windows from overlapping
 
-![Settings: start at login, the button to draw with, the gesture path and window tiling](docs/screenshots/preferences.png)
+![Settings: the button to draw with, the gesture path, window tiling and the GNOME extension](docs/screenshots/preferences.png)
 
 ## Install
 
