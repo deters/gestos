@@ -24,7 +24,12 @@ if [ ! -d "$built" ]; then
     exit 1
 fi
 # Stops before signing when the certificate isn't in the keychain, instead of when codesign fails.
-if [ "$identity" != - ] && ! security find-certificate -c "$identity" >/dev/null 2>&1; then
+# The identity can be its name or, as the release workflow gives it, its SHA-1 hash.
+has_certificate() {
+    security find-certificate -c "$identity" >/dev/null 2>&1 ||
+        security find-certificate -a -Z 2>/dev/null | grep -qix "SHA-1 hash: $identity"
+}
+if [ "$identity" != - ] && ! has_certificate; then
     echo "There's no \"$identity\" certificate in the keychain. make-release-certificate.sh says how to add it." >&2
     exit 1
 fi
