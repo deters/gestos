@@ -80,6 +80,9 @@ pub enum ActionType {
     ToggleMiddleClickPaste,
     /// Opens a folder in the file manager: a path, or the address of one on another computer.
     OpenFolder(String),
+    /// Experimental: the wheel adjusts a level, like the volume, instead of scrolling, until it
+    /// rests for a moment or a button is clicked.
+    WheelSlider(crate::slider::SliderTarget),
 }
 
 impl ActionType {
@@ -181,6 +184,7 @@ impl ActionType {
             "lookup" => Some(ActionType::Lookup),
             "toggle-middle-button-windows" => Some(ActionType::ToggleMiddleButtonWindows),
             "toggle-middle-click-paste" => Some(ActionType::ToggleMiddleClickPaste),
+            "wheel-slider" => crate::slider::SliderTarget::parse(&arg).map(ActionType::WheelSlider),
             _ => None,
         }
     }
@@ -291,6 +295,8 @@ impl ActionType {
             ActionType::Screenshot | ActionType::ScreenshotWindow | ActionType::ScreenshotArea => {
                 "camera-photo-symbolic"
             }
+            ActionType::WheelSlider(crate::slider::SliderTarget::Volume) => "audio-volume-high-symbolic",
+            ActionType::WheelSlider(crate::slider::SliderTarget::Brightness) => "display-brightness-symbolic",
             other => other.gnome_key().map_or("system-run-symbolic", gnome_icon_name),
         }
     }
@@ -344,6 +350,7 @@ impl ActionType {
             ActionType::Lookup => "Look Up Selection".to_string(),
             ActionType::ToggleMiddleButtonWindows => "Toggle Middle Button Window Control".to_string(),
             ActionType::ToggleMiddleClickPaste => "Toggle Middle Click Paste".to_string(),
+            ActionType::WheelSlider(target) => format!("Wheel Adjusts {}", target.name()),
         }
     }
 }
@@ -461,6 +468,7 @@ impl std::fmt::Display for ActionType {
             ActionType::Lookup => write!(f, "lookup"),
             ActionType::ToggleMiddleButtonWindows => write!(f, "toggle-middle-button-windows"),
             ActionType::ToggleMiddleClickPaste => write!(f, "toggle-middle-click-paste"),
+            ActionType::WheelSlider(target) => write!(f, "wheel-slider {}", target.key()),
         }
     }
 }
@@ -650,6 +658,12 @@ pub struct YamlConfig {
     /// The apps where gestures are paused, by their IDs, as gestures name them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gestures_paused: Vec<String>,
+    /// Experimental: what moving the mouse adjusts while a key is held, `volume` or `brightness`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_slider: Option<String>,
+    /// The keys held for it, like `capslock`, `fn` or `ctrl+alt`, if not the system's usual one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_slider_key: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -730,6 +744,10 @@ pub struct Configuration {
     /// In one, gestures don't run, and the button that draws them works as it would without
     /// Gestos.
     pub gestures_paused: Vec<String>,
+    /// Experimental: what moving the mouse adjusts while the slider key is held. None is off.
+    pub key_slider: Option<crate::slider::SliderTarget>,
+    /// The keys held for it, as the configuration names them. None is the system's usual one.
+    pub key_slider_key: Option<String>,
 }
 
 impl Configuration {
@@ -1128,6 +1146,8 @@ impl Configuration {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
 
         if user_path.exists() {
@@ -1166,6 +1186,8 @@ impl Configuration {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         config.parse_and_merge(&content, true).then_some(config)
     }
@@ -1189,6 +1211,8 @@ impl Configuration {
         self.programs_on = parsed.programs_on;
         self.own_programs = parsed.own_programs;
         self.gestures_paused = parsed.gestures_paused;
+        self.key_slider = parsed.key_slider.as_deref().and_then(crate::slider::SliderTarget::parse);
+        self.key_slider_key = parsed.key_slider_key;
 
         if let Some(global) = parsed.global {
             for (key, val) in global {
@@ -1297,6 +1321,19 @@ impl Configuration {
     }
 
     /// Whether any gesture needs a modifier held, which is the only reason to open keyboards.
+    /// The keys held for the mouse to adjust a level, by name, when that's on: the ones named, or
+    /// the system's usual one.
+    pub fn key_slider_keys(&self) -> Option<Vec<&'static str>> {
+        self.key_slider?;
+        let usual = if cfg!(target_os = "macos") {
+            crate::slider::MAC_DEFAULT_KEY
+        } else {
+            crate::slider::LINUX_DEFAULT_KEY
+        };
+        let keys = crate::slider::parse_keys(self.key_slider_key.as_deref().unwrap_or(usual));
+        Some(if keys.is_empty() { crate::slider::parse_keys(usual) } else { keys })
+    }
+
     pub fn uses_modifiers(&self) -> bool {
         self.gestures
             .iter()
@@ -1331,6 +1368,8 @@ impl Configuration {
             programs_on: self.programs_on.clone(),
             own_programs: self.own_programs.clone(),
             gestures_paused: self.gestures_paused.clone(),
+            key_slider: self.key_slider.map(|target| target.key().to_string()),
+            key_slider_key: self.key_slider_key.clone(),
         };
         Ok(format!("{}\n\n{}", file_header(), serde_yaml::to_string(&yaml)?))
     }
@@ -1828,6 +1867,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         assert_eq!(config.commands(), ["backup.sh", "upload.sh \"$@\""]);
     }
@@ -1851,6 +1892,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         let name = |app: &str| app.rsplit('.').next().unwrap().to_string();
         assert!(config.split_gestures_for_several_apps(name));
@@ -1878,6 +1921,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         config.save_to_file().unwrap();
         Configuration::load_from_file(&file.0).expect("saved config must be valid YAML")
@@ -1980,6 +2025,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         config.save_to_file().unwrap();
 
@@ -2096,6 +2143,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         config.save_to_file().unwrap();
         assert_eq!(fs::metadata(&file.0).unwrap().permissions().mode() & 0o777, 0o644);
@@ -2120,10 +2169,49 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         config.save_to_file().unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(Configuration::load_trusted(&path).is_ok());
+    }
+
+    #[test]
+    fn the_key_slider_is_kept_and_only_written_when_on() {
+        let file = TempConfig::new("key-slider", "key_slider: brightness\nkey_slider_key: menu\n");
+        let mut config = Configuration::load_from_file(&file.0).unwrap();
+        assert_eq!(config.key_slider, Some(crate::slider::SliderTarget::Brightness));
+        assert_eq!(config.key_slider_keys(), Some(vec!["menu"]));
+        config.save_to_file().unwrap();
+        let reloaded = Configuration::load_from_file(&file.0).unwrap();
+        assert_eq!(reloaded.key_slider, Some(crate::slider::SliderTarget::Brightness));
+        assert_eq!(reloaded.key_slider_key.as_deref(), Some("menu"));
+        config.key_slider = None;
+        config.key_slider_key = None;
+        assert_eq!(config.key_slider_keys(), None);
+        config.save_to_file().unwrap();
+        assert!(!fs::read_to_string(&file.0).unwrap().contains("key_slider"));
+    }
+
+    #[test]
+    fn the_key_slider_falls_back_to_the_usual_key() {
+        let file = TempConfig::new("key-slider-usual", "key_slider: volume\nkey_slider_key: nonsense\n");
+        let config = Configuration::load_from_file(&file.0).unwrap();
+        let usual = if cfg!(target_os = "macos") { "fn" } else { "capslock" };
+        assert_eq!(config.key_slider_keys(), Some(vec![usual]));
+    }
+
+    #[test]
+    fn the_wheel_slider_survives_being_written_and_read_back() {
+        use crate::slider::SliderTarget;
+        for target in SliderTarget::ALL {
+            let action = ActionType::WheelSlider(target);
+            assert_eq!(ActionType::from_string(&action.to_string()), Some(action.clone()));
+            assert!(!action.acts_on_active_app());
+        }
+        assert_eq!(ActionType::from_string("wheel-slider bass"), None);
+        assert_eq!(ActionType::WheelSlider(SliderTarget::Volume).get_description(), "Wheel Adjusts Volume");
     }
 
     #[test]
@@ -2142,6 +2230,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         config.save_to_file().unwrap();
         assert!(!fs::read_to_string(&file.0).unwrap().contains("overview_click"));
@@ -2173,6 +2263,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         config.save_to_file().unwrap();
         assert!(!fs::read_to_string(&file.0).unwrap().contains("middle_button_windows"));
@@ -2200,6 +2292,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         config.save_to_file().unwrap();
 
@@ -2270,6 +2364,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         config.save_to_file().unwrap();
         assert_eq!(Configuration::load_from_file(&file.0).unwrap().button, Some(2));

@@ -23,6 +23,9 @@ mod modifiers;
 #[path = "../protractor.rs"]
 mod protractor;
 #[allow(dead_code)]
+#[path = "../slider.rs"]
+mod slider;
+#[allow(dead_code)]
 #[path = "../uinput.rs"]
 mod uinput;
 
@@ -34,7 +37,8 @@ mod service {
         SOCKET_PATH,
     };
     use crate::keyboards::{event_nodes, is_physical_keyboard, Keyboards};
-    use crate::modifiers::HeldKeys;
+    use crate::modifiers::{HeldKeys, MODIFIER_KEYS};
+    use crate::slider::WheelSliderTimer;
     use crate::uinput::{trigger_button_code, UinputDevice};
     use evdev::{Device, EventType, KeyCode};
     use std::fs::File;
@@ -55,6 +59,42 @@ mod service {
     // which nothing normally uses. Tapped with any modifier key held, since which of them is Super
     // depends on the layout.
     const UNUSED_KEY: u16 = KeyCode::KEY_F24.0;
+    /// How often the slider keys are asked about while the mouse moves, and while they're held.
+    const SLIDER_KEYS_CHECK_INTERVAL: Duration = Duration::from_millis(15);
+    const CAPS_LOCK: u16 = KeyCode::KEY_CAPSLOCK.0;
+
+    /// Experimental: moving the mouse while some keys are held adjusts a level instead of moving
+    /// the pointer. The keys are only ever asked whether they're down, as for gestures' modifiers.
+    #[derive(Default)]
+    struct KeySlider {
+        keys: Vec<u16>,
+        down: bool,
+        checked: Option<Instant>,
+        /// How far it moved since the keys went down, until it's far enough to be sliding.
+        travelled: f64,
+        sliding: bool,
+        frame: (i32, i32),
+    }
+
+    impl KeySlider {
+        /// Whether the keys are down now, asked at most once each interval.
+        fn keys_down(&mut self, modifiers: &ModifierReader, now: Instant) -> bool {
+            if self.keys.is_empty() {
+                return false;
+            }
+            let due = self.checked.is_none_or(|at| now.duration_since(at) >= SLIDER_KEYS_CHECK_INTERVAL);
+            if due {
+                self.checked = Some(now);
+                let held = modifiers.held();
+                self.down = self.keys.iter().all(|key| held.codes().contains(key));
+                if !self.down {
+                    self.travelled = 0.0;
+                    self.frame = (0, 0);
+                }
+            }
+            self.down
+        }
+    }
 
     struct Refusal {
         permanent: bool,
@@ -365,6 +405,11 @@ mod service {
         let mut wheel_drag_enabled = false;
         let mut wheel = WheelDrag::new(min_path_length);
         let mut wheel_frame = WheelDragStep::Nothing;
+        let mut key_slider = KeySlider::default();
+        // Experimental: after a gesture asks, the wheel adjusts a level instead of scrolling. A
+        // click ends it, and goes nowhere, nor does its release.
+        let mut wheel_slider = WheelSliderTimer::default();
+        let mut taken_button: Option<u16> = None;
 
         loop {
             match pause_asked {
@@ -387,17 +432,39 @@ mod service {
                 }
                 _ => {}
             }
+            let now = Instant::now();
+            if key_slider.sliding && !key_slider.keys_down(&modifiers, now) {
+                key_slider.sliding = false;
+                key_slider.travelled = 0.0;
+                // Caps Lock held to slide has switched itself on or off as it went down: tapping
+                // it puts it back as it was. Only on this user's seat, as for any key.
+                if key_slider.keys.contains(&CAPS_LOCK) && active_uid() == Some(peer) {
+                    if let Some(ref u) = uinput {
+                        u.tap_key(CAPS_LOCK);
+                    }
+                }
+                outbox.send(&Event::SlideEnded);
+            }
+            if wheel_slider.expire(now) {
+                outbox.send(&Event::WheelSliderEnded);
+            }
             if !outbox.flush() {
                 return Ok(());
             }
-            let now = Instant::now();
             if now >= next_seat_check {
                 next_seat_check = now + SEAT_CHECK_INTERVAL;
                 if active_uid() != Some(peer) {
                     return Err(refused(false, "Another user is now active on this seat."));
                 }
             }
-            let timeout = next_seat_check.saturating_duration_since(now).as_millis() as i32 + 1;
+            let mut wait = next_seat_check.saturating_duration_since(now);
+            if key_slider.sliding {
+                wait = wait.min(SLIDER_KEYS_CHECK_INTERVAL);
+            }
+            if let Some(left) = wheel_slider.time_left(now) {
+                wait = wait.min(left);
+            }
+            let timeout = wait.as_millis() as i32 + 1;
             let mut poll_fds = [
                 libc::pollfd {
                     fd: dev.as_raw_fd(),
@@ -459,6 +526,16 @@ mod service {
                     Some(Request::SetChord(enabled)) => chord_enabled = enabled,
                     Some(Request::SetWheelDrag(enabled)) => wheel_drag_enabled = enabled,
                     Some(Request::SetPaused(on)) => pause_asked = Some(on),
+                    // Only keys whose state the service reports anyway, so no others can be read.
+                    Some(Request::SetSliderKeys(keys)) if keys.iter().all(|key| MODIFIER_KEYS.contains(key)) => {
+                        key_slider = KeySlider { keys, ..KeySlider::default() };
+                    }
+                    Some(Request::SetWheelSlider(true)) => wheel_slider.start(Instant::now()),
+                    Some(Request::SetWheelSlider(false)) => {
+                        if wheel_slider.end() {
+                            outbox.send(&Event::WheelSliderEnded);
+                        }
+                    }
                     Some(Request::QueryHeld) => {
                         let held = if may_report_held(last_gesture, Instant::now()) {
                             modifiers.held()
@@ -493,6 +570,50 @@ mod service {
                 let ev_type = ev.event_type();
                 let ev_code = ev.code();
                 let ev_value = ev.value();
+
+                // While the wheel adjusts a level, it doesn't scroll, and a click ends it.
+                if wheel_slider.is_on(Instant::now()) {
+                    use evdev::RelativeAxisCode as Rel;
+                    if ev_type == EventType::RELATIVE && ev_code == Rel::REL_WHEEL.0 {
+                        if ev_value != 0 {
+                            wheel_slider.turned(Instant::now());
+                            outbox.send(&Event::WheelSlid(ev_value));
+                        }
+                        continue;
+                    }
+                    if ev_type == EventType::RELATIVE && ev_code == Rel::REL_WHEEL_HI_RES.0 {
+                        continue;
+                    }
+                    let is_button = (KeyCode::BTN_LEFT.0..=KeyCode::BTN_TASK.0).contains(&ev_code);
+                    if ev_type == EventType::KEY && is_button && ev_value == 1 && !trigger_held && !wheel.is_held() {
+                        wheel_slider.end();
+                        outbox.send(&Event::WheelSliderEnded);
+                        taken_button = Some(ev_code);
+                        continue;
+                    }
+                }
+                if ev_type == EventType::KEY && ev_value == 0 && taken_button == Some(ev_code) {
+                    taken_button = None;
+                    continue;
+                }
+
+                // While the slider keys are held, the mouse adjusts a level and the pointer stays.
+                // It only counts once it has moved a little, so that a key pressed with a hand on
+                // the mouse still does what it does.
+                if ev_type == EventType::RELATIVE
+                    && (ev_code == 0 || ev_code == 1)
+                    && !trigger_held
+                    && !wheel.is_held()
+                    && key_slider.keys_down(&modifiers, Instant::now())
+                {
+                    if ev_code == 0 {
+                        key_slider.frame.0 += ev_value;
+                    } else {
+                        key_slider.frame.1 += ev_value;
+                    }
+                    key_slider.travelled += (ev_value as f64).abs();
+                    continue;
+                }
 
                 // The left click of a chord, and its release, never reach the app.
                 if ev_type == EventType::KEY && ev_code == KeyCode::BTN_LEFT.0 && grabbed {
@@ -611,6 +732,11 @@ mod service {
                         _ => {}
                     }
                 } else if ev_type == EventType::SYNCHRONIZATION && ev_code == 0 {
+                    if key_slider.frame != (0, 0) && (key_slider.sliding || key_slider.travelled >= min_path_length) {
+                        key_slider.sliding = true;
+                        let (dx, dy) = std::mem::take(&mut key_slider.frame);
+                        outbox.send(&Event::Slid(dx, dy));
+                    }
                     match std::mem::replace(&mut wheel_frame, WheelDragStep::Nothing) {
                         WheelDragStep::Started => outbox.send(&Event::DragStarted),
                         WheelDragStep::Moved => outbox.send(&Event::DragMoved),

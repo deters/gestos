@@ -37,6 +37,11 @@ static CONFIG_PATH: OnceLock<PathBuf> = OnceLock::new();
 static FOCUSED_APP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static GESTURES_PAUSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static STAND_ASIDE: AtomicBool = AtomicBool::new(false);
+/// Experimental: what the wheel adjusts, as the gesture that turned it into a slider said.
+static WHEEL_SLIDER_TARGET: std::sync::Mutex<gestos::slider::SliderTarget> =
+    std::sync::Mutex::new(gestos::slider::SliderTarget::Volume);
+/// How far the mouse moves, in its own units, for each step of a level it adjusts.
+const KEY_SLIDER_STEP: f64 = 40.0;
 // Written to by the D-Bus thread to wake each mouse's listener, which may be waiting for input.
 static WAKERS: std::sync::Mutex<Vec<UnixStream>> = std::sync::Mutex::new(Vec::new());
 
@@ -458,6 +463,10 @@ fn spawn_gesture_actions(
                 toggle_middle_button_windows();
             } else if let ActionType::ToggleMiddleClickPaste = action {
                 toggle_middle_click_paste();
+            } else if let ActionType::WheelSlider(target) = action {
+                *WHEEL_SLIDER_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = *target;
+                println!("gestosd: The wheel adjusts the {} until it rests or a button is clicked.", target.key());
+                input.send(&gestos::input_protocol::Request::SetWheelSlider(true));
             } else if let ActionType::Keyboard(steps) = action {
                 let is_gnome = wayland_ctx.is_gnome;
                 input.run_steps(
@@ -949,6 +958,51 @@ fn uses_middle_button(config: &Configuration) -> bool {
     config.middle_button_windows && gestos::config::get_environment_suffix() == Some("gnome")
 }
 
+/// Whether the input service needs the keyboards open: to say which modifiers a gesture has, or
+/// whether the slider keys are held.
+fn needs_keyboards(config: &Configuration) -> bool {
+    config.uses_modifiers() || config.key_slider.is_some()
+}
+
+/// The evdev codes of the keys held for the mouse to adjust a level, or none when that's off.
+fn slider_key_codes(config: &Configuration) -> Vec<u16> {
+    config.key_slider_keys().map_or_else(Vec::new, |keys| gestos::slider::linux_key_codes(&keys))
+}
+
+/// Experimental: runs the steps a slider asks for, in order, on a thread of its own, so the
+/// pointer is never held up by them.
+#[cfg(target_os = "linux")]
+struct SliderSteps(std::sync::mpsc::Sender<(gestos::slider::SliderTarget, i32)>);
+
+#[cfg(target_os = "linux")]
+impl SliderSteps {
+    fn spawn(input: InputClient, wayland_ctx: WaylandContext) -> Self {
+        use gestos::slider::SliderTarget;
+        let (sender, receiver) = std::sync::mpsc::channel::<(SliderTarget, i32)>();
+        std::thread::spawn(move || {
+            for (target, steps) in receiver {
+                let up = steps > 0;
+                let action = match (target, up) {
+                    (SliderTarget::Volume, true) => ActionType::VolumeUp,
+                    (SliderTarget::Volume, false) => ActionType::VolumeDown,
+                    (SliderTarget::Brightness, true) => ActionType::Keypress("XF86MonBrightnessUp".to_string()),
+                    (SliderTarget::Brightness, false) => ActionType::Keypress("XF86MonBrightnessDown".to_string()),
+                };
+                for _ in 0..steps.unsigned_abs().min(20) {
+                    wayland_ctx.execute_action(&action, &CommandContext::default(), &|keys| input.keypress_string(keys));
+                }
+            }
+        });
+        SliderSteps(sender)
+    }
+
+    fn take(&self, target: gestos::slider::SliderTarget, steps: i32) {
+        if steps != 0 {
+            let _ = self.0.send((target, steps));
+        }
+    }
+}
+
 /// Handles one connection to the input service. Sets `opened` once the device is in use.
 #[cfg(target_os = "linux")]
 #[allow(clippy::too_many_arguments)]
@@ -974,9 +1028,17 @@ fn run_session(
     input.send(&Request::Open {
         button: trigger_button,
         sensitivity,
-        keyboards: config.uses_modifiers(),
+        keyboards: needs_keyboards(config),
         device: device_path.to_string(),
     });
+    // Experimental, and only asked for when it's on, so an input service from before it existed
+    // still serves.
+    let mut slider_keys = slider_key_codes(config);
+    if !slider_keys.is_empty() {
+        input.send(&Request::SetSliderKeys(slider_keys.clone()));
+    }
+    let slider = SliderSteps::spawn(input.clone(), wayland_ctx.clone());
+    let mut key_slider_steps = gestos::slider::SliderSteps::new(KEY_SLIDER_STEP);
     // Only asked for when it's on, so an input service from before it existed still serves.
     if config.overview_click {
         input.send(&Request::SetChord(true));
@@ -1013,7 +1075,12 @@ fn run_session(
                     SHOW_PATH.store(config.show_path, Ordering::Relaxed);
                     *GESTURES_PAUSED.lock().unwrap_or_else(|e| e.into_inner()) = config.gestures_paused.clone();
                     update_standing_aside();
-                    input.send(&Request::SetKeyboards(config.uses_modifiers()));
+                    input.send(&Request::SetKeyboards(needs_keyboards(config)));
+                    let keys = slider_key_codes(config);
+                    if keys != slider_keys {
+                        input.send(&Request::SetSliderKeys(keys.clone()));
+                        slider_keys = keys;
+                    }
                     println!("gestosd: Configuration reloaded successfully.");
                 }
                 Err(problem) => eprintln!("gestosd: Failed to reload configuration: {problem}"),
@@ -1132,6 +1199,17 @@ fn run_session(
                     let _ = signals.try_send(DaemonSignal::MiddleDragEnded);
                 }
                 Some(Event::Held(held)) => input.answer_held(held),
+                Some(Event::Slid(dx, dy)) => {
+                    if let Some(target) = config.key_slider {
+                        slider.take(target, key_slider_steps.move_by(dx as f64, dy as f64));
+                    }
+                }
+                Some(Event::SlideEnded) => key_slider_steps.reset(),
+                Some(Event::WheelSlid(notches)) => {
+                    let target = *WHEEL_SLIDER_TARGET.lock().unwrap_or_else(|e| e.into_inner());
+                    slider.take(target, notches);
+                }
+                Some(Event::WheelSliderEnded) => println!("gestosd: The wheel scrolls again."),
                 Some(Event::Refused { permanent, message }) => {
                     return SessionEnd::Refused { permanent, message };
                 }
@@ -2111,6 +2189,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         let (signals, received) = std::sync::mpsc::sync_channel(16);
         let (mut wake_reader, _wake_writer) = UnixStream::pair().unwrap();
@@ -2253,6 +2333,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         let config = with_paths(config);
         let names = |modifiers: &str| -> Vec<String> {
@@ -2283,6 +2365,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         let config = with_paths(config);
         let names = |app: Option<&str>| -> Vec<String> {
@@ -2320,6 +2404,8 @@ mod tests {
             programs_on: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            key_slider: None,
+            key_slider_key: None,
         };
         let templates = prepare_templates(&config);
         assert!(matches_app_gesture(&line(10.0), &config, &templates, Modifiers::default()));

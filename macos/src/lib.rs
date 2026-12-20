@@ -47,6 +47,9 @@ mod modifiers;
 #[allow(dead_code)]
 #[path = "../../src/protractor.rs"]
 mod protractor;
+#[allow(dead_code)]
+#[path = "../../src/slider.rs"]
+mod slider;
 
 mod layout;
 mod settings;

@@ -345,6 +345,18 @@ pub fn get_static_action_options() -> Vec<EditorActionOption> {
         },
         EditorActionOption {
             category: 3,
+            action_type: ActionType::WheelSlider(gestos::slider::SliderTarget::Volume),
+            name: "Wheel Adjusts Volume".to_string(),
+            tooltip: "Experimental: the mouse wheel changes the volume until you stop turning it or click".to_string(),
+        },
+        EditorActionOption {
+            category: 3,
+            action_type: ActionType::WheelSlider(gestos::slider::SliderTarget::Brightness),
+            name: "Wheel Adjusts Brightness".to_string(),
+            tooltip: "Experimental: the mouse wheel changes the screen brightness until you stop turning it or click".to_string(),
+        },
+        EditorActionOption {
+            category: 3,
             action_type: ActionType::MediaPlay,
             name: "Play/Pause Media".to_string(),
             tooltip: "Toggle playback of media players".to_string(),

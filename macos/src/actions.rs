@@ -538,8 +538,47 @@ pub fn run(actions: Vec<ActionType>, context: Context) {
     });
 }
 
+/// Experimental: runs the steps of a level the mouse adjusts, in order, on a thread of its own,
+/// as the mouse tap that asks must answer at once.
+pub fn slider_steps(target: crate::slider::SliderTarget, steps: i32) {
+    use crate::slider::SliderTarget;
+    use std::sync::mpsc::Sender;
+    static STEPS: std::sync::Mutex<Option<Sender<(SliderTarget, i32)>>> = std::sync::Mutex::new(None);
+    if steps == 0 {
+        return;
+    }
+    let Ok(mut sender) = STEPS.lock() else { return };
+    let sender = sender.get_or_insert_with(|| {
+        let (sender, receiver) = std::sync::mpsc::channel::<(SliderTarget, i32)>();
+        std::thread::spawn(move || {
+            for (target, steps) in receiver {
+                let action = match (target, steps > 0) {
+                    (SliderTarget::Volume, true) => ActionType::VolumeUp,
+                    (SliderTarget::Volume, false) => ActionType::VolumeDown,
+                    (SliderTarget::Brightness, true) => ActionType::Mac("brightness-up".to_string()),
+                    (SliderTarget::Brightness, false) => ActionType::Mac("brightness-down".to_string()),
+                };
+                let context = Context { gesture: target.name().to_string(), app: None, activated: None };
+                for _ in 0..steps.unsigned_abs().min(20) {
+                    if let Err(problem) = run_action(&action, &context) {
+                        eprintln!("gestos: Couldn't adjust the {}: {problem}.", target.key());
+                        break;
+                    }
+                }
+            }
+        });
+        sender
+    });
+    let _ = sender.send((target, steps));
+}
+
 fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
     match action {
+        ActionType::WheelSlider(target) => {
+            println!("gestos: The wheel adjusts the {} until it rests or a button is clicked.", target.key());
+            crate::mouse::start_wheel_slider(*target);
+            Ok(())
+        }
         ActionType::Keypress(keys) => press(keys),
         ActionType::Keyboard(steps) => run_steps(steps, context),
         ActionType::Template(id) => {

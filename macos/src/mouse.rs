@@ -11,7 +11,8 @@ use crate::modifiers::Modifiers;
 use crate::protractor::Point2D;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
+use crate::slider::{SliderSteps, SliderTarget, WheelSliderTimer};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 
 type CGEventRef = *mut c_void;
@@ -35,6 +36,15 @@ const RIGHT_MOUSE_DRAGGED: u32 = 7;
 const OTHER_MOUSE_DOWN: u32 = 25;
 const OTHER_MOUSE_UP: u32 = 26;
 const OTHER_MOUSE_DRAGGED: u32 = 27;
+const MOUSE_MOVED: u32 = 5;
+/// A mouse event's movement, in points, which goes on when the pointer can't, as at an edge.
+const MOUSE_DELTA_X: u32 = 4;
+const MOUSE_DELTA_Y: u32 = 5;
+/// Whether a scroll comes from a trackpad or a Magic Mouse, in points, rather than a wheel's
+/// notches; how far a wheel turned, in lines; and how far the other went, in points.
+const SCROLL_IS_CONTINUOUS: u32 = 88;
+const SCROLL_LINES: u32 = 11;
+const SCROLL_POINTS: u32 = 96;
 const SCROLL_WHEEL: u32 = 22;
 /// A scroll's slide after the fingers lifted, which macOS adds on its own.
 const SCROLL_MOMENTUM_PHASE: u32 = 123;
@@ -51,6 +61,7 @@ const FLAG_SHIFT: u64 = 1 << 17;
 const FLAG_CONTROL: u64 = 1 << 18;
 const FLAG_OPTION: u64 = 1 << 19;
 const FLAG_COMMAND: u64 = 1 << 20;
+const FLAG_FN: u64 = 1 << 23;
 
 /// Points closer than this to the last one add nothing, as on Linux, in screen points.
 const SAMPLE_DISTANCE: f64 = 3.0;
@@ -78,6 +89,7 @@ extern "C" {
     fn CGEventSetFlags(event: CGEventRef, flags: u64);
     fn CGEventPost(tap: u32, event: CGEventRef);
     fn CGPreflightPostEventAccess() -> bool;
+    fn CGAssociateMouseAndMouseCursorPosition(connected: u32) -> i32;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -129,6 +141,171 @@ static CHORD_TAKEN: AtomicBool = AtomicBool::new(false);
 /// apart from the right one's, as either can come up first, and a release reaching the overview
 /// would click in it, which closes it.
 static CHORD_LEFT_UP_TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// Experimental: moving the mouse while some keys are held adjusts a level, and the pointer stays
+/// where it is. The keys are the event flags all of which must be held, or none when it's off.
+static KEY_SLIDER_FLAGS: AtomicU64 = AtomicU64::new(0);
+static KEY_SLIDER_TARGET: AtomicU8 = AtomicU8::new(0);
+/// Whether the keys are held and the mouse adjusts the level, while the pointer is kept still.
+static SLIDING: AtomicBool = AtomicBool::new(false);
+/// How far the pointer moves, in points, for each step.
+const KEY_SLIDER_STEP: f64 = 12.0;
+static KEY_SLIDER_STEPS: Mutex<Option<SliderSteps>> = Mutex::new(None);
+
+/// Experimental: after a gesture asks, the wheel adjusts a level instead of scrolling, until it
+/// rests for a moment or a button is clicked.
+static WHEEL_SLIDER: Mutex<(WheelSliderTimer, Option<SliderSteps>)> = Mutex::new((WheelSliderTimer::new(), None));
+static WHEEL_SLIDER_TARGET: AtomicU8 = AtomicU8::new(1);
+/// How far a trackpad or a Magic Mouse scrolls, in points, for each step.
+const WHEEL_SLIDER_POINTS: f64 = 30.0;
+/// The release of the click that ended it, which goes nowhere, as the click didn't.
+static TAKEN_RELEASE: AtomicU32 = AtomicU32::new(0);
+
+fn target_code(target: Option<SliderTarget>) -> u8 {
+    match target {
+        None => 0,
+        Some(SliderTarget::Volume) => 1,
+        Some(SliderTarget::Brightness) => 2,
+    }
+}
+
+fn target_of(code: u8) -> Option<SliderTarget> {
+    match code {
+        1 => Some(SliderTarget::Volume),
+        2 => Some(SliderTarget::Brightness),
+        _ => None,
+    }
+}
+
+/// The event flags of the keys named, as the configuration names them. Keys a Mac has no flag
+/// for, like Caps Lock, which stays on once pressed, are left out.
+pub fn slider_flags(keys: &[&str]) -> u64 {
+    keys.iter()
+        .map(|key| match *key {
+            "fn" => FLAG_FN,
+            "ctrl" | "rightctrl" => FLAG_CONTROL,
+            "alt" | "rightalt" => FLAG_OPTION,
+            "shift" | "rightshift" => FLAG_SHIFT,
+            "super" | "rightsuper" => FLAG_COMMAND,
+            _ => 0,
+        })
+        .fold(0, |flags, flag| flags | flag)
+}
+
+/// What moving the mouse with the keys held adjusts, from the gestures' file, or nothing.
+pub fn set_key_slider(target: Option<SliderTarget>, keys: Option<Vec<&'static str>>) {
+    let flags = match (target, keys) {
+        (Some(_), Some(keys)) => slider_flags(&keys),
+        _ => 0,
+    };
+    KEY_SLIDER_FLAGS.store(flags, Ordering::Relaxed);
+    KEY_SLIDER_TARGET.store(if flags == 0 { 0 } else { target_code(target) }, Ordering::Relaxed);
+}
+
+/// The wheel adjusts the level until it rests for a moment or a button is clicked.
+pub fn start_wheel_slider(target: SliderTarget) {
+    WHEEL_SLIDER_TARGET.store(target_code(Some(target)), Ordering::Relaxed);
+    if let Ok(mut slider) = WHEEL_SLIDER.lock() {
+        slider.0.start(std::time::Instant::now());
+        slider.1 = Some(SliderSteps::new(WHEEL_SLIDER_POINTS));
+    }
+}
+
+/// Lets the pointer move again, after the slider keys kept it still.
+fn stop_sliding() {
+    if SLIDING.swap(false, Ordering::Relaxed) {
+        unsafe { CGAssociateMouseAndMouseCursorPosition(1) };
+        if let Ok(mut steps) = KEY_SLIDER_STEPS.lock() {
+            *steps = None;
+        }
+    }
+}
+
+/// A mouse move: with the slider keys held, it adjusts the level, and the pointer stays.
+fn on_moved(event: CGEventRef) -> CGEventRef {
+    let wanted = KEY_SLIDER_FLAGS.load(Ordering::Relaxed);
+    let held = wanted != 0 && unsafe { CGEventGetFlags(event) } & wanted == wanted && !held_back();
+    let Some(target) = target_of(KEY_SLIDER_TARGET.load(Ordering::Relaxed)).filter(|_| held) else {
+        stop_sliding();
+        return event;
+    };
+    if !SLIDING.swap(true, Ordering::Relaxed) {
+        unsafe { CGAssociateMouseAndMouseCursorPosition(0) };
+    }
+    let (dx, dy) = unsafe {
+        (CGEventGetIntegerValueField(event, MOUSE_DELTA_X), CGEventGetIntegerValueField(event, MOUSE_DELTA_Y))
+    };
+    let steps = KEY_SLIDER_STEPS
+        .lock()
+        .map(|mut steps| steps.get_or_insert_with(|| SliderSteps::new(KEY_SLIDER_STEP)).move_by(dx as f64, dy as f64))
+        .unwrap_or(0);
+    crate::actions::slider_steps(target, steps);
+    ptr::null_mut()
+}
+
+/// Whether a scroll is the wheel's or the trackpad's direction turned the other way, as macOS
+/// does with natural scrolling, so that up on the wheel is up on the level either way.
+fn scroll_is_inverted(event: CGEventRef) -> bool {
+    objc2::rc::autoreleasepool(|_| {
+        let ns_event: Option<objc2::rc::Retained<objc2_app_kit::NSEvent>> = unsafe {
+            objc2::msg_send![objc2::class!(NSEvent), eventWithCGEvent: event]
+        };
+        ns_event.is_some_and(|ns_event| ns_event.isDirectionInvertedFromDevice())
+    })
+}
+
+/// A scroll while the wheel adjusts a level: it adjusts it, and scrolls nothing.
+fn on_wheel_slider_scroll(event: CGEventRef) -> bool {
+    let now = std::time::Instant::now();
+    let Ok(mut slider) = WHEEL_SLIDER.lock() else { return false };
+    if slider.0.expire(now) || !slider.0.is_on(now) {
+        return false;
+    }
+    slider.0.turned(now);
+    let continuous = unsafe { CGEventGetIntegerValueField(event, SCROLL_IS_CONTINUOUS) } != 0;
+    let mut amount = unsafe {
+        if continuous {
+            CGEventGetIntegerValueField(event, SCROLL_POINTS) as f64
+        } else {
+            CGEventGetIntegerValueField(event, SCROLL_LINES) as f64
+        }
+    };
+    if amount == 0.0 {
+        return true;
+    }
+    if scroll_is_inverted(event) {
+        amount = -amount;
+    }
+    let steps = if continuous {
+        slider.1.get_or_insert_with(|| SliderSteps::new(WHEEL_SLIDER_POINTS)).add(amount)
+    } else {
+        amount as i32
+    };
+    drop(slider);
+    if let Some(target) = target_of(WHEEL_SLIDER_TARGET.load(Ordering::Relaxed)) {
+        crate::actions::slider_steps(target, steps);
+    }
+    true
+}
+
+/// A button pressed while the wheel adjusts a level ends it, and goes nowhere, nor does its
+/// release.
+fn ends_wheel_slider(kind: u32) -> bool {
+    let release = match kind {
+        LEFT_MOUSE_DOWN => LEFT_MOUSE_UP,
+        RIGHT_MOUSE_DOWN => RIGHT_MOUSE_UP,
+        OTHER_MOUSE_DOWN => OTHER_MOUSE_UP,
+        _ => return false,
+    };
+    let Ok(mut slider) = WHEEL_SLIDER.lock() else { return false };
+    let now = std::time::Instant::now();
+    if !slider.0.is_on(now) {
+        return false;
+    }
+    slider.0.end();
+    TAKEN_RELEASE.store(release, Ordering::Relaxed);
+    true
+}
 
 /// Whether drawing with the mouse is held back: mouse gestures are off, or gestures are disabled in
 /// the app in front. The button then does what it does without Gestos.
@@ -237,16 +414,32 @@ extern "C" fn on_event(_proxy: *mut c_void, kind: u32, event: CGEventRef, _: *mu
         }
         CHORD_TAKEN.store(false, Ordering::Relaxed);
         CHORD_LEFT_UP_TAKEN.store(false, Ordering::Relaxed);
+        stop_sliding();
         crate::app::on_main(Box::new(crate::app::tap_switched_off));
         return event;
     }
     if unsafe { CGEventGetIntegerValueField(event, SOURCE_USER_DATA) } == OWN_EVENT {
         return event;
     }
+    if kind == MOUSE_MOVED {
+        return on_moved(event);
+    }
+    if ends_wheel_slider(kind) {
+        return ptr::null_mut();
+    }
+    if TAKEN_RELEASE.load(Ordering::Relaxed) == kind && kind != 0 {
+        TAKEN_RELEASE.store(0, Ordering::Relaxed);
+        return ptr::null_mut();
+    }
     // The scrolling fingers make while they draw on the trackpad goes nowhere: it's passed on
     // without moving anything, not dropped, as macOS waits for a scroll it saw begin to end, and
     // takes no clicks meanwhile.
     if kind == SCROLL_WHEEL {
+        // It's passed on going nowhere, as the trackpad's is below, for the same reason.
+        if on_wheel_slider_scroll(event) {
+            stand_still(event);
+            return event;
+        }
         let sliding = unsafe { CGEventGetIntegerValueField(event, SCROLL_MOMENTUM_PHASE) } != 0;
         if crate::trackpad::holds_scroll(sliding) {
             stand_still(event);
@@ -361,6 +554,7 @@ pub fn stop() {
     if let Ok(mut tap) = TAP.lock() {
         *tap = None;
     }
+    stop_sliding();
 }
 
 /// Starts the tap on a thread of its own. It fails without the Accessibility permission.
@@ -373,10 +567,10 @@ pub fn start() -> Result<(), String> {
             // the tap: at the normal one, a busy Mac, as after waking, starves it until macOS
             // switches it off.
             unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
-            // Every button that can draw, the left one, for the overview, and scrolling, for the
-            // fingers drawing on the trackpad. Mouse events only.
+            // Every button that can draw, the left one, for the overview, scrolling, for the
+            // fingers drawing on the trackpad, and moving, for the slider keys. Mouse events only.
             let events = [LEFT_MOUSE_DOWN, LEFT_MOUSE_UP, RIGHT_MOUSE_DOWN, RIGHT_MOUSE_UP, RIGHT_MOUSE_DRAGGED,
-                OTHER_MOUSE_DOWN, OTHER_MOUSE_UP, OTHER_MOUSE_DRAGGED, SCROLL_WHEEL]
+                OTHER_MOUSE_DOWN, OTHER_MOUSE_UP, OTHER_MOUSE_DRAGGED, SCROLL_WHEEL, MOUSE_MOVED]
                 .iter()
                 .fold(0u64, |mask, kind| mask | (1u64 << kind));
             let port = unsafe { CGEventTapCreate(SESSION_TAP, HEAD_INSERT, TAP_DEFAULT, events, on_event, ptr::null_mut()) };
@@ -407,6 +601,13 @@ mod tests {
         assert_eq!([3, 2, 8, 9].map(mac_button), [1, 2, 3, 4]);
         assert_eq!(events_of(1), (RIGHT_MOUSE_DOWN, RIGHT_MOUSE_DRAGGED, RIGHT_MOUSE_UP));
         assert_eq!(events_of(3), (OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP));
+    }
+
+    #[test]
+    fn the_slider_keys_are_read_as_event_flags() {
+        assert_eq!(slider_flags(&["fn"]), FLAG_FN);
+        assert_eq!(slider_flags(&["ctrl", "alt"]), FLAG_CONTROL | FLAG_OPTION);
+        assert_eq!(slider_flags(&["capslock"]), 0);
     }
 
     #[test]

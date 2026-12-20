@@ -58,10 +58,12 @@ impl Gestures {
             Ok(config) => {
                 println!("gestos: Read {} gestures from {}.", config.gestures.len(), path.display());
                 crate::mouse::set_options(config.button.unwrap_or(DEFAULT_BUTTON), config.overview_click);
+                crate::mouse::set_key_slider(config.key_slider, config.key_slider_keys());
                 self.config = Some(config);
             }
             Err(problem) => {
                 eprintln!("gestos: Couldn't read the gestures: {problem}");
+                crate::mouse::set_key_slider(None, None);
                 self.config = None;
             }
         }

@@ -337,6 +337,8 @@ pub fn options() -> Vec<ActionOption> {
         option(VolumeUp, "Volume Up", SoundAndMedia),
         option(VolumeDown, "Volume Down", SoundAndMedia),
         option(VolumeMute, "Volume Mute", SoundAndMedia),
+        option(WheelSlider(crate::slider::SliderTarget::Volume), "Wheel Adjusts Volume", SoundAndMedia),
+        option(WheelSlider(crate::slider::SliderTarget::Brightness), "Wheel Adjusts Brightness", SoundAndMedia),
         option(MediaPlay, "Play/Pause Media", SoundAndMedia),
         option(MediaNext, "Next Track", SoundAndMedia),
         option(MediaPrev, "Previous Track", SoundAndMedia),

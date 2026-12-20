@@ -32,6 +32,7 @@ pub mod programs;
 pub mod protractor;
 #[cfg(target_os = "linux")]
 pub mod shell_syntax;
+pub mod slider;
 pub mod smooth;
 pub mod trail;
 pub mod uinput;

@@ -388,7 +388,7 @@ pub fn get_action_human_readable(action: &ActionType) -> String {
         ActionType::MediaPrev => "Previous Track".to_string(),
         ActionType::Www => "Web Browser".to_string(),
         ActionType::Home => "Open Home Folder".to_string(),
-        ActionType::OpenFolder(_) => action.get_description(),
+        ActionType::OpenFolder(_) | ActionType::WheelSlider(_) => action.get_description(),
         ActionType::Email => "Email Client".to_string(),
         ActionType::Search => "System Search".to_string(),
         ActionType::Calculator => "Calculator".to_string(),

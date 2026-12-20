@@ -50,6 +50,12 @@ pub enum Request {
     /// that draws doesn't, and a grabbed mouse is let go of, so the app gets it as it would without
     /// Gestos. It changes only once no mouse button is held.
     SetPaused(bool),
+    /// Experimental: while all these keys are held, moving the mouse is reported as `Slid`
+    /// instead of moving the pointer. Only keys the service reports as held count. None is off.
+    SetSliderKeys(Vec<u16>),
+    /// Experimental: whether the wheel is reported as `WheelSlid` instead of scrolling, until it
+    /// rests for a moment or a button is clicked, which `WheelSliderEnded` says.
+    SetWheelSlider(bool),
     Key { code: u16, pressed: bool },
     QueryHeld,
 }
@@ -73,6 +79,14 @@ pub enum Event {
     /// The middle button was released after dragging or scrolling.
     DragEnded,
     Held(HeldKeys),
+    /// The mouse moved by this much while the slider keys were held.
+    Slid(i32, i32),
+    /// The slider keys were let go.
+    SlideEnded,
+    /// The wheel turned by some notches, up for positive, while it adjusts a level.
+    WheelSlid(i32),
+    /// The wheel scrolls again.
+    WheelSliderEnded,
     Refused { permanent: bool, message: String },
 }
 
@@ -101,6 +115,12 @@ impl Request {
             Request::SetChord(on) => format!("chord {}\n", flag(*on)),
             Request::SetWheelDrag(on) => format!("wheeldrag {}\n", flag(*on)),
             Request::SetPaused(on) => format!("pause {}\n", flag(*on)),
+            Request::SetSliderKeys(codes) if codes.is_empty() => "sliderkeys none\n".to_string(),
+            Request::SetSliderKeys(codes) => format!(
+                "sliderkeys {}\n",
+                codes.iter().map(u16::to_string).collect::<Vec<_>>().join("+")
+            ),
+            Request::SetWheelSlider(on) => format!("wheelslider {}\n", flag(*on)),
             Request::Key { code, pressed } => format!("key {code} {}\n", flag(*pressed)),
             Request::QueryHeld => "held\n".to_string(),
         }
@@ -122,6 +142,11 @@ impl Request {
             "chord" => Some(Request::SetChord(parse_flag(rest)?)),
             "wheeldrag" => Some(Request::SetWheelDrag(parse_flag(rest)?)),
             "pause" => Some(Request::SetPaused(parse_flag(rest)?)),
+            "sliderkeys" if rest == "none" => Some(Request::SetSliderKeys(Vec::new())),
+            "sliderkeys" => Some(Request::SetSliderKeys(
+                rest.split('+').map(|code| code.parse().ok()).collect::<Option<Vec<u16>>>()?,
+            )),
+            "wheelslider" => Some(Request::SetWheelSlider(parse_flag(rest)?)),
             "key" => {
                 let (code, pressed) = rest.split_once(' ')?;
                 Some(Request::Key {
@@ -155,6 +180,10 @@ impl Event {
             Event::DragScrolled(notches) => format!("dragscrolled {notches}\n"),
             Event::DragEnded => "dragended\n".to_string(),
             Event::Held(held) => format!("held {}\n", held.encode()),
+            Event::Slid(dx, dy) => format!("slid {dx} {dy}\n"),
+            Event::SlideEnded => "slideended\n".to_string(),
+            Event::WheelSlid(notches) => format!("wheelslid {notches}\n"),
+            Event::WheelSliderEnded => "wheelsliderended\n".to_string(),
             Event::Refused { permanent, message } => {
                 format!("refused {} {}\n", flag(*permanent), message.replace('\n', " "))
             }
@@ -176,6 +205,13 @@ impl Event {
             "dragscrolled" => Some(Event::DragScrolled(rest.parse().ok()?)),
             "dragended" if rest.is_empty() => Some(Event::DragEnded),
             "held" => Some(Event::Held(HeldKeys::decode(rest))),
+            "slid" => {
+                let (dx, dy) = rest.split_once(' ')?;
+                Some(Event::Slid(dx.parse().ok()?, dy.parse().ok()?))
+            }
+            "slideended" if rest.is_empty() => Some(Event::SlideEnded),
+            "wheelslid" => Some(Event::WheelSlid(rest.parse().ok()?)),
+            "wheelsliderended" if rest.is_empty() => Some(Event::WheelSliderEnded),
             "refused" => {
                 let (permanent, message) = rest.split_once(' ')?;
                 Some(Event::Refused {
@@ -264,6 +300,11 @@ mod tests {
             Request::SetPaused(false),
             Request::Key { code: 29, pressed: true },
             Request::QueryHeld,
+            Request::SetSliderKeys(vec![58]),
+            Request::SetSliderKeys(vec![29, 56]),
+            Request::SetSliderKeys(Vec::new()),
+            Request::SetWheelSlider(true),
+            Request::SetWheelSlider(false),
         ] {
             let line = request.encode();
             assert_eq!(Request::decode(line.trim_end_matches('\n')), Some(request));
@@ -288,6 +329,10 @@ mod tests {
             Event::DragEnded,
             Event::Held(held),
             Event::Held(HeldKeys::default()),
+            Event::Slid(-3, 12),
+            Event::SlideEnded,
+            Event::WheelSlid(-1),
+            Event::WheelSliderEnded,
             Event::Refused {
                 permanent: true,
                 message: "no such button".to_string(),
@@ -300,7 +345,7 @@ mod tests {
 
     #[test]
     fn nonsense_is_not_understood() {
-        for line in ["", "open", "open x 30 1 /dev/input/event1", "key 29", "key 99999 1", "key 1 2", "held now", "chord 2", "wheeldrag", "rm -rf"] {
+        for line in ["", "open", "open x 30 1 /dev/input/event1", "key 29", "key 99999 1", "key 1 2", "held now", "chord 2", "wheeldrag", "sliderkeys", "sliderkeys 58+x", "wheelslider 2", "rm -rf"] {
             assert_eq!(Request::decode(line), None, "{line}");
         }
         for line in ["", "started 1", "point a b", "refused", "chord now", "dragmoved 1", "dragscrolled up"] {

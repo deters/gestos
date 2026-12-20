@@ -80,6 +80,8 @@ pub fn name_to_keycode(name: &str) -> Option<u16> {
         "mute" | "audiomute" | "xf86audiomute" => Some(KeyCode::KEY_MUTE.0),
         "volumedown" | "audiolowervolume" | "xf86audiolowervolume" => Some(KeyCode::KEY_VOLUMEDOWN.0),
         "volumeup" | "audioraisevolume" | "xf86audioraisevolume" => Some(KeyCode::KEY_VOLUMEUP.0),
+        "brightnessup" | "monbrightnessup" | "xf86monbrightnessup" => Some(KeyCode::KEY_BRIGHTNESSUP.0),
+        "brightnessdown" | "monbrightnessdown" | "xf86monbrightnessdown" => Some(KeyCode::KEY_BRIGHTNESSDOWN.0),
         "playpause" | "audioplaypause" | "xf86audioplay" => Some(KeyCode::KEY_PLAYPAUSE.0),
         "play" | "audioplay" => Some(KeyCode::KEY_PLAY.0),
         "pause" | "audiopause" => Some(KeyCode::KEY_PAUSE.0),
@@ -363,6 +365,8 @@ mod tests {
             "XF86Mail",
             "XF86Search",
             "XF86Calculator",
+            "XF86MonBrightnessUp",
+            "XF86MonBrightnessDown",
         ] {
             assert!(parse_key_combo(keys).is_ok(), "{}", keys);
         }
