@@ -955,74 +955,31 @@ fn keep_broken_copy(path: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok(Some(copy))
 }
 
+/// The gestures file a new user starts with: no gestures.
+pub fn empty_config_text() -> String {
+    format!(
+        "{}\n#\n# Gestos starts with no gestures. Create yours in the Gestos app, or add them here.\nglobal:\n",
+        file_header()
+    )
+}
+
+/// Makes the user's gestures file, with no gestures, unless there is one already, which is the
+/// user's. A gestures file left in a system folder by an older Gestos, such as
+/// /usr/share/gestos/gestos.yaml, is not copied, because those files had gestures in them.
 pub fn initialize_user_config_if_missing() -> std::io::Result<PathBuf> {
     let user_path = get_default_config_path();
     if user_path.exists() {
         return Ok(user_path);
     }
-
-    let mut sys_paths = vec![
-        PathBuf::from("/etc/gestos"),
-        PathBuf::from("/usr/local/etc/gestos"),
-        PathBuf::from("/usr/share/gestos"),
-        PathBuf::from("/usr/local/share/gestos"),
-    ];
-    // The folder it runs in only while developing, to start from the repository's gestos.yaml.
-    // An installed Gestos must not copy one from wherever it was started, such as a downloaded
-    // folder, as its gestures can run commands.
-    if cfg!(debug_assertions) {
-        sys_paths.push(PathBuf::from("."));
+    if let Some(parent) = user_path.parent() {
+        fs::create_dir_all(parent)?;
     }
-
-    let suffix = get_environment_suffix();
-    let mut default_content = None;
-
-    for base in &sys_paths {
-        let path = if let Some(s) = suffix {
-            base.join(format!("gestos_{}.yaml", s))
-        } else {
-            base.join("gestos.yaml")
-        };
-        if path.exists() {
-            if let Ok(content) = fs::read_to_string(&path) {
-                default_content = Some(content);
-                break;
-            }
-        }
+    match write_new_private_file(&user_path, empty_config_text().as_bytes()) {
+        Ok(()) => println!("Initialized empty user configuration at: {}", user_path.display()),
+        // Made at the same time by another part of Gestos.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
     }
-
-    if default_content.is_none() {
-        for base in &sys_paths {
-            let path = base.join("gestos.yaml");
-            if path.exists() {
-                if let Ok(content) = fs::read_to_string(&path) {
-                    default_content = Some(content);
-                    break;
-                }
-            }
-        }
-    }
-
-    if let Some(content) = default_content {
-        if let Some(parent) = user_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        write_new_private_file(&user_path, content.as_bytes())?;
-        println!(
-            "Initialized user configuration from template at: {}",
-            user_path.display()
-        );
-    } else {
-        if let Some(parent) = user_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        write_new_private_file(&user_path, format!("{}\nglobal:\n", file_header()).as_bytes())?;
-        println!(
-            "Initialized empty user configuration at: {}",
-            user_path.display()
-        );
-    }
-
     Ok(user_path)
 }
 
@@ -2331,6 +2288,13 @@ mod tests {
         config.save_to_file().unwrap();
         let saved = fs::read_to_string(&file.0).unwrap();
         assert!(!saved.contains("reduce_notifications"), "{saved}");
+    }
+
+    #[test]
+    fn a_new_gestures_file_has_no_gestures() {
+        let file = TempConfig::new("new-file", &empty_config_text());
+        let config = Configuration::load_from_file(&file.0).unwrap();
+        assert!(config.gestures.is_empty());
     }
 
     #[test]

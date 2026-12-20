@@ -8,6 +8,10 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A new installation now starts with no gestures. Before, Gestos made nine gestures the first time it started on a Mac. On Linux, Gestos could copy gestures from a file that an older version left in a system folder. Gestures that you already have do not change.
+
 ## [10.1.2] - 2026-12-17
 
 ### Fixed

@@ -6,42 +6,6 @@ use crate::protractor::{match_gesture_candidates, Point2D};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-/// Gestures to start with, made when there's no file yet, so there's something to try.
-const STARTER_GESTURES: &str = r#"# Gestos gestures. Hold the right mouse button, draw, and let go.
-#
-# Each gesture has a path, "move", as points x,y, and what it does, "do". The format is the one
-# Gestos uses on Linux, and so are key names, like "do: keypress Super+T": Super is Command, and
-# Alt is Option. Save the file and the next gesture uses it.
-global:
-  Next Space:
-    move: "0,0 100,0"
-    do: workspace-right
-  Previous Space:
-    move: "100,0 0,0"
-    do: workspace-left
-  Mission Control:
-    move: "0,100 0,0"
-    do: show-overview
-  Minimize:
-    move: "0,0 0,100"
-    do: iconify
-  Close Window:
-    move: "0,0 0,100 100,100"
-    do: kill
-  Full Screen:
-    move: "0,0 100,0 100,100"
-    do: toggle-fullscreen
-  Tile Windows:
-    move: "0,100 0,0 100,0"
-    do: toggle-tile-windows
-  New Tab:
-    move: "0,100 50,0 100,100"
-    do: keypress Super+T
-  Terminal:
-    move: "0,0 0,100 100,100 100,0"
-    do: terminal
-"#;
-
 /// The button that draws when none is chosen: the right one, numbered as on Linux.
 pub const DEFAULT_BUTTON: i32 = 3;
 
@@ -63,16 +27,10 @@ pub fn path() -> PathBuf {
     crate::config::get_default_config_path()
 }
 
-/// Writes the starter gestures, unless there's a file already, which is the user's.
-pub fn make_starter_file() {
-    let path = path();
-    if path.exists() {
-        return;
-    }
-    let made = path.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&path, STARTER_GESTURES));
-    match made {
-        Ok(()) => println!("gestos: Made {} with gestures to start with.", path.display()),
-        Err(e) => eprintln!("gestos: Couldn't make {}: {e}", path.display()),
+/// Makes the gestures file, with no gestures, unless there's a file already, which is the user's.
+pub fn make_file_if_missing() {
+    if let Err(e) = crate::config::initialize_user_config_if_missing() {
+        eprintln!("gestos: Couldn't make {}: {e}", path().display());
     }
 }
 
@@ -186,29 +144,59 @@ impl Gestures {
 mod tests {
     use super::*;
 
-    /// The starter gestures, read from a folder of the test's own, as tests run at the same time.
-    fn starter(test: &str) -> Configuration {
-        let dir = std::env::temp_dir().join(format!("gestos-starter-{test}-{}", std::process::id()));
+    /// Gestures with paths that must not be taken for each other.
+    const SAMPLE_GESTURES: &str = r#"global:
+  Next Space:
+    move: "0,0 100,0"
+    do: workspace-right
+  Previous Space:
+    move: "100,0 0,0"
+    do: workspace-left
+  Mission Control:
+    move: "0,100 0,0"
+    do: show-overview
+  Minimize:
+    move: "0,0 0,100"
+    do: iconify
+  Close Window:
+    move: "0,0 0,100 100,100"
+    do: kill
+  Full Screen:
+    move: "0,0 100,0 100,100"
+    do: toggle-fullscreen
+  Tile Windows:
+    move: "0,100 0,0 100,0"
+    do: toggle-tile-windows
+  New Tab:
+    move: "0,100 50,0 100,100"
+    do: keypress Super+T
+  Terminal:
+    move: "0,0 0,100 100,100 100,0"
+    do: terminal
+"#;
+
+    /// A gestures file with this text, read from a folder of the test's own, as tests run at the
+    /// same time.
+    fn read(test: &str, text: &str) -> Configuration {
+        let dir = std::env::temp_dir().join(format!("gestos-gestures-{test}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("gestos.yaml");
-        std::fs::write(&file, STARTER_GESTURES).unwrap();
+        std::fs::write(&file, text).unwrap();
         let config = Configuration::load_trusted(&file).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         config
     }
 
     #[test]
-    fn the_starter_gestures_all_do_something_on_macos() {
-        let config = starter("actions");
-        assert_eq!(config.gestures.len(), 9);
-        for gesture in &config.gestures {
-            assert_eq!(gesture.actions.len(), 1, "{}", gesture.name);
-        }
+    fn a_new_gestures_file_has_no_gestures() {
+        let config = read("new", &crate::config::empty_config_text());
+        assert!(config.gestures.is_empty());
     }
 
     #[test]
-    fn tells_the_starter_gestures_apart() {
-        let config = starter("apart");
+    fn tells_gestures_apart() {
+        let config = read("apart", SAMPLE_GESTURES);
+        assert_eq!(config.gestures.len(), 9);
         let templates: Vec<(String, Vec<Point2D>)> =
             config.gestures.iter().map(|g| (g.name.clone(), g.points.clone())).collect();
         for gesture in &config.gestures {

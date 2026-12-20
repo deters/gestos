@@ -59,15 +59,14 @@ pub fn import(file: &Path) -> Result<(), String> {
 
 /// Saves the gestures to a file of the user's choosing.
 pub fn export(file: &Path) -> Result<(), String> {
-    crate::gestures::make_starter_file();
+    crate::gestures::make_file_if_missing();
     std::fs::copy(crate::gestures::path(), file).map_err(|e| format!("Failed to export config: {e}"))?;
     Ok(())
 }
 
-/// Deletes every gesture, keeping the settings. The file stays, so the starter gestures don't
-/// come back.
+/// Deletes every gesture, keeping the settings.
 pub fn remove_all() -> Result<(), String> {
-    crate::gestures::make_starter_file();
+    crate::gestures::make_file_if_missing();
     let mut config = Configuration::load_trusted(crate::gestures::path())?;
     config.gestures.clear();
     config.save_to_file().map_err(|e| format!("Failed to reset config: {e}"))

@@ -368,7 +368,7 @@ pub fn reset_accessibility() {
 }
 
 pub fn open_gestures_file() {
-    crate::gestures::make_starter_file();
+    crate::gestures::make_file_if_missing();
     open_file(&crate::gestures::path());
 }
 
@@ -435,7 +435,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
     });
 
     hotkey::when_pressed(toggle);
-    crate::gestures::make_starter_file();
+    crate::gestures::make_file_if_missing();
     with_state(|state| {
         // So the mouse draws with the button chosen from the start.
         state.gestures.load();

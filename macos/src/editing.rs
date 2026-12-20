@@ -34,7 +34,7 @@ impl From<Held> for Modifiers {
 }
 
 fn load() -> Result<Configuration, String> {
-    crate::gestures::make_starter_file();
+    crate::gestures::make_file_if_missing();
     Configuration::load_trusted(crate::gestures::path())
 }
 
