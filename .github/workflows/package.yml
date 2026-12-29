@@ -216,10 +216,19 @@ jobs:
     needs: beta
     # Also when there's no beta to number.
     if: ${{ !failure() && !cancelled() }}
-    runs-on: macos-15
+    # On the Mac runner the repository's owner added, as GitHub's own Macs were often taken.
+    runs-on: [self-hosted, macOS]
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+
+      # A runner that runs as a service has a short PATH, without rustup's and Homebrew's tools.
+      - name: Find Rust and Homebrew
+        run: |
+          for dir in "$HOME/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
+            [ -d "$dir" ] && echo "$dir" >> "$GITHUB_PATH"
+          done
+          true
 
       - name: Add the Rust targets for both kinds of Mac
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -297,6 +306,16 @@ jobs:
           macos/build-app.sh "${IDENTITY:--}" "$version"
           mkdir -p mac
           ditto -c -k --keepParent macos/target/Gestos.app "mac/Gestos-$file-macos.zip"
+
+      # The Mac is the owner's own, which keeps its keychains: the one made for signing is
+      # removed, which also takes it off the list of keychains looked in.
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          if [ -e "$keychain" ]; then
+            security delete-keychain "$keychain" || true
+          fi
 
       - name: Upload macOS Artifacts
         uses: actions/upload-artifact@v7
