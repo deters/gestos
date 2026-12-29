@@ -20,6 +20,7 @@ test:
 	gjs -m tests/sizes.test.js
 	gjs -m tests/smooth.test.js
 	gjs -m tests/resize.test.js
+	gjs -m tests/directions.test.js
 
 clean:
 	rm -rf $(PACK) $(STAGE)

@@ -10,6 +10,7 @@ import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extension
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {GestureChooser} from './lib/chooser.js';
+import {ActionWheel} from './lib/wheel.js';
 import {ActionPanel} from './lib/panel.js';
 import {GestureTrail} from './lib/trail.js';
 import {steppedRect} from './lib/resize.js';
@@ -52,6 +53,11 @@ const INTERFACE_XML = `
     </method>
     <method name="ChooseGesture">
       <arg type="a(ssad)" direction="in" name="gestures"/>
+      <arg type="i" direction="out" name="choice"/>
+    </method>
+    <method name="ShowActionWheel">
+      <arg type="s" direction="in" name="name"/>
+      <arg type="a(bssb)" direction="in" name="slots"/>
       <arg type="i" direction="out" name="choice"/>
     </method>
   </interface>
@@ -422,6 +428,7 @@ class WindowActions {
         global.workspace_manager.disconnect(this._workspacesReorderedId);
         Meta.keybindings_set_custom_handler('close', null);
         this._chooser?.close();
+        this._wheel?.close();
         this._injections.clear();
         for (const tiling of this._tilings.values())
             this._stopTiling(tiling);
@@ -2245,6 +2252,39 @@ class WindowActions {
             });
             this._chooser = chooser;
             chooser.open();
+        });
+    }
+
+    /**
+     * Shows an action wheel around the pointer, and answers with the slot picked. A new wheel
+     * replaces one still open, which counts as closed. While the screen is locked, nothing is
+     * shown, and it counts as closed.
+     *
+     * @param {Array} params - the wheel's name, and its eight slots, each whether it has an
+     *   action, its label, its icon's name, and whether it opens another wheel
+     * @param {Gio.DBusMethodInvocation} invocation - answered with the slot picked, or -1
+     */
+    ShowActionWheelAsync([name, slots], invocation) {
+        answerGestosOnly(invocation, () => {
+            if (Main.sessionMode.isLocked) {
+                invocation.return_value(new GLib.Variant('(i)', [-1]));
+                return;
+            }
+            if (slots.length !== 8) {
+                invocation.return_error_literal(Gio.DBusError, Gio.DBusError.INVALID_ARGS,
+                    'A wheel has 8 slots');
+                return;
+            }
+            this._wheel?.close();
+            const shown = slots.map(([used, label, icon, opensWheel]) =>
+                used ? {label, icon, opensWheel} : null);
+            const wheel = new ActionWheel(name, shown, choice => {
+                if (this._wheel === wheel)
+                    this._wheel = null;
+                invocation.return_value(new GLib.Variant('(i)', [choice]));
+            });
+            this._wheel = wheel;
+            wheel.open();
         });
     }
 

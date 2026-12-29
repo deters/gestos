@@ -40,6 +40,34 @@ fn run_gesture_chooser() {
     app.run_with_args::<glib::GString>(&[]);
 }
 
+/// Run by the daemon to show an action wheel where the desktop can't show it itself. It reads the
+/// wheel from standard input and prints the slot picked.
+fn run_action_wheel() {
+    let mut input = String::new();
+    if std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).is_err() {
+        std::process::exit(2);
+    }
+    let Ok(wheel) = serde_json::from_str::<gestos::action_wheels::ShownWheel>(&input) else {
+        std::process::exit(2);
+    };
+    if wheel.slots.len() != 8 {
+        std::process::exit(2);
+    }
+
+    // The gesture chooser's ID, which GNOME's extension already leaves untiled.
+    let app = adw::Application::builder()
+        .application_id("io.github.deters.Gestos.Chooser")
+        .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.connect_startup(|_| {
+        set_window_icon();
+        log_start("an action wheel");
+    });
+    app.connect_shutdown(|_| gestos::process_log::exiting("gestos", "the action wheel was closed"));
+    app.connect_activate(move |app| ui::action_wheel::build_wheel_ui(app.upcast_ref(), wheel.clone()));
+    app.run_with_args::<glib::GString>(&[]);
+}
+
 /// Logs that this process started, and what for. A second start of the app, which only shows the
 /// one running, logs nothing, as it isn't the one that runs.
 fn log_start(role: &str) {
@@ -73,6 +101,10 @@ fn main() {
 
     if args.iter().any(|arg| arg == "--choose-gesture") {
         run_gesture_chooser();
+        return;
+    }
+    if args.iter().any(|arg| arg == "--action-wheel") {
+        run_action_wheel();
         return;
     }
 

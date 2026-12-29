@@ -816,12 +816,7 @@ fn choose_gesture(mut candidates: Vec<Gesture>, is_gnome: bool) -> Option<(Gestu
         }
     }
 
-    let app = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("gestos")))
-        .filter(|path| path.exists())
-        .unwrap_or_else(|| "gestos".into());
-    let chooser = Command::new(app)
+    let chooser = Command::new(app_program())
         .arg("--choose-gesture")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -843,6 +838,116 @@ fn choose_gesture(mut candidates: Vec<Gesture>, is_gnome: bool) -> Option<(Gestu
         _ => {
             eprintln!("gestosd: The gesture chooser failed. Using the closest match.");
             Some((candidates.swap_remove(0), true))
+        }
+    }
+}
+
+/// The app's own program, beside the daemon's, which shows what the Shell can't.
+#[cfg(target_os = "linux")]
+fn app_program() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("gestos")))
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| "gestos".into())
+}
+
+/// How many wheels in a row one gesture can open, each from a slot of the one before. It only
+/// keeps a wheel that opens itself from going on without end.
+const MOST_WHEELS_IN_A_ROW: usize = 16;
+
+/// Opens an action wheel at the pointer, on its own thread, and runs the action picked in it. A
+/// slot that opens another wheel opens it in its place.
+#[cfg(target_os = "linux")]
+fn open_action_wheel(
+    id: String,
+    app: Option<String>,
+    under_pointer: bool,
+    input: InputClient,
+    signals: std::sync::mpsc::SyncSender<DaemonSignal>,
+    wayland_ctx: WaylandContext,
+) {
+    std::thread::spawn(move || {
+        let mut id = id;
+        for _ in 0..MOST_WHEELS_IN_A_ROW {
+            let Some(wheel) = gestos::action_wheels::current().find(&id) else {
+                println!("There's no action wheel \"{id}\".");
+                gestos::wayland::action_failed("This action wheel was removed".to_string());
+                return;
+            };
+            if wheel.slots.iter().all(Option::is_none) {
+                println!("The action wheel \"{}\" has no actions.", wheel.name);
+                gestos::wayland::action_failed(format!("The wheel \"{}\" has no actions yet", wheel.name));
+                return;
+            }
+            println!("Opening the action wheel \"{}\".", wheel.name);
+            let Some((slot, took_focus)) = show_action_wheel(&wheel, wayland_ctx.is_gnome) else {
+                println!("The action wheel was closed without an action.");
+                return;
+            };
+            let Some(action) = wheel.slots[slot].clone() else { return };
+            if let ActionType::OpenActionWheel(next) = action {
+                id = next;
+                continue;
+            }
+            // As after the chooser: actions like closing a window act on the focused one, which
+            // only gets focus back once the wheel's window has gone.
+            if took_focus {
+                std::thread::sleep(chooser_focus_return_delay());
+            }
+            let chosen = Gesture {
+                id: String::new(),
+                name: wheel.name.clone(),
+                raw_movement: String::new(),
+                points: Vec::new(),
+                actions: vec![action],
+                is_custom: false,
+                is_modified: false,
+                is_deleted: false,
+                modifiers: Modifiers::default(),
+                apps: Vec::new(),
+            };
+            run_gesture(&chosen, app, under_pointer, &input, &signals, &wayland_ctx);
+            return;
+        }
+        println!("Not opening more than {MOST_WHEELS_IN_A_ROW} wheels in a row.");
+    });
+}
+
+/// Shows a wheel and gives the slot picked, if one was, and whether a window took focus to show
+/// it. On GNOME the extension shows it, without a window. Without the extension, the app shows it
+/// in a window of its own.
+#[cfg(target_os = "linux")]
+fn show_action_wheel(wheel: &gestos::action_wheels::Wheel, is_gnome: bool) -> Option<(usize, bool)> {
+    let shown = gestos::action_wheels::ShownWheel::of(wheel);
+    if is_gnome {
+        match gestos::wayland::show_action_wheel_in_gnome_extension(&shown) {
+            Ok(slot) => return slot.map(|slot| (slot, false)),
+            Err(error) => println!("Showing the wheel in the app, as the extension can't: {error}"),
+        }
+    }
+    let shower = Command::new(app_program())
+        .arg("--action-wheel")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let output = shower.and_then(|mut child| {
+        if let Some(mut stdin) = child.stdin.take() {
+            let text = serde_json::to_string(&shown).map_err(std::io::Error::other)?;
+            stdin.write_all(text.as_bytes())?;
+        }
+        child.wait_with_output()
+    });
+    match output {
+        Ok(output) if output.status.success() => {
+            gestos::action_wheels::parse_choice(&String::from_utf8_lossy(&output.stdout)).map(|slot| (slot, true))
+        }
+        Ok(_) => None,
+        Err(error) => {
+            eprintln!("gestosd: The action wheel couldn't be shown: {error}");
+            gestos::wayland::action_failed("The action wheel couldn't be shown".to_string());
+            None
         }
     }
 }
@@ -876,6 +981,11 @@ fn run_gesture(
     wayland_ctx: &WaylandContext,
 ) {
     println!("Matched gesture: {}", gesture.name);
+    // The wheel's action is the one that's run and said, once it's picked.
+    if let Some(ActionType::OpenActionWheel(id)) = gesture.actions.first() {
+        open_action_wheel(id.clone(), app, under_pointer, input.clone(), signals.clone(), wayland_ctx.clone());
+        return;
+    }
     if under_pointer && gesture.actions.iter().any(ActionType::acts_on_active_app) {
         match gestos::bus::within(DESKTOP_ANSWER_TIMEOUT, gestos::wayland::activate_gesture_window_in_gnome_extension) {
             Some(Ok(true)) => println!("Made the window under the pointer active."),
@@ -2191,6 +2301,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         let (signals, received) = std::sync::mpsc::sync_channel(16);
         let (mut wake_reader, _wake_writer) = UnixStream::pair().unwrap();
@@ -2335,6 +2446,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         let config = with_paths(config);
         let names = |modifiers: &str| -> Vec<String> {
@@ -2367,6 +2479,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         let config = with_paths(config);
         let names = |app: Option<&str>| -> Vec<String> {
@@ -2406,6 +2519,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         let templates = prepare_templates(&config);
         assert!(matches_app_gesture(&line(10.0), &config, &templates, Modifiers::default()));

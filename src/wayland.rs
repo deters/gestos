@@ -198,6 +198,32 @@ fn choose_in_extension(
     Ok(usize::try_from(choice).ok().filter(|&choice| choice < entries.len()))
 }
 
+/// Shows an action wheel in GNOME's extension, and gives the slot picked. None means it was closed
+/// without one.
+pub fn show_action_wheel_in_gnome_extension(
+    wheel: &crate::action_wheels::ShownWheel,
+) -> zbus::Result<Option<usize>> {
+    let conn = crate::bus::session()?;
+    // An empty slot goes as one without an action, as D-Bus has no null.
+    let slots: Vec<(bool, &str, &str, bool)> = wheel
+        .slots
+        .iter()
+        .map(|slot| match slot {
+            Some(slot) => (true, slot.label.as_str(), slot.icon.as_str(), slot.opens_wheel),
+            None => (false, "", "", false),
+        })
+        .collect();
+    let reply = conn.call_method(
+        Some(GNOME_SHELL_NAME),
+        GESTOS_EXTENSION_PATH,
+        Some(GESTOS_EXTENSION_INTERFACE),
+        "ShowActionWheel",
+        &(wheel.name.as_str(), slots),
+    )?;
+    let choice: i32 = reply.body().deserialize()?;
+    Ok(usize::try_from(choice).ok().filter(|&choice| choice < wheel.slots.len()))
+}
+
 // Whether this session was told the extension running is out of date. It stays out of date until
 // the next login, so saying it once is enough.
 static TOLD_OUTDATED: AtomicBool = AtomicBool::new(false);

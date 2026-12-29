@@ -1,4 +1,5 @@
 pub mod action_templates;
+pub mod action_wheels;
 pub mod active_app;
 pub mod app_cache;
 pub mod app_shortcuts;

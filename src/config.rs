@@ -83,6 +83,8 @@ pub enum ActionType {
     /// Experimental: the wheel adjusts a level, like the volume, instead of scrolling, until it
     /// rests for a moment or a button is clicked.
     WheelSlider(crate::slider::SliderTarget),
+    /// Opens an action wheel, by its ID, around the pointer.
+    OpenActionWheel(String),
 }
 
 impl ActionType {
@@ -185,6 +187,7 @@ impl ActionType {
             "toggle-middle-button-windows" => Some(ActionType::ToggleMiddleButtonWindows),
             "toggle-middle-click-paste" => Some(ActionType::ToggleMiddleClickPaste),
             "wheel-slider" => crate::slider::SliderTarget::parse(&arg).map(ActionType::WheelSlider),
+            "action-wheel" if !arg.is_empty() => Some(ActionType::OpenActionWheel(arg)),
             _ => None,
         }
     }
@@ -297,6 +300,7 @@ impl ActionType {
             }
             ActionType::WheelSlider(crate::slider::SliderTarget::Volume) => "audio-volume-high-symbolic",
             ActionType::WheelSlider(crate::slider::SliderTarget::Brightness) => "display-brightness-symbolic",
+            ActionType::OpenActionWheel(_) => "media-optical-symbolic",
             other => other.gnome_key().map_or("system-run-symbolic", gnome_icon_name),
         }
     }
@@ -351,6 +355,9 @@ impl ActionType {
             ActionType::ToggleMiddleButtonWindows => "Toggle Middle Button Window Control".to_string(),
             ActionType::ToggleMiddleClickPaste => "Toggle Middle Click Paste".to_string(),
             ActionType::WheelSlider(target) => format!("Wheel Adjusts {}", target.name()),
+            ActionType::OpenActionWheel(id) => {
+                format!("Action Wheel \"{}\"", crate::action_wheels::wheel_name(id).unwrap_or_else(|| id.clone()))
+            }
         }
     }
 }
@@ -469,6 +476,7 @@ impl std::fmt::Display for ActionType {
             ActionType::ToggleMiddleButtonWindows => write!(f, "toggle-middle-button-windows"),
             ActionType::ToggleMiddleClickPaste => write!(f, "toggle-middle-click-paste"),
             ActionType::WheelSlider(target) => write!(f, "wheel-slider {}", target.key()),
+            ActionType::OpenActionWheel(id) => write!(f, "action-wheel {id}"),
         }
     }
 }
@@ -664,6 +672,9 @@ pub struct YamlConfig {
     /// The keys held for it, like `capslock`, `fn` or `ctrl+alt`, if not the system's usual one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_slider_key: Option<String>,
+    /// The user's changes to Gestos's action wheels, and their own wheels.
+    #[serde(default, skip_serializing_if = "crate::action_wheels::WheelSettings::is_empty")]
+    pub action_wheels: crate::action_wheels::WheelSettings,
 }
 
 #[derive(Debug, Clone)]
@@ -748,12 +759,15 @@ pub struct Configuration {
     pub key_slider: Option<crate::slider::SliderTarget>,
     /// The keys held for it, as the configuration names them. None is the system's usual one.
     pub key_slider_key: Option<String>,
+    /// The user's changes to Gestos's action wheels, and their own wheels.
+    pub action_wheels: crate::action_wheels::WheelSettings,
 }
 
 impl Configuration {
     /// Makes its action templates and programs the ones windows and gestures are looked up in.
     fn share_own(&self) {
         crate::action_templates::set_own(&self.action_templates);
+        crate::action_wheels::set_current(&self.action_wheels);
         // Programs are told by their windows' classes and environment, which only Linux has.
         // macOS keeps them in the configuration, unused.
         #[cfg(target_os = "linux")]
@@ -1148,6 +1162,7 @@ impl Configuration {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
 
         if user_path.exists() {
@@ -1188,6 +1203,7 @@ impl Configuration {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         config.parse_and_merge(&content, true).then_some(config)
     }
@@ -1213,6 +1229,7 @@ impl Configuration {
         self.gestures_paused = parsed.gestures_paused;
         self.key_slider = parsed.key_slider.as_deref().and_then(crate::slider::SliderTarget::parse);
         self.key_slider_key = parsed.key_slider_key;
+        self.action_wheels = parsed.action_wheels;
 
         if let Some(global) = parsed.global {
             for (key, val) in global {
@@ -1370,6 +1387,7 @@ impl Configuration {
             gestures_paused: self.gestures_paused.clone(),
             key_slider: self.key_slider.map(|target| target.key().to_string()),
             key_slider_key: self.key_slider_key.clone(),
+            action_wheels: self.action_wheels.clone(),
         };
         Ok(format!("{}\n\n{}", file_header(), serde_yaml::to_string(&yaml)?))
     }
@@ -1869,6 +1887,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         assert_eq!(config.commands(), ["backup.sh", "upload.sh \"$@\""]);
     }
@@ -1894,6 +1913,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         let name = |app: &str| app.rsplit('.').next().unwrap().to_string();
         assert!(config.split_gestures_for_several_apps(name));
@@ -1923,6 +1943,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         config.save_to_file().unwrap();
         Configuration::load_from_file(&file.0).expect("saved config must be valid YAML")
@@ -2027,6 +2048,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         config.save_to_file().unwrap();
 
@@ -2145,6 +2167,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         config.save_to_file().unwrap();
         assert_eq!(fs::metadata(&file.0).unwrap().permissions().mode() & 0o777, 0o644);
@@ -2171,6 +2194,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         config.save_to_file().unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
@@ -2232,6 +2256,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         config.save_to_file().unwrap();
         assert!(!fs::read_to_string(&file.0).unwrap().contains("overview_click"));
@@ -2265,6 +2290,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         config.save_to_file().unwrap();
         assert!(!fs::read_to_string(&file.0).unwrap().contains("middle_button_windows"));
@@ -2294,6 +2320,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         config.save_to_file().unwrap();
 
@@ -2366,6 +2393,7 @@ mod tests {
             gestures_paused: Vec::new(),
             key_slider: None,
             key_slider_key: None,
+            action_wheels: Default::default(),
         };
         config.save_to_file().unwrap();
         assert_eq!(Configuration::load_from_file(&file.0).unwrap().button, Some(2));
