@@ -702,16 +702,19 @@ fn refresh_sidebar(state_rc: &Rc<RefCell<AppState>>) {
 /// than for actions: what used to be in the Preferences window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SetupPage {
+    ActionWheels,
     CustomActions,
     CustomApps,
     Settings,
 }
 
 impl SetupPage {
-    const ALL: [SetupPage; 3] = [SetupPage::CustomActions, SetupPage::CustomApps, SetupPage::Settings];
+    const ALL: [SetupPage; 4] =
+        [SetupPage::ActionWheels, SetupPage::CustomActions, SetupPage::CustomApps, SetupPage::Settings];
 
     pub fn name(self) -> &'static str {
         match self {
+            SetupPage::ActionWheels => "Action Wheels",
             SetupPage::CustomActions => "Custom Actions",
             SetupPage::CustomApps => "Custom Apps",
             SetupPage::Settings => "Settings",
@@ -720,6 +723,7 @@ impl SetupPage {
 
     fn icon(self) -> &'static str {
         match self {
+            SetupPage::ActionWheels => "media-optical-symbolic",
             SetupPage::CustomActions => "system-run-symbolic",
             SetupPage::CustomApps => "view-app-grid-symbolic",
             SetupPage::Settings => "emblem-system-symbolic",
@@ -729,6 +733,7 @@ impl SetupPage {
     /// As the page the window opens on is kept, apart from the categories' names.
     fn key(self) -> &'static str {
         match self {
+            SetupPage::ActionWheels => "#action-wheels",
             SetupPage::CustomActions => "#custom-actions",
             SetupPage::CustomApps => "#custom-apps",
             SetupPage::Settings => "#settings",
@@ -764,6 +769,7 @@ fn setup_row(setup: SetupPage) -> gtk::ListBoxRow {
 pub fn open_setup_page(state_rc: &Rc<RefCell<AppState>>, setup: SetupPage) {
     let parent: gtk::Window = state_rc.borrow().window.clone().upcast();
     let page: gtk::Widget = match setup {
+        SetupPage::ActionWheels => crate::ui::action_wheels::wheels_page(state_rc).upcast(),
         SetupPage::CustomActions => crate::ui::settings::actions_page(state_rc, &parent).upcast(),
         SetupPage::CustomApps => crate::ui::settings::programs_page(state_rc, &parent).upcast(),
         SetupPage::Settings => crate::ui::settings::general_page(state_rc, &parent).upcast(),
@@ -1490,6 +1496,8 @@ pub fn load_action_options(state: &Rc<RefCell<AppState>>) {
                 .filter(|option| !matches!(&option.action_type, gestos::config::ActionType::Template(id) if off(id)))
                 .collect();
             state.app_templates = app_templates.into_iter().filter(|template| !off(&template.id)).collect();
+            let wheels = crate::ui::action_wheels::wheel_options(&state.config);
+            state.action_options.extend(wheels);
             drop(state);
             refresh_gesture_list(&state_options, None);
         }

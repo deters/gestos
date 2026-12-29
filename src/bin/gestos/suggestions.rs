@@ -304,6 +304,7 @@ pub enum Category {
     // them, then what's done inside them.
     Apps,
     Folders,
+    Wheels,
     InsideApps,
     KeyboardShortcuts,
     Windows,
@@ -330,6 +331,7 @@ impl Category {
             Category::Launchers => "Launchers",
             Category::Apps => "Open App",
             Category::Folders => "Open Folder",
+            Category::Wheels => "Open Action Wheel",
             Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::System => "System",
@@ -353,6 +355,7 @@ impl Category {
             Category::Launchers => &["system-run-symbolic"],
             Category::Apps => &["view-app-grid-symbolic"],
             Category::Folders => &["folder-symbolic"],
+            Category::Wheels => &["media-optical-symbolic"],
             Category::InsideApps => &["window-symbolic", "view-app-grid-symbolic"],
             Category::KeyboardShortcuts => &["input-keyboard-symbolic"],
             Category::System => &["emblem-system-symbolic", "preferences-system-symbolic"],
@@ -406,6 +409,7 @@ pub fn category_of(option: &EditorActionOption) -> Category {
         | ActionType::Raise => Category::Windows,
         ActionType::ControlCenter | ActionType::Lookup => Category::Launchers,
         ActionType::Home | ActionType::OpenFolder(_) => Category::Folders,
+        ActionType::OpenActionWheel(_) => Category::Wheels,
         other => match other.gnome_key() {
             Some(key) => gnome_category(key),
             None => Category::Other,
