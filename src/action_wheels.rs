@@ -358,12 +358,23 @@ const SHORTCUT_NAMES: &[(&str, &str)] = &[
     ("Super+Right", "Right Half"),
 ];
 
+/// Whether two shortcuts are the same keys, whatever order their modifiers are written in. As
+/// `app_shortcuts` has it, which Gestos for macOS doesn't build.
+fn same_keys(a: &str, b: &str) -> bool {
+    let keys = |shortcut: &str| {
+        let mut keys: Vec<String> = shortcut.split('+').map(str::to_lowercase).collect();
+        keys.sort();
+        keys
+    };
+    keys(a) == keys(b)
+}
+
 /// What a slot is called in the wheel: short, as there's little room.
 pub fn slot_label(action: &ActionType) -> String {
     match action {
         ActionType::Keypress(keys) => SHORTCUT_NAMES
             .iter()
-            .find(|(known, _)| crate::app_shortcuts::same_keys(known, keys))
+            .find(|(known, _)| same_keys(known, keys))
             .map(|(_, name)| name.to_string())
             .unwrap_or_else(|| keys.replace("Control", "Ctrl")),
         ActionType::Keyboard(steps) => match steps.as_slice() {

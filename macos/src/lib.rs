@@ -24,6 +24,9 @@ mod trail;
 #[path = "../../src/action_templates.rs"]
 mod action_templates;
 #[allow(dead_code)]
+#[path = "../../src/action_wheels.rs"]
+mod action_wheels;
+#[allow(dead_code)]
 #[path = "../../src/app_cache.rs"]
 mod app_cache;
 #[allow(dead_code)]
