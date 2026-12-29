@@ -10,8 +10,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- New action "Open Action Wheel": a gesture opens a wheel of up to eight actions around the pointer. Move the pointer toward an action and click the gesture button to run it. (Linux)
-- New page "Action Wheels" in the sidebar, with seven wheels that come with Gestos, such as "Window" and "Media", and the wheels that you make. A slot that you change keeps your action when a new version of Gestos changes that wheel. (Linux)
+- New action "Open Action Wheel": a gesture opens a wheel of up to eight actions around the pointer. Move the pointer toward an action and click the gesture button to run it.
+- New page "Action Wheels" in the sidebar, with seven wheels that come with Gestos, such as "Window" and "Media", and the wheels that you make. A slot that you change keeps your action when a new version of Gestos changes that wheel.
 - Experimental: hold a key and move the mouse to change the volume or the screen brightness. The pointer does not move while you hold the key. To turn it on, add "key_slider: volume" or "key_slider: brightness" to gestos.yaml. The key is Caps Lock on Linux and Fn on macOS. To use other keys, add "key_slider_key", such as "key_slider_key: ctrl+alt".
 - Experimental actions "Wheel Adjusts Volume" and "Wheel Adjusts Brightness": after the gesture, the mouse wheel changes the level and does not scroll. The wheel scrolls again 2.5 seconds after you last turn it, or when you click. The click does not reach the app.
 

@@ -208,16 +208,19 @@ enum Route: Hashable {
 enum SidebarItem: Hashable {
     case gestures
     case category(String)
+    case wheels
     case settings
 
     /// As Settings is kept, apart from the categories' keys.
     private static let settingsKept = "#settings"
+    private static let wheelsKept = "#action-wheels"
 
     /// As it's kept between launches: empty for "Your Gestures".
     var kept: String {
         switch self {
         case .gestures: return ""
         case .category(let category): return category
+        case .wheels: return Self.wheelsKept
         case .settings: return Self.settingsKept
         }
     }
@@ -226,6 +229,7 @@ enum SidebarItem: Hashable {
         switch kept {
         case "": self = .gestures
         case Self.settingsKept: self = .settings
+        case Self.wheelsKept: self = .wheels
         default: self = .category(kept)
         }
     }
@@ -471,6 +475,10 @@ struct GesturesView: View {
                         // A category's page has its own search, which only looks in that page.
                         .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
                         .id(category)
+                case .wheels:
+                    // Without a search, as Settings.
+                    ActionWheelsView()
+                        .navigationTitle("Action Wheels")
                 case .settings:
                     // Without a search, as on Linux.
                     SettingsView()
@@ -596,14 +604,14 @@ enum WindowKeys {
             return goBack()
         case (3, .command):
             // Settings has no search, so ⌘F searches "Your Gestures", as on Linux.
-            if model.selection == .settings { model.selection = .gestures }
+            if model.selection == .settings || model.selection == .wheels { model.selection = .gestures }
             focusSearch(in: window, typing: nil)
             return true
         default:
             break
         }
         // Typing in Settings stays there, as it has no search.
-        if model.selection == .settings && !(model.narrow && model.listShown) {
+        if (model.selection == .settings || model.selection == .wheels) && !(model.narrow && model.listShown) {
             return false
         }
         // Typing goes to the search of the page in front, unless something else takes text. The
@@ -745,6 +753,7 @@ struct SidebarView: View {
             }
             // Last, apart from the actions, as on Linux.
             Section {
+                row("Action Wheels", symbol: "circle.circle", count: 0, item: .wheels)
                 row("Settings", symbol: "gearshape", count: 0, item: .settings)
             }
         }

@@ -17,6 +17,7 @@ mod menus;
 mod mouse;
 mod permission;
 mod trail;
+mod wheels;
 
 // Gestures, their configuration and matching, shared with Linux. Built from the files directly, as
 // `gestos-input` is, so the Mac app needs none of the Linux app's libraries.

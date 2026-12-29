@@ -57,6 +57,10 @@ struct State {
     choose: Option<extern "C" fn(*const std::ffi::c_char)>,
     /// The gestures offered to choose from, and the app they'd run in.
     choosing: Option<(Vec<crate::config::Gesture>, Option<String>, Option<Win>)>,
+    /// Shows an action wheel at the pointer, given as JSON.
+    wheel_panel: Option<extern "C" fn(*const std::ffi::c_char)>,
+    /// The wheel shown, and the app and window its action would run in.
+    wheeling: Option<(crate::action_wheels::Wheel, Option<String>, Option<Win>)>,
     // Kept so they stay registered while the app runs.
     _keep: Vec<Retained<AnyObject>>,
 }
@@ -430,6 +434,8 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
             notice: None,
             choose: None,
             choosing: None,
+            wheel_panel: None,
+            wheeling: None,
             _keep: keep,
         })
     });
@@ -1044,8 +1050,12 @@ fn show_notice(state: &State, symbol: &str, text: &str, failed: bool) {
 
 /// Runs a gesture, and says so. The window it's for, under the pointer, is made active first when
 /// its actions act on the active app.
-fn run_gesture(state: &State, gesture: crate::config::Gesture, app: Option<String>, target: Option<Win>) {
+fn run_gesture(state: &mut State, gesture: crate::config::Gesture, app: Option<String>, target: Option<Win>) {
     println!("gestos: \"{}\" in {}.", gesture.name, app.as_deref().unwrap_or("an unknown app"));
+    // The wheel's action is the one that's run and said, once it's picked.
+    if let Some(crate::config::ActionType::OpenActionWheel(id)) = gesture.actions.first() {
+        return open_wheel(state, id, app, target);
+    }
     let mut activated = None;
     if let Some(window) = &target {
         if gesture.actions.iter().any(|action| action.acts_on_active_app()) {
@@ -1101,6 +1111,84 @@ pub fn chosen(index: i32) {
             None => println!("gestos: No gesture was chosen."),
         }
     });
+}
+
+/// What a wheel's slot is called and shown with: as the gestures window names its action, but
+/// shortcuts by what they do, as there's little room.
+fn shown_slot(action: &crate::config::ActionType, options: &[crate::catalog::ActionOption]) -> serde_json::Value {
+    use crate::config::ActionType;
+    let option = crate::catalog::option_of(action, options);
+    let category = option.as_ref().map_or(crate::catalog::Category::Other, |option| option.category);
+    let label = match (action, &option) {
+        (ActionType::Keypress(_) | ActionType::OpenActionWheel(_), _) | (_, None) => crate::action_wheels::slot_label(action),
+        (_, Some(option)) => option.name.clone(),
+    };
+    serde_json::json!({
+        "label": label,
+        "symbol": crate::catalog::action_symbol(action, category),
+        "opensWheel": matches!(action, ActionType::OpenActionWheel(_)),
+    })
+}
+
+/// Opens an action wheel at the pointer, to run the action picked in it. Without the window to
+/// show it in, nothing runs, and that's said.
+fn open_wheel(state: &mut State, id: &str, app: Option<String>, target: Option<Win>) {
+    let Some(wheel) = crate::action_wheels::current().find(id) else {
+        println!("gestos: There's no action wheel \"{id}\".");
+        return show_notice(state, "exclamationmark.triangle", "This action wheel was removed", true);
+    };
+    if wheel.slots.iter().all(Option::is_none) {
+        let problem = format!("The wheel \"{}\" has no actions yet", wheel.name);
+        return show_notice(state, "exclamationmark.triangle", &problem, true);
+    }
+    let Some(show) = state.wheel_panel else {
+        return show_notice(state, "exclamationmark.triangle", "The action wheel couldn't be shown", true);
+    };
+    println!("gestos: Opening the action wheel \"{}\".", wheel.name);
+    let options = crate::catalog::options();
+    let slots: Vec<serde_json::Value> = wheel
+        .slots
+        .iter()
+        .map(|slot| slot.as_ref().map_or(serde_json::Value::Null, |action| shown_slot(action, &options)))
+        .collect();
+    let json = serde_json::json!({ "name": wheel.name, "slots": slots });
+    state.wheeling = Some((wheel, app, target));
+    if let Ok(json) = std::ffi::CString::new(json.to_string()) {
+        show(json.as_ptr());
+    }
+}
+
+/// Runs the action picked in the wheel shown, by its slot, or none, if it's negative. A slot that
+/// opens another wheel opens it in its place.
+pub fn wheel_chosen(slot: i32) {
+    with_state(|state| {
+        let Some((wheel, app, target)) = state.wheeling.take() else { return };
+        let Some(action) = usize::try_from(slot).ok().and_then(|slot| wheel.slots.get(slot).cloned().flatten()) else {
+            println!("gestos: The action wheel was closed without an action.");
+            return;
+        };
+        if let crate::config::ActionType::OpenActionWheel(next) = &action {
+            return open_wheel(state, next, app, target);
+        }
+        let chosen = crate::config::Gesture {
+            id: String::new(),
+            name: wheel.name.clone(),
+            raw_movement: String::new(),
+            points: Vec::new(),
+            actions: vec![action],
+            is_custom: false,
+            is_modified: false,
+            is_deleted: false,
+            modifiers: Default::default(),
+            apps: Vec::new(),
+        };
+        run_gesture(state, chosen, app, target);
+    });
+}
+
+/// Where action wheels are shown.
+pub fn set_wheel_panel(show: Option<extern "C" fn(*const std::ffi::c_char)>) {
+    with_state(|state| state.wheel_panel = show);
 }
 
 /// Where messages and the gestures to choose from are shown.

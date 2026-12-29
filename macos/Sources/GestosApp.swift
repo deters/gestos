@@ -200,6 +200,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let text = String(cString: json)
             DispatchQueue.main.async { ChooserPanel.show(text) }
         })
+        // An action wheel at the pointer, to pick the action a gesture runs.
+        gestos_set_wheel_panel({ json in
+            guard let json else { return }
+            let text = String(cString: json)
+            DispatchQueue.main.async { WheelPanel.show(text) }
+        })
         GestosModel.shared.refresh()
         // Gestos starts at login while mouse or touchpad gestures are on, as Settings has them.
         GestosModel.shared.followLogin()

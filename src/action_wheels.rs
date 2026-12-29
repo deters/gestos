@@ -219,8 +219,31 @@ pub const BUILT_IN: [(&str, &str); 7] = [
     ("system", "System"),
 ];
 
+/// A shortcut, written as on Linux. On a Mac, Command takes Control's place, as Copy is ⌘C, and
+/// going back and forward is ⌘[ and ⌘].
 fn keys(keys: &str) -> Option<ActionType> {
-    Some(ActionType::Keypress(keys.to_string()))
+    Some(ActionType::Keypress(for_this_system(keys)))
+}
+
+fn for_this_system(keys: &str) -> String {
+    if !cfg!(target_os = "macos") {
+        return keys.to_string();
+    }
+    match keys {
+        "Alt+Left" => "Super+bracketleft".to_string(),
+        "Alt+Right" => "Super+bracketright".to_string(),
+        _ => keys.replace("Control", "Super"),
+    }
+}
+
+/// Putting the window on one half of the screen: the Mac's own action, or the shortcut most Linux
+/// desktops have for it.
+fn half(left: bool) -> Option<ActionType> {
+    if cfg!(target_os = "macos") {
+        Some(ActionType::Mac(if left { "left-half" } else { "right-half" }.to_string()))
+    } else {
+        keys(if left { "Super+Left" } else { "Super+Right" })
+    }
 }
 
 /// The app that opens text files, which is what Gestos offers as the text editor. None when there
@@ -235,7 +258,12 @@ fn text_editor() -> Option<ActionType> {
             let app = gio::AppInfo::default_for_type("text/plain", false)?;
             Some(app.id()?.trim_end_matches(".desktop").to_string())
         }
-        #[cfg(not(target_os = "linux"))]
+        // Every Mac has TextEdit.
+        #[cfg(target_os = "macos")]
+        {
+            Some("com.apple.TextEdit".to_string())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         None
     });
     id.clone().map(|id| ActionType::Keyboard(vec![crate::key_steps::KeyStep::Open(id)]))
@@ -270,11 +298,11 @@ pub fn built_in_wheels() -> Vec<Wheel> {
         wheel("window", [
             Some(ToggleMaximized),
             Some(Kill),
-            keys("Super+Right"),
+            half(false),
             None,
             Some(Iconify),
             Some(OpenActionWheel("media".to_string())),
-            keys("Super+Left"),
+            half(true),
             Some(ToggleFullscreen),
         ]),
         wheel("media", [
@@ -374,9 +402,9 @@ pub fn slot_label(action: &ActionType) -> String {
     match action {
         ActionType::Keypress(keys) => SHORTCUT_NAMES
             .iter()
-            .find(|(known, _)| same_keys(known, keys))
+            .find(|(known, _)| same_keys(&for_this_system(known), keys))
             .map(|(_, name)| name.to_string())
-            .unwrap_or_else(|| keys.replace("Control", "Ctrl")),
+            .unwrap_or_else(|| if cfg!(target_os = "macos") { keys.replace("Super", "⌘") } else { keys.replace("Control", "Ctrl") }),
         ActionType::Keyboard(steps) => match steps.as_slice() {
             [crate::key_steps::KeyStep::Open(app)] => crate::key_steps::installed_apps()
                 .into_iter()
@@ -395,6 +423,8 @@ pub fn slot_label(action: &ActionType) -> String {
         ActionType::ToggleMaximized | ActionType::Maximize => "Maximize".to_string(),
         ActionType::Kill => "Close".to_string(),
         ActionType::Iconify => "Minimize".to_string(),
+        ActionType::Mac(key) if key == "left-half" => "Left Half".to_string(),
+        ActionType::Mac(key) if key == "right-half" => "Right Half".to_string(),
         ActionType::ToggleFullscreen => "Fullscreen".to_string(),
         _ => action.get_description(),
     }

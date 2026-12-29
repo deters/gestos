@@ -33,7 +33,7 @@ impl From<Held> for Modifiers {
     }
 }
 
-fn load() -> Result<Configuration, String> {
+pub(crate) fn load() -> Result<Configuration, String> {
     crate::gestures::make_file_if_missing();
     Configuration::load_trusted(crate::gestures::path())
 }
@@ -64,7 +64,7 @@ pub struct OptionShown {
     pub keys: Option<String>,
 }
 
-fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &str) -> OptionShown {
+pub(crate) fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &str) -> OptionShown {
     // An advanced action or a keyboard shortcut made from a search is named after it.
     let from_search = name_from_search(query, &option.name);
     let name = match (&from_search, catalog::is_advanced(option), catalog::is_custom_shortcut(option)) {
@@ -199,7 +199,7 @@ fn editing_option(gesture: &Gesture, options: &[ActionOption]) -> (ActionOption,
     (option, detail, variables)
 }
 
-fn shown(gesture: &Gesture, options: &[ActionOption]) -> Shown {
+pub(crate) fn shown(gesture: &Gesture, options: &[ActionOption]) -> Shown {
     let action = gesture.actions.first().cloned().unwrap_or(ActionType::Abort);
     let (option, detail, variables) = editing_option(gesture, options);
     // As the Linux app's rows: a custom action or shortcut named by the user shows that name. A

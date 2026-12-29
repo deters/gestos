@@ -208,6 +208,37 @@ pub extern "C" fn gestos_set_panels(
     crate::app::set_panels(notice, choose);
 }
 
+/// Where action wheels are shown, given as JSON, to pick one of their slots.
+#[no_mangle]
+pub extern "C" fn gestos_set_wheel_panel(show: Option<extern "C" fn(*const c_char)>) {
+    crate::app::set_wheel_panel(show);
+}
+
+/// The slot picked in the action wheel shown, from 0 for the one up, clockwise, or -1 for none.
+#[no_mangle]
+pub extern "C" fn gestos_wheel_chosen(slot: i32) {
+    crate::app::wheel_chosen(slot);
+}
+
+/// The action wheels, as the Action Wheels page shows them.
+#[no_mangle]
+pub extern "C" fn gestos_wheels() -> *mut c_char {
+    answer(crate::wheels::wheels())
+}
+
+/// The actions a wheel's slot can have, given its wheel's ID, with the categories the wheel's
+/// actions are in first.
+#[no_mangle]
+pub extern "C" fn gestos_wheel_actions(id: *const c_char) -> *mut c_char {
+    answer(given(id).ok_or_else(|| "No wheel was given".to_string()).and_then(|id| crate::wheels::actions(&id)))
+}
+
+/// Changes the wheels, as given as JSON, and answers with the wheel to show then.
+#[no_mangle]
+pub extern "C" fn gestos_change_wheels(json: *const c_char) -> *mut c_char {
+    answer(read::<crate::wheels::Change>(json).and_then(|change| crate::wheels::change(&change)))
+}
+
 /// The gesture chosen from those offered, by its place among them, or -1 for none.
 #[no_mangle]
 pub extern "C" fn gestos_chosen(index: i32) {

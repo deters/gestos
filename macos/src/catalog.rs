@@ -16,6 +16,7 @@ pub enum Category {
     // them.
     Apps,
     Folders,
+    Wheels,
     InsideApps,
     KeyboardShortcuts,
     Windows,
@@ -34,6 +35,7 @@ impl Category {
         match self {
             Category::Apps => "Open App",
             Category::Folders => "Open Folder",
+            Category::Wheels => "Open Action Wheel",
             Category::InsideApps => "Actions inside Apps",
             Category::KeyboardShortcuts => "Keyboard Shortcuts",
             Category::Windows => "Windows",
@@ -53,6 +55,7 @@ impl Category {
         match self {
             Category::Apps => "square.grid.3x3",
             Category::Folders => "folder",
+            Category::Wheels => "circle.circle",
             Category::InsideApps => "macwindow.on.rectangle",
             Category::KeyboardShortcuts => "keyboard",
             Category::Windows => "macwindow",
@@ -376,6 +379,10 @@ pub fn options() -> Vec<ActionOption> {
     }
     // Any other folder, chosen before the gesture is drawn.
     options.push(option(OpenFolder(String::new()), "Other Folder", Folders));
+    // Each action wheel, Gestos's and the user's, as on Linux.
+    for wheel in crate::action_wheels::current().wheels() {
+        options.push(option(OpenActionWheel(wheel.id), &format!("{} Wheel", wheel.name), Wheels));
+    }
     if let Ok(apps) = APPS.read() {
         for (id, name) in apps.iter() {
             options.push(option(Keyboard(vec![KeyStep::Open(id.clone())]), &format!("Open {name}"), Apps));

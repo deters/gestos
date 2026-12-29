@@ -574,9 +574,9 @@ pub fn slider_steps(target: crate::slider::SliderTarget, steps: i32) {
 
 fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
     match action {
-        // Wheels are only drawn on Linux so far. A gesture for one, in a file copied from there,
-        // says so.
-        ActionType::OpenActionWheel(_) => Err("Action wheels only work on Linux for now".to_string()),
+        // The gesture opens the wheel itself, and runs the action picked in it. A wheel's slot that
+        // opens another wheel opens it in its place.
+        ActionType::OpenActionWheel(_) => Err("An action wheel opens only from a gesture".to_string()),
         ActionType::WheelSlider(target) => {
             println!("gestos: The wheel adjusts the {} until it rests or a button is clicked.", target.key());
             crate::mouse::start_wheel_slider(*target);
