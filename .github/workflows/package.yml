@@ -230,6 +230,22 @@ jobs:
           done
           true
 
+      # Without rustup, as on a Mac that never had it, it's set up in the runner's own folder for
+      # tools, where later builds find it again, rather than in the home folder.
+      - name: Set up rustup
+        run: |
+          if command -v rustup >/dev/null; then
+            exit 0
+          fi
+          export CARGO_HOME="$RUNNER_TOOL_CACHE/gestos-rust/cargo"
+          export RUSTUP_HOME="$RUNNER_TOOL_CACHE/gestos-rust/rustup"
+          if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal
+          fi
+          echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+
       - name: Add the Rust targets for both kinds of Mac
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
