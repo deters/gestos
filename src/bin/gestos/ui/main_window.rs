@@ -1749,6 +1749,18 @@ pub fn build_ui(app: &gtk::Application) {
         if let Some(Ok(state)) = state_folded.upgrade().as_ref().map(|state| state.try_borrow()) {
             update_header(&state);
         }
+        // As the sidebar goes out of sight, GTK gives the focus of its row to the next one, which
+        // would open that one's page. So the page shown takes it first.
+        let sides = state_folded.upgrade().and_then(|state| {
+            let state = state.try_borrow().ok()?;
+            Some((state.window.clone(), state.sidebar.clone(), state.leaflet.clone()))
+        });
+        if let Some((window, sidebar, leaflet)) = sides {
+            let in_sidebar = gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|focus| focus.is_ancestor(&sidebar));
+            if in_sidebar && leaflet.is_folded() && leaflet.visible_child_name().as_deref() == Some(CONTENT) {
+                gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+            }
+        }
     });
     let state_pages = Rc::downgrade(&state);
     state.borrow().pages.connect_transition_running_notify(move |_| {

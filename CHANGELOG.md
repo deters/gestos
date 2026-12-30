@@ -23,6 +23,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - When a drawing was close to two or more gestures, the gesture that you chose did not run. (Linux, without the GNOME extension)
+- When the window became too narrow for the sidebar, a different page could open. (Linux)
 
 ## [10.1.2] - 2026-12-17
 
