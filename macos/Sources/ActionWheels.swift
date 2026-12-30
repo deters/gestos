@@ -9,24 +9,23 @@ import SwiftUI
 // MARK: - The geometry, as on Linux
 
 private enum WheelGeometry {
-    /// Slots are further apart across than down, as they're wider than they're high, so the ones
-    /// beside each other don't overlap.
-    static let across: CGFloat = 176
-    static let down: CGFloat = 112
-    static let slotWidth: CGFloat = 120
-    static let slotHeight: CGFloat = 52
-    static let ringAcross: CGFloat = 212
-    static let ringDown: CGFloat = 150
-    static let centerRadius: CGFloat = 38
-    /// With Swipe, the ring has an edge, in a part for each action, that lights up as the pointer
+    /// A disc, with each slot's icon and label on it, in the direction the slot is. The slots fit
+    /// between the middle and the disc's edge without touching each other.
+    static let radius: CGFloat = 180
+    static let slotDistance: CGFloat = 120
+    static let slotWidth: CGFloat = 84
+    static let slotHeight: CGFloat = 58
+    static let centerRadius: CGFloat = 40
+    /// With Swipe, the disc has an edge, in a part for each action, that lights up as the pointer
     /// goes past it. The wheel stays for that long, so it's seen.
     static let edgeWidth: CGFloat = 6
-    static let edgeGap: CGFloat = 0.03
+    /// Between the edge's parts, on each side, in degrees.
+    static let edgeGap: CGFloat = 1.7
     static let litMillis = 120
     /// How far from the middle the pointer goes before a slot is picked.
     static let deadZone: CGFloat = 28
-    static let reachAcross = across + slotWidth / 2 + 8
-    static let reachDown = down + slotHeight / 2 + 24
+    /// How far the wheel reaches from its middle.
+    static let reach = radius + 8
 
     /// The slot the pointer picks this far from the middle, with y going down: none near the
     /// middle, and otherwise the direction it's closest to, 0 being up, clockwise.
@@ -35,18 +34,6 @@ private enum WheelGeometry {
         var degrees = atan2(dx, -dyDown) * 180 / .pi
         if degrees < 0 { degrees += 360 }
         return Int((degrees / 45).rounded()) % 8
-    }
-
-    /// Where the ring is in a direction, clockwise from up, from the middle, with y going down.
-    static func onRing(_ direction: CGFloat) -> CGPoint {
-        let (x, y) = (sin(direction), -cos(direction))
-        let reach = 1 / hypot(x / ringAcross, y / ringDown)
-        return CGPoint(x: x * reach, y: y * reach)
-    }
-
-    /// Whether a point this far from the middle is past the ring's edge.
-    static func isPastEdge(dx: CGFloat, dyDown: CGFloat) -> Bool {
-        hypot(dx / ringAcross, dyDown / ringDown) >= 1
     }
 
     /// Where a slot's middle is from the wheel's, with y going down, scaled across and down.
@@ -121,7 +108,7 @@ private final class WheelView: NSView {
         let (dx, dy) = (point.x - center.x, point.y - center.y)
         if hypot(dx, dy) < WheelGeometry.deadZone {
             fromMiddle = true
-        } else if fromMiddle && WheelGeometry.isPastEdge(dx: dx, dyDown: dy) {
+        } else if fromMiddle && hypot(dx, dy) >= WheelGeometry.radius {
             fromMiddle = false
             guard let slot else { return }
             lit = slot
@@ -151,91 +138,100 @@ private final class WheelView: NSView {
         NSColor.clear.setFill()
         dirtyRect.fill(using: .copy)
 
-        let ring = NSBezierPath(ovalIn: NSRect(x: center.x - WheelGeometry.ringAcross, y: center.y - WheelGeometry.ringDown,
-                                               width: 2 * WheelGeometry.ringAcross, height: 2 * WheelGeometry.ringDown))
-        NSColor.black.withAlphaComponent(0.42).setFill()
-        ring.fill()
+        func circle(_ middle: CGPoint, _ radius: CGFloat) -> NSBezierPath {
+            NSBezierPath(ovalIn: NSRect(x: middle.x - radius, y: middle.y - radius, width: 2 * radius, height: 2 * radius))
+        }
+        // A slot's part of a circle around the middle, in degrees from the right. With y going
+        // down, they go clockwise.
+        func arc(_ path: NSBezierPath, _ slot: Int, radius: CGFloat, gap: CGFloat = 0, back: Bool = false) {
+            let middle = CGFloat(slot) * 45 - 90
+            let (start, end) = (middle - 22.5 + gap, middle + 22.5 - gap)
+            path.appendArc(withCenter: center, radius: radius, startAngle: back ? end : start,
+                           endAngle: back ? start : end, clockwise: back)
+        }
+
+        NSColor(calibratedRed: 0.1, green: 0.1, blue: 0.12, alpha: 0.8).setFill()
+        circle(center, WheelGeometry.radius).fill()
 
         if let picked {
-            // The picked direction's part of the ring, from the middle circle out, an eighth wide.
+            // The picked direction's part of the disc, from the middle circle out.
             let wedge = NSBezierPath()
-            let steps = 16
-            let middle = CGFloat(picked) * .pi / 4
-            for step in 0...steps {
-                let angle = middle - .pi / 8 + CGFloat(step) * (.pi / 4) / CGFloat(steps)
-                let ring = WheelGeometry.onRing(angle)
-                let outer = CGPoint(x: center.x + ring.x, y: center.y + ring.y)
-                if step == 0 { wedge.move(to: outer) } else { wedge.line(to: outer) }
-            }
-            for step in (0...steps).reversed() {
-                let angle = middle - .pi / 8 + CGFloat(step) * (.pi / 4) / CGFloat(steps)
-                let r = WheelGeometry.centerRadius
-                wedge.line(to: CGPoint(x: center.x + r * sin(angle), y: center.y - r * cos(angle)))
-            }
+            arc(wedge, picked, radius: WheelGeometry.radius)
+            arc(wedge, picked, radius: WheelGeometry.centerRadius, back: true)
             wedge.close()
-            NSColor.controlAccentColor.withAlphaComponent(0.45).setFill()
+            NSColor.controlAccentColor.withAlphaComponent(0.75).setFill()
             wedge.fill()
         }
 
         if wheel.swipe {
-            for index in wheel.slots.indices where wheel.slots[index] != nil {
+            for (index, slot) in wheel.slots.enumerated() {
+                guard let slot else { continue }
                 let edge = NSBezierPath()
                 edge.lineWidth = WheelGeometry.edgeWidth
-                let steps = 16
-                let half = CGFloat.pi / 8 - WheelGeometry.edgeGap
-                for step in 0...steps {
-                    let angle = CGFloat(index) * .pi / 4 - half + CGFloat(step) * 2 * half / CGFloat(steps)
-                    let ring = WheelGeometry.onRing(angle)
-                    let at = CGPoint(x: center.x + ring.x, y: center.y + ring.y)
-                    if step == 0 { edge.move(to: at) } else { edge.line(to: at) }
+                arc(edge, index, radius: WheelGeometry.radius - WheelGeometry.edgeWidth / 2, gap: WheelGeometry.edgeGap)
+                if index == lit {
+                    NSColor(calibratedRed: 1, green: 0.82, blue: 0.25, alpha: 1).setStroke()
+                } else if slot.opensWheel {
+                    // Opening another wheel has a color of its own.
+                    NSColor(calibratedRed: 0.24, green: 0.88, blue: 0.76, alpha: 0.95).setStroke()
+                } else {
+                    NSColor.white.withAlphaComponent(0.75).setStroke()
                 }
-                (index == lit ? NSColor(calibratedRed: 1, green: 0.82, blue: 0.25, alpha: 1)
-                    : NSColor.white.withAlphaComponent(0.55)).setStroke()
                 edge.stroke()
             }
         }
 
         let r = WheelGeometry.centerRadius
-        NSColor(calibratedRed: 0.1, green: 0.1, blue: 0.12, alpha: 0.9).setFill()
-        NSBezierPath(ovalIn: NSRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)).fill()
+        NSColor(calibratedRed: 0.06, green: 0.06, blue: 0.08, alpha: 1).setFill()
+        circle(center, r).fill()
         draw(text: wheel.name, in: NSRect(x: center.x - r + 5, y: center.y - 8, width: 2 * r - 10, height: 16), bold: true)
 
         for (index, slot) in wheel.slots.enumerated() where index < 8 {
-            let offset = WheelGeometry.offset(index, across: WheelGeometry.across, down: WheelGeometry.down)
+            let offset = WheelGeometry.offset(index, across: WheelGeometry.slotDistance, down: WheelGeometry.slotDistance)
             let middle = CGPoint(x: center.x + offset.x, y: center.y + offset.y)
             guard let slot else {
                 NSColor.white.withAlphaComponent(0.25).setFill()
-                NSBezierPath(ovalIn: NSRect(x: middle.x - 5, y: middle.y - 5, width: 10, height: 10)).fill()
+                circle(middle, 5).fill()
                 continue
             }
-            let frame = NSRect(x: middle.x - WheelGeometry.slotWidth / 2, y: middle.y - WheelGeometry.slotHeight / 2,
-                               width: WheelGeometry.slotWidth, height: WheelGeometry.slotHeight)
-            (index == picked ? NSColor.controlAccentColor : NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.16, alpha: 0.94)).setFill()
-            NSBezierPath(roundedRect: frame, xRadius: 14, yRadius: 14).fill()
-            let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+            // The icon and the label together, in the middle of the slot, whether the label takes
+            // one line or two.
+            let label = attributed(slot.opensWheel ? "\(slot.label) ›" : slot.label, bold: false)
+            let iconHeight: CGFloat = 20
+            let most = WheelGeometry.slotHeight - iconHeight - 3
+            let needed = label.boundingRect(with: NSSize(width: WheelGeometry.slotWidth, height: .greatestFiniteMagnitude),
+                                            options: [.usesLineFragmentOrigin]).height.rounded(.up)
+            let labelHeight = min(needed, most)
+            let top = middle.y - (iconHeight + 3 + labelHeight) / 2
+            let configuration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
                 .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
             if let image = NSImage(systemSymbolName: slot.symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(configuration) {
                 let size = image.size
-                image.draw(in: NSRect(x: middle.x - size.width / 2, y: frame.minY + 8, width: size.width, height: size.height),
+                image.draw(in: NSRect(x: middle.x - size.width / 2, y: top + (iconHeight - size.height) / 2,
+                                      width: size.width, height: size.height),
                            from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             }
-            let label = slot.opensWheel ? "\(slot.label) ›" : slot.label
-            draw(text: label, in: NSRect(x: frame.minX + 6, y: frame.minY + 28, width: frame.width - 12, height: 16), bold: false)
+            label.draw(with: NSRect(x: middle.x - WheelGeometry.slotWidth / 2, y: top + iconHeight + 3,
+                                    width: WheelGeometry.slotWidth, height: labelHeight),
+                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
 
-    private func draw(text: String, in rect: NSRect, bold: Bool) {
+    private func attributed(_ text: String, bold: Bool) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        paragraph.lineBreakMode = .byTruncatingTail
-        let attributes: [NSAttributedString.Key: Any] = [
+        // A label can take two lines. The name in the middle has room for one.
+        paragraph.lineBreakMode = bold ? .byTruncatingTail : .byWordWrapping
+        return NSAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: 11, weight: bold ? .bold : .medium),
             .foregroundColor: NSColor.white,
             .paragraphStyle: paragraph,
-        ]
-        NSAttributedString(string: text, attributes: attributes)
-            .draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        ])
+    }
+
+    private func draw(text: String, in rect: NSRect, bold: Bool) {
+        attributed(text, bold: bold).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
 
@@ -268,8 +264,8 @@ enum WheelPanel {
         func placed(_ at: CGFloat, _ start: CGFloat, _ size: CGFloat, _ reach: CGFloat) -> CGFloat {
             size <= 2 * reach ? start + size / 2 : min(max(at, start + reach), start + size - reach)
         }
-        let center = CGPoint(x: placed(pointer.x, frame.minX, frame.width, WheelGeometry.reachAcross),
-                             y: placed(pointer.y, frame.minY, frame.height, WheelGeometry.reachDown))
+        let center = CGPoint(x: placed(pointer.x, frame.minX, frame.width, WheelGeometry.reach),
+                             y: placed(pointer.y, frame.minY, frame.height, WheelGeometry.reach))
         if center != pointer, let primary = NSScreen.screens.first {
             // The pointer goes to the middle with the wheel, so it starts on nothing.
             CGWarpMouseCursorPosition(CGPoint(x: center.x, y: primary.frame.maxY - center.y))

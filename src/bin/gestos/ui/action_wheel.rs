@@ -13,28 +13,20 @@ const POINTER_WAIT_MILLIS: u64 = 500;
 const POINTER_ASK_MILLIS: u64 = 50;
 const EXIT_CLOSED: i32 = 1;
 
-/// As the extension draws it. The slots are further apart across than down, as they're wider than
-/// they're high, so that the ones beside each other don't overlap.
-const ACROSS: f64 = 176.0;
-const DOWN: f64 = 112.0;
-const SLOT_WIDTH: i32 = 120;
-const SLOT_HEIGHT: i32 = 52;
-const RING_ACROSS: f64 = 212.0;
-const RING_DOWN: f64 = 150.0;
-const CENTER_RADIUS: f64 = 38.0;
-/// With Swipe, the ring has an edge, in a part for each action, that lights up as the pointer goes
+/// As the extension draws it: a disc, with each slot's icon and label on it, in the direction the
+/// slot is. The slots fit between the middle and the disc's edge without touching each other.
+const RADIUS: f64 = 180.0;
+const SLOT_DISTANCE: f64 = 120.0;
+const SLOT_WIDTH: i32 = 84;
+const SLOT_HEIGHT: i32 = 58;
+const CENTER_RADIUS: f64 = 40.0;
+/// With Swipe, the disc has an edge, in a part for each action, that lights up as the pointer goes
 /// past it. The wheel stays for that long, so it's seen.
 const EDGE_WIDTH: f64 = 6.0;
 const EDGE_GAP: f64 = 0.03;
 const LIT_MILLIS: u64 = 120;
-const REACH_ACROSS: f64 = ACROSS + SLOT_WIDTH as f64 / 2.0 + 8.0;
-const REACH_DOWN: f64 = DOWN + SLOT_HEIGHT as f64 / 2.0 + 24.0;
-
-/// Where a slot's middle is from the center.
-fn slot_place(slot: usize) -> (f64, f64) {
-    let (dx, dy) = slot_offset(slot, 1.0);
-    (dx * ACROSS, dy * DOWN)
-}
+/// How far the wheel reaches from its center.
+const REACH: f64 = RADIUS + 8.0;
 
 fn pick(slot: usize) -> ! {
     println!("{slot}");
@@ -58,14 +50,23 @@ fn slot_widget(slot: &gestos::action_wheels::ShownSlot) -> gtk::Box {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 3);
     content.add_css_class("wheel-slot");
     content.set_size_request(SLOT_WIDTH, SLOT_HEIGHT);
-    content.set_valign(gtk::Align::Center);
+    // In the middle of the slot, whether the label takes one line or two.
     let icon = gtk::Image::from_icon_name(if slot.icon.is_empty() { "system-run-symbolic" } else { &slot.icon });
-    icon.set_pixel_size(18);
+    icon.set_pixel_size(20);
+    icon.set_vexpand(true);
+    icon.set_valign(gtk::Align::End);
     content.append(&icon);
     let text = if slot.opens_wheel { format!("{} ›", slot.label) } else { slot.label.clone() };
     let label = gtk::Label::new(Some(&text));
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_lines(2);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    label.set_max_width_chars(16);
+    label.set_justify(gtk::Justification::Center);
+    label.set_width_chars(1);
+    label.set_max_width_chars(1);
+    label.set_vexpand(true);
+    label.set_valign(gtk::Align::Start);
     content.append(&label);
     content
 }
@@ -85,62 +86,47 @@ fn pointer_over(window: &gtk::ApplicationWindow) -> Option<(f64, f64)> {
     (over.as_ref() == Some(&surface) && window.width() > 0).then_some((x, y))
 }
 
-/// Where a direction, in radians clockwise from up, is on the ring, which is a circle that's
-/// stretched: the angle on that circle, as Cairo has it, from the right.
-fn ring_angle(direction: f64) -> f64 {
-    (direction.sin() / RING_ACROSS).atan2(direction.cos() / RING_DOWN) - std::f64::consts::FRAC_PI_2
-}
-
-/// The angles on the ring where a slot's part starts and ends, with a gap on both sides.
-fn slot_angles(slot: usize, gap: f64) -> (f64, f64) {
+/// The angles where a slot's part of the disc starts and ends, as Cairo has them, from the right.
+fn slot_angles(slot: usize) -> (f64, f64) {
     use std::f64::consts::PI;
-    let middle = slot as f64 * PI / 4.0;
-    let (start, end) = (ring_angle(middle - PI / 8.0 + gap), ring_angle(middle + PI / 8.0 - gap));
-    (start, if end < start { end + 2.0 * PI } else { end })
+    let middle = slot as f64 * PI / 4.0 - PI / 2.0;
+    (middle - PI / 8.0, middle + PI / 8.0)
 }
 
-/// Draws the ring's edge at each slot that has an action, and in another color where the pointer
-/// went past it.
-fn draw_edge(cr: &gtk::cairo::Context, (x, y): (f64, f64), used: &[bool], lit: Option<usize>) {
+/// Draws the disc's edge at each slot that has an action, given with whether it opens another
+/// wheel, which has a color of its own. Where the pointer went past it, it's in another color.
+fn draw_edge(cr: &gtk::cairo::Context, (x, y): (f64, f64), slots: &[Option<bool>], lit: Option<usize>) {
     cr.set_line_width(EDGE_WIDTH);
-    for slot in (0..used.len()).filter(|&slot| used[slot]) {
-        let (start, end) = slot_angles(slot, EDGE_GAP);
-        // Only the path is stretched, so the line is as wide everywhere.
-        cr.save().ok();
-        cr.translate(x, y);
-        cr.scale(RING_ACROSS / RING_DOWN, 1.0);
-        cr.new_path();
-        cr.arc(0.0, 0.0, RING_DOWN, start, end);
-        cr.restore().ok();
+    for (slot, opens_wheel) in slots.iter().enumerate().filter_map(|(slot, opens)| Some((slot, (*opens)?))) {
+        let (start, end) = slot_angles(slot);
         if lit == Some(slot) {
             cr.set_source_rgb(1.0, 0.82, 0.25);
+        } else if opens_wheel {
+            cr.set_source_rgba(0.24, 0.88, 0.76, 0.95);
         } else {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.55);
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.75);
         }
+        cr.new_path();
+        cr.arc(x, y, RADIUS - EDGE_WIDTH / 2.0, start + EDGE_GAP, end - EDGE_GAP);
         let _ = cr.stroke();
     }
 }
 
-/// Draws the ring, the picked direction's part of it lit, and the circle in the middle.
+/// Draws the disc, the picked direction's part of it lit, and the circle in the middle.
 fn draw_ring(cr: &gtk::cairo::Context, (x, y): (f64, f64), picked: Option<usize>) {
     use std::f64::consts::PI;
-    // An oval, drawn as a circle that's stretched.
-    cr.save().ok();
-    cr.translate(x, y);
-    cr.scale(RING_ACROSS / RING_DOWN, 1.0);
-    cr.set_source_rgba(0.0, 0.0, 0.0, 0.42);
-    cr.arc(0.0, 0.0, RING_DOWN, 0.0, 2.0 * PI);
+    cr.set_source_rgba(0.1, 0.1, 0.12, 0.8);
+    cr.arc(x, y, RADIUS, 0.0, 2.0 * PI);
     let _ = cr.fill();
     if let Some(slot) = picked {
-        let (start, end) = slot_angles(slot, 0.0);
-        cr.set_source_rgba(0.21, 0.52, 0.89, 0.45);
-        cr.arc(0.0, 0.0, RING_DOWN, start, end);
-        cr.arc_negative(0.0, 0.0, CENTER_RADIUS, end, start);
+        let (start, end) = slot_angles(slot);
+        cr.set_source_rgba(0.21, 0.52, 0.89, 0.75);
+        cr.arc(x, y, RADIUS, start, end);
+        cr.arc_negative(x, y, CENTER_RADIUS, end, start);
         cr.close_path();
         let _ = cr.fill();
     }
-    cr.restore().ok();
-    cr.set_source_rgba(0.1, 0.1, 0.12, 0.9);
+    cr.set_source_rgba(0.06, 0.06, 0.08, 1.0);
     cr.arc(x, y, CENTER_RADIUS, 0.0, 2.0 * PI);
     let _ = cr.fill();
 }
@@ -155,8 +141,7 @@ pub fn build_wheel_ui(app: &gtk::Application, wheel: ShownWheel) {
     let provider = gtk::CssProvider::new();
     provider.load_from_data(
         "window.action-wheel { background: transparent; }\n\
-         .wheel-slot { background-color: rgba(36, 36, 40, 0.94); color: white; border-radius: 14px; padding: 6px 8px; }\n\
-         .wheel-slot.picked { background-color: #3584e4; }\n\
+         .wheel-slot { color: white; font-size: 9pt; }\n\
          .wheel-empty { background-color: rgba(255, 255, 255, 0.25); border-radius: 5px; }\n\
          .wheel-name { color: white; font-size: 9pt; font-weight: bold; }\n",
     );
@@ -176,11 +161,14 @@ pub fn build_wheel_ui(app: &gtk::Application, wheel: ShownWheel) {
         let center = Rc::clone(&center);
         let picked = Rc::clone(&picked);
         let lit = Rc::clone(&lit);
-        let used: Vec<bool> = wheel.slots.iter().map(|slot| wheel.swipe && slot.is_some()).collect();
+        let edges: Option<Vec<Option<bool>>> =
+            wheel.swipe.then(|| wheel.slots.iter().map(|slot| slot.as_ref().map(|slot| slot.opens_wheel)).collect());
         ring.set_draw_func(move |_, cr, _, _| {
             if let Some(at) = center.get() {
                 draw_ring(cr, at, picked.get());
-                draw_edge(cr, at, &used, lit.get());
+                if let Some(edges) = &edges {
+                    draw_edge(cr, at, edges, lit.get());
+                }
             }
         });
     }
@@ -216,13 +204,13 @@ pub fn build_wheel_ui(app: &gtk::Application, wheel: ShownWheel) {
                 return;
             }
             let at = (
-                center_on_screen(x, REACH_ACROSS, window.width() as f64),
-                center_on_screen(y, REACH_DOWN, window.height() as f64),
+                center_on_screen(x, REACH, window.width() as f64),
+                center_on_screen(y, REACH, window.height() as f64),
             );
             center.set(Some(at));
             let mut empties = empties.iter();
             for (index, slot) in slots.iter().enumerate() {
-                let (dx, dy) = slot_place(index);
+                let (dx, dy) = slot_offset(index, SLOT_DISTANCE);
                 match slot {
                     Some(widget) => layer.put(
                         widget,
@@ -259,12 +247,6 @@ pub fn build_wheel_ui(app: &gtk::Application, wheel: ShownWheel) {
             if slot == picked.get() {
                 return;
             }
-            if let Some(widget) = picked.get().and_then(|slot| slots[slot].as_ref()) {
-                widget.remove_css_class("picked");
-            }
-            if let Some(widget) = slot.and_then(|slot| slots[slot].as_ref()) {
-                widget.add_css_class("picked");
-            }
             picked.set(slot);
             ring.queue_draw();
         }
@@ -290,7 +272,7 @@ pub fn build_wheel_ui(app: &gtk::Application, wheel: ShownWheel) {
         let crossing = crossing.clone();
         move |x: f64, y: f64| {
             let (Some(crossing), Some((cx, cy))) = (&crossing, center.get()) else { return };
-            let out = crossing.borrow_mut().moved((x - cx, y - cy), (RING_ACROSS, RING_DOWN));
+            let out = crossing.borrow_mut().moved((x - cx, y - cy), RADIUS);
             if let Some(slot) = out.filter(|&slot| slots[slot].is_some()) {
                 run_lit(slot);
             }
@@ -413,20 +395,28 @@ mod tests {
     #[test]
     fn each_part_of_the_edge_is_where_the_pointer_goes_out_for_its_slot() {
         for slot in 0..8 {
-            let (start, end) = slot_angles(slot, 0.01);
-            assert!(end > start && end - start < std::f64::consts::PI);
-            for angle in [start, (start + end) / 2.0, end] {
-                let at = (RING_ACROSS * angle.cos(), RING_DOWN * angle.sin());
-                assert_eq!(slot_at(at.0, at.1, DEAD_ZONE), Some(slot));
+            let (start, end) = slot_angles(slot);
+            for angle in [start + EDGE_GAP, (start + end) / 2.0, end - EDGE_GAP] {
+                assert_eq!(slot_at(RADIUS * angle.cos(), RADIUS * angle.sin(), DEAD_ZONE), Some(slot));
             }
+        }
+    }
+
+    #[test]
+    fn slots_stay_between_the_middle_and_the_edge() {
+        let half = (SLOT_WIDTH as f64 / 2.0, SLOT_HEIGHT as f64 / 2.0);
+        for slot in 0..8 {
+            let (x, y) = slot_offset(slot, SLOT_DISTANCE);
+            assert!((x.abs() + half.0).hypot(y.abs() + half.1) < RADIUS - EDGE_WIDTH, "slot {slot}");
+            assert!((x.abs() - half.0).max(0.0).hypot((y.abs() - half.1).max(0.0)) > CENTER_RADIUS, "slot {slot}");
         }
     }
 
     #[test]
     fn slots_beside_each_other_do_not_overlap() {
         for slot in 0..8 {
-            let (x1, y1) = slot_place(slot);
-            let (x2, y2) = slot_place((slot + 1) % 8);
+            let (x1, y1) = slot_offset(slot, SLOT_DISTANCE);
+            let (x2, y2) = slot_offset((slot + 1) % 8, SLOT_DISTANCE);
             let apart_across = (x1 - x2).abs() >= SLOT_WIDTH as f64;
             let apart_down = (y1 - y2).abs() >= SLOT_HEIGHT as f64;
             assert!(apart_across || apart_down, "slots {slot} and {}", (slot + 1) % 8);

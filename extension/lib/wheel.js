@@ -10,24 +10,21 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {DEAD_ZONE, EdgeCrossing, centerOnMonitor, slotAt, slotOffset} from './directions.js';
 
-// How far each slot's middle is from the center.
-const SLOT_DISTANCE = 108;
-const SLOT_WIDTH = 112;
+// The disc behind the slots, and the circle in the middle where nothing is picked.
+const RING_RADIUS = 180;
+const CENTER_RADIUS = 40;
+// How far each slot's middle is from the center. The slots fit between the middle and the disc's
+// edge without touching each other.
+const SLOT_DISTANCE = 120;
+const SLOT_WIDTH = 84;
 const SLOT_HEIGHT = 58;
-// The ring behind the slots, and the circle in the middle where nothing is picked.
-const RING_RADIUS = 160;
-const CENTER_RADIUS = 38;
 // With Swipe, the ring has an edge, in a part for each action, that lights up as the pointer goes
-// past it. The wheel stays for that long, so it's seen.
+// past it. Those that open another wheel have a color of their own. The wheel stays for that long, so it's seen.
 const EDGE_WIDTH = 6;
 const EDGE_GAP = 0.03;
 const LIT_MILLIS = 120;
-// How far the wheel reaches from its center, the slots to the sides being the widest part.
-const REACH = SLOT_DISTANCE + SLOT_WIDTH / 2 + 8;
-
-const SLOT_STYLE = 'border-radius: 14px; padding: 6px 8px; spacing: 3px; color: white;';
-const SLOT_BACKGROUND = 'background-color: rgba(36, 36, 40, 0.94);';
-const PICKED_BACKGROUND = 'background-color: #3584e4;';
+// How far the wheel reaches from its center.
+const REACH = RING_RADIUS + 8;
 
 /*
  * An action wheel around the pointer: up to eight actions, one in each direction. Moving the
@@ -107,7 +104,7 @@ export class ActionWheel {
         const [, nameHeight] = name.get_preferred_height(width);
         name.set_position(Math.round(this._x - width / 2), Math.round(this._y - nameHeight / 2));
 
-        this._slotActors = this._slots.map((slot, i) => this._slotActor(slot, i));
+        this._slots.forEach((slot, i) => this._addSlot(slot, i));
 
         this._layer.connect('motion-event', (_actor, event) => {
             if (this._lit >= 0)
@@ -147,7 +144,7 @@ export class ActionWheel {
     }
 
     // An empty slot shows as a faint dot in its place, as slots never move.
-    _slotActor(slot, i) {
+    _addSlot(slot, i) {
         const [dx, dy] = slotOffset(i, SLOT_DISTANCE);
         if (!slot) {
             const dot = new St.Widget({
@@ -157,29 +154,35 @@ export class ActionWheel {
             });
             dot.set_position(Math.round(this._x + dx - 5), Math.round(this._y + dy - 5));
             this._layer.add_child(dot);
-            return null;
+            return;
         }
+        // In the middle of the slot, whether the label takes one line or two.
         const box = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
             width: SLOT_WIDTH,
             height: SLOT_HEIGHT,
-            style: SLOT_STYLE + SLOT_BACKGROUND,
+            style: 'spacing: 3px; color: white;',
         });
         box.add_child(new St.Icon({
             icon_name: slot.icon || 'system-run-symbolic',
-            icon_size: 18,
+            icon_size: 20,
             x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.END,
+            y_expand: true,
         }));
         const label = new St.Label({
             text: slot.opensWheel ? `${slot.label} ›` : slot.label,
             style: 'font-size: 9pt; text-align: center;',
             x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.START,
+            y_expand: true,
         });
+        label.clutter_text.line_wrap = true;
+        label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
         label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         box.add_child(label);
         box.set_position(Math.round(this._x + dx - SLOT_WIDTH / 2), Math.round(this._y + dy - SLOT_HEIGHT / 2));
         this._layer.add_child(box);
-        return box;
     }
 
     _pick(slot) {
@@ -187,22 +190,20 @@ export class ActionWheel {
             slot = -1;
         if (slot === this._picked)
             return;
-        this._slotActors[this._picked]?.set_style(SLOT_STYLE + SLOT_BACKGROUND);
         this._picked = slot;
-        this._slotActors[slot]?.set_style(SLOT_STYLE + PICKED_BACKGROUND);
         this._ring.queue_repaint();
     }
 
     // A dark disc, the picked direction's part of it lit, and a darker circle in the middle.
     _drawRing(cr) {
         const c = REACH;
-        cr.setSourceRGBA(0, 0, 0, 0.42);
+        cr.setSourceRGBA(0.1, 0.1, 0.12, 0.8);
         cr.arc(c, c, RING_RADIUS, 0, 2 * Math.PI);
         cr.fill();
         if (this._picked >= 0) {
             // Cairo's angles start at the right and go clockwise; slots start at the top.
             const middle = this._picked * Math.PI / 4 - Math.PI / 2;
-            cr.setSourceRGBA(0.21, 0.52, 0.89, 0.45);
+            cr.setSourceRGBA(0.21, 0.52, 0.89, 0.75);
             cr.arc(c, c, RING_RADIUS, middle - Math.PI / 8, middle + Math.PI / 8);
             cr.arcNegative(c, c, CENTER_RADIUS, middle + Math.PI / 8, middle - Math.PI / 8);
             cr.closePath();
@@ -216,14 +217,16 @@ export class ActionWheel {
                 const middle = i * Math.PI / 4 - Math.PI / 2;
                 if (i === this._lit)
                     cr.setSourceRGBA(1, 0.82, 0.25, 1);
+                else if (slot.opensWheel)
+                    cr.setSourceRGBA(0.24, 0.88, 0.76, 0.95);
                 else
-                    cr.setSourceRGBA(1, 1, 1, 0.55);
+                    cr.setSourceRGBA(1, 1, 1, 0.75);
                 cr.newPath();
-                cr.arc(c, c, RING_RADIUS, middle - Math.PI / 8 + EDGE_GAP, middle + Math.PI / 8 - EDGE_GAP);
+                cr.arc(c, c, RING_RADIUS - EDGE_WIDTH / 2, middle - Math.PI / 8 + EDGE_GAP, middle + Math.PI / 8 - EDGE_GAP);
                 cr.stroke();
             });
         }
-        cr.setSourceRGBA(0.1, 0.1, 0.12, 0.9);
+        cr.setSourceRGBA(0.06, 0.06, 0.08, 1);
         cr.arc(c, c, CENTER_RADIUS, 0, 2 * Math.PI);
         cr.fill();
     }

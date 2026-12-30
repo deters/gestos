@@ -505,14 +505,15 @@ pub struct EdgeCrossing {
 }
 
 impl EdgeCrossing {
-    /// The pointer is this far from the center of a wheel that reaches this far across and down.
-    /// Gives the slot it went out through, once, until it's been in the middle again.
-    pub fn moved(&mut self, (dx, dy): (f64, f64), (across, down): (f64, f64)) -> Option<usize> {
-        if dx.hypot(dy) < DEAD_ZONE {
+    /// The pointer is this far from the center of a wheel with this radius. Gives the slot it
+    /// went out through, once, until it's been in the middle again.
+    pub fn moved(&mut self, (dx, dy): (f64, f64), radius: f64) -> Option<usize> {
+        let distance = dx.hypot(dy);
+        if distance < DEAD_ZONE {
             self.from_middle = true;
             return None;
         }
-        if (dx / across).hypot(dy / down) < 1.0 {
+        if distance < radius {
             return None;
         }
         self.left().then(|| slot_at(dx, dy, DEAD_ZONE)).flatten()
@@ -603,11 +604,11 @@ mod tests {
 
     #[test]
     fn going_out_past_the_edge_gives_the_slot_once() {
-        let edge = (200.0, 150.0);
+        let edge = 150.0;
         let mut crossing = EdgeCrossing::default();
         assert_eq!(crossing.moved((0.0, 5.0), edge), None);
-        assert_eq!(crossing.moved((190.0, 0.0), edge), None);
-        assert_eq!(crossing.moved((205.0, 0.0), edge), Some(2));
+        assert_eq!(crossing.moved((140.0, 0.0), edge), None);
+        assert_eq!(crossing.moved((155.0, 0.0), edge), Some(2));
         // Going around outside runs nothing more.
         assert_eq!(crossing.moved((0.0, 160.0), edge), None);
         crossing.moved((0.0, 0.0), edge);
@@ -617,9 +618,9 @@ mod tests {
     #[test]
     fn a_pointer_that_starts_outside_the_middle_runs_nothing() {
         let mut crossing = EdgeCrossing::default();
-        assert_eq!(crossing.moved((-240.0, 0.0), (200.0, 150.0)), None);
-        assert_eq!(crossing.moved((-60.0, 0.0), (200.0, 150.0)), None);
-        assert_eq!(crossing.moved((-240.0, 0.0), (200.0, 150.0)), None);
+        assert_eq!(crossing.moved((-240.0, 0.0), 150.0), None);
+        assert_eq!(crossing.moved((-60.0, 0.0), 150.0), None);
+        assert_eq!(crossing.moved((-240.0, 0.0), 150.0), None);
         assert!(!crossing.left());
     }
 
