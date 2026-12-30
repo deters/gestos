@@ -1179,11 +1179,13 @@ struct GestureRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                // Wide enough for any drawing as tall as the row, and close to the pencil after it.
                 GestureShape(points: gesture.points, inRow: true)
-                    .frame(width: 80)
+                    .frame(width: 48)
                     .padding(.vertical, 4)
             }
-            .padding(.horizontal, 16)
+            .padding(.leading, 16)
+            .padding(.trailing, 8)
             .frame(maxHeight: 44)
             .contentShape(Rectangle())
         }
