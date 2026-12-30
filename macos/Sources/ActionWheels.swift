@@ -18,6 +18,11 @@ private enum WheelGeometry {
     static let ringAcross: CGFloat = 212
     static let ringDown: CGFloat = 150
     static let centerRadius: CGFloat = 38
+    /// With Swipe, the ring has an edge, in a part for each action, that lights up as the pointer
+    /// goes past it. The wheel stays for that long, so it's seen.
+    static let edgeWidth: CGFloat = 6
+    static let edgeGap: CGFloat = 0.03
+    static let litMillis = 120
     /// How far from the middle the pointer goes before a slot is picked.
     static let deadZone: CGFloat = 28
     static let reachAcross = across + slotWidth / 2 + 8
@@ -30,6 +35,13 @@ private enum WheelGeometry {
         var degrees = atan2(dx, -dyDown) * 180 / .pi
         if degrees < 0 { degrees += 360 }
         return Int((degrees / 45).rounded()) % 8
+    }
+
+    /// Where the ring is in a direction, clockwise from up, from the middle, with y going down.
+    static func onRing(_ direction: CGFloat) -> CGPoint {
+        let (x, y) = (sin(direction), -cos(direction))
+        let reach = 1 / hypot(x / ringAcross, y / ringDown)
+        return CGPoint(x: x * reach, y: y * reach)
     }
 
     /// Whether a point this far from the middle is past the ring's edge.
@@ -70,6 +82,8 @@ private final class WheelView: NSView {
     /// Whether the pointer has been in the middle since it last went out past the edge. Near the
     /// screen's edge the wheel can open away from the pointer, which isn't choosing anything.
     private var fromMiddle = false
+    /// The slot whose edge the pointer went past. Its action runs in a moment, whatever comes next.
+    private(set) var lit: Int?
 
     init(frame: NSRect, wheel: WheelToShow, center: CGPoint, clicked: @escaping (Int?) -> Void) {
         self.wheel = wheel
@@ -97,6 +111,7 @@ private final class WheelView: NSView {
     }
 
     func follow(_ point: CGPoint) {
+        guard lit == nil else { return }
         let slot = slot(at: point)
         if slot != picked {
             picked = slot
@@ -108,7 +123,12 @@ private final class WheelView: NSView {
             fromMiddle = true
         } else if fromMiddle && WheelGeometry.isPastEdge(dx: dx, dyDown: dy) {
             fromMiddle = false
-            if let slot { clicked(slot) }
+            guard let slot else { return }
+            lit = slot
+            needsDisplay = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(WheelGeometry.litMillis)) { [weak self] in
+                self?.clicked(slot)
+            }
         }
     }
 
@@ -119,6 +139,7 @@ private final class WheelView: NSView {
     // Any button runs what's picked, as the gesture button's click comes here like any other.
     // Nothing picked closes the wheel.
     private func click(_ event: NSEvent) {
+        guard lit == nil else { return }
         clicked(slot(at: convert(event.locationInWindow, from: nil)))
     }
 
@@ -140,21 +161,38 @@ private final class WheelView: NSView {
             let wedge = NSBezierPath()
             let steps = 16
             let middle = CGFloat(picked) * .pi / 4
-            func point(_ angle: CGFloat, across: CGFloat, down: CGFloat) -> CGPoint {
-                CGPoint(x: center.x + across * sin(angle), y: center.y - down * cos(angle))
-            }
             for step in 0...steps {
                 let angle = middle - .pi / 8 + CGFloat(step) * (.pi / 4) / CGFloat(steps)
-                let outer = point(angle, across: WheelGeometry.ringAcross, down: WheelGeometry.ringDown)
+                let ring = WheelGeometry.onRing(angle)
+                let outer = CGPoint(x: center.x + ring.x, y: center.y + ring.y)
                 if step == 0 { wedge.move(to: outer) } else { wedge.line(to: outer) }
             }
             for step in (0...steps).reversed() {
                 let angle = middle - .pi / 8 + CGFloat(step) * (.pi / 4) / CGFloat(steps)
-                wedge.line(to: point(angle, across: WheelGeometry.centerRadius, down: WheelGeometry.centerRadius))
+                let r = WheelGeometry.centerRadius
+                wedge.line(to: CGPoint(x: center.x + r * sin(angle), y: center.y - r * cos(angle)))
             }
             wedge.close()
             NSColor.controlAccentColor.withAlphaComponent(0.45).setFill()
             wedge.fill()
+        }
+
+        if wheel.swipe {
+            for index in wheel.slots.indices where wheel.slots[index] != nil {
+                let edge = NSBezierPath()
+                edge.lineWidth = WheelGeometry.edgeWidth
+                let steps = 16
+                let half = CGFloat.pi / 8 - WheelGeometry.edgeGap
+                for step in 0...steps {
+                    let angle = CGFloat(index) * .pi / 4 - half + CGFloat(step) * 2 * half / CGFloat(steps)
+                    let ring = WheelGeometry.onRing(angle)
+                    let at = CGPoint(x: center.x + ring.x, y: center.y + ring.y)
+                    if step == 0 { edge.move(to: at) } else { edge.line(to: at) }
+                }
+                (index == lit ? NSColor(calibratedRed: 1, green: 0.82, blue: 0.25, alpha: 1)
+                    : NSColor.white.withAlphaComponent(0.55)).setStroke()
+                edge.stroke()
+            }
         }
 
         let r = WheelGeometry.centerRadius
@@ -276,7 +314,10 @@ enum WheelPanel {
         }) {
             monitors.append(keys)
         }
-        let cancel = DispatchWorkItem { finish(nil) }
+        // Not once an action is about to run.
+        let cancel = DispatchWorkItem { [weak view] in
+            if view?.lit == nil { finish(nil) }
+        }
         timeout = cancel
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(wheel.closeAfterMs), execute: cancel)
     }

@@ -17,6 +17,11 @@ const SLOT_HEIGHT = 58;
 // The ring behind the slots, and the circle in the middle where nothing is picked.
 const RING_RADIUS = 160;
 const CENTER_RADIUS = 38;
+// With Swipe, the ring has an edge, in a part for each action, that lights up as the pointer goes
+// past it. The wheel stays for that long, so it's seen.
+const EDGE_WIDTH = 6;
+const EDGE_GAP = 0.03;
+const LIT_MILLIS = 120;
 // How far the wheel reaches from its center, the slots to the sides being the widest part.
 const REACH = SLOT_DISTANCE + SLOT_WIDTH / 2 + 8;
 
@@ -41,6 +46,7 @@ export class ActionWheel {
         this._closeAfter = closeAfter;
         this._done = done;
         this._picked = -1;
+        this._lit = -1;
     }
 
     // A wheel that fails to open is taken down before the error goes back to Gestos, which then
@@ -104,16 +110,20 @@ export class ActionWheel {
         this._slotActors = this._slots.map((slot, i) => this._slotActor(slot, i));
 
         this._layer.connect('motion-event', (_actor, event) => {
+            if (this._lit >= 0)
+                return Clutter.EVENT_STOP;
             const [x, y] = event.get_coords();
             this._pick(slotAt(x - this._x, y - this._y, DEAD_ZONE));
             const out = this._crossing?.moved(x - this._x, y - this._y) ?? -1;
             if (out >= 0 && this._slots[out])
-                this._finish(out);
+                this._runLit(out);
             return Clutter.EVENT_STOP;
         });
         // Any button runs what's picked, as the gesture button's click reaches here like any other.
         // Nothing picked closes it.
         this._layer.connect('button-press-event', (_actor, event) => {
+            if (this._lit >= 0)
+                return Clutter.EVENT_STOP;
             const [x, y] = event.get_coords();
             const slot = slotAt(x - this._x, y - this._y, DEAD_ZONE);
             this._finish(slot >= 0 && this._slots[slot] ? slot : -1);
@@ -198,9 +208,38 @@ export class ActionWheel {
             cr.closePath();
             cr.fill();
         }
+        if (this._crossing) {
+            cr.setLineWidth(EDGE_WIDTH);
+            this._slots.forEach((slot, i) => {
+                if (!slot)
+                    return;
+                const middle = i * Math.PI / 4 - Math.PI / 2;
+                if (i === this._lit)
+                    cr.setSourceRGBA(1, 0.82, 0.25, 1);
+                else
+                    cr.setSourceRGBA(1, 1, 1, 0.55);
+                cr.newPath();
+                cr.arc(c, c, RING_RADIUS, middle - Math.PI / 8 + EDGE_GAP, middle + Math.PI / 8 - EDGE_GAP);
+                cr.stroke();
+            });
+        }
         cr.setSourceRGBA(0.1, 0.1, 0.12, 0.9);
         cr.arc(c, c, CENTER_RADIUS, 0, 2 * Math.PI);
         cr.fill();
+    }
+
+    // Lights the edge the pointer went past, and runs its action a moment later, whatever comes
+    // next. That takes the place of closing by itself.
+    _runLit(slot) {
+        this._lit = slot;
+        this._ring.queue_repaint();
+        if (this._timeoutId)
+            GLib.source_remove(this._timeoutId);
+        this._timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LIT_MILLIS, () => {
+            this._timeoutId = 0;
+            this._finish(slot);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // Closes it as cancelled, as when the extension is turned off.
