@@ -575,6 +575,19 @@ fn suggestion_row(suggestion: &Suggestion, gestures: &[Gesture], query: &str, pa
 }
 
 /// Takes the gestures out of `left` that `is_its` says are an action's, in their order.
+/// Rows in alphabetical order of what they show: a gesture's keys where its row shows them, or its
+/// title, and an action's name. Rows that show the same keep their order.
+fn sort_by_name(rows: &mut [Row]) {
+    rows.sort_by_cached_key(|row| {
+        let shown = match (&row.gesture, &row.option) {
+            (Some(gesture), _) => gesture.keys.clone().unwrap_or_else(|| gesture.title.clone()),
+            (None, Some(option)) => option.name.clone(),
+            _ => String::new(),
+        };
+        shown.to_lowercase()
+    });
+}
+
 fn take_gestures(left: &mut Vec<Gesture>, is_its: impl Fn(&Gesture) -> bool) -> Vec<Gesture> {
     let (taken, kept) = std::mem::take(left).into_iter().partition(|g| is_its(g));
     *left = kept;
@@ -816,6 +829,11 @@ fn category_page(
             }
             other => rows.push(suggestion_row(other, gestures, "", paused)),
         }
+    }
+    // On Keyboard Shortcuts the user's own shortcuts are listed with the others, by name, rather
+    // than first.
+    if category == Category::KeyboardShortcuts {
+        sort_by_name(&mut rows);
     }
     // Any whose action isn't offered here, last.
     rows.extend(left.iter().map(|g| Row::gesture(g, options, false)));
