@@ -191,7 +191,10 @@ jobs:
           export CARGO_HOME=$GITHUB_WORKSPACE/.cargo
           
           # Install rustup only if not already cached
-          if [ ! -f "$CARGO_HOME/bin/cargo" ]; then
+          # The cache brings back rustup in CARGO_HOME, but not its toolchains, which aren't kept.
+          if [ -x "$CARGO_HOME/bin/rustup" ]; then
+            "$CARGO_HOME/bin/rustup" default stable
+          else
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           fi
           echo "$CARGO_HOME/bin" >> $GITHUB_PATH
