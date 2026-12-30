@@ -402,6 +402,8 @@ struct ActionWheelsView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var removing = false
+    /// How wide the page's content can be.
+    @State private var room: CGFloat = 552
 
     private var wheel: WheelPage? {
         wheels.first { $0.id == shown } ?? wheels.first
@@ -417,7 +419,7 @@ struct ActionWheelsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 tabs
                 if let wheel {
-                    WheelEditor(wheel: wheel) { slot in picking = SlotPick(wheel: wheel, slot: slot) }
+                    WheelEditor(wheel: wheel, room: room) { slot in picking = SlotPick(wheel: wheel, slot: slot) }
                         .frame(maxWidth: .infinity)
                     buttons(for: wheel)
                     gestures(of: wheel)
@@ -426,6 +428,13 @@ struct ActionWheelsView: View {
             .padding(24)
             .frame(maxWidth: 600)
             .frame(maxWidth: .infinity)
+        }
+        .background {
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size.width, initial: true) { _, width in
+                    room = min(width, 600) - 48
+                }
+            }
         }
         .onAppear(perform: load)
         .onChange(of: model.revision) { _, _ in load() }
@@ -451,27 +460,27 @@ struct ActionWheelsView: View {
         }
     }
 
-    /// A tab for each wheel, Gestos's first, then a button that makes a new one.
+    /// A tab for each wheel, Gestos's first, then a button that makes a new one. They go on to the
+    /// next line when there's no more room, so all of them show in a narrow window.
     private var tabs: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(wheels) { wheel in
-                    if wheel.id == (self.wheel?.id ?? "") {
-                        Button(wheel.name) { select(wheel.id) }.buttonStyle(.borderedProminent)
-                    } else {
-                        Button(wheel.name) { select(wheel.id) }.buttonStyle(.bordered)
-                            .help(wheel.builtIn ? "" : "One of your wheels")
-                    }
+        WrappingRow(spacing: 8) {
+            ForEach(wheels) { wheel in
+                if wheel.id == (self.wheel?.id ?? "") {
+                    Button(wheel.name) { select(wheel.id) }.buttonStyle(.borderedProminent)
+                } else {
+                    Button(wheel.name) { select(wheel.id) }.buttonStyle(.bordered)
+                        .help(wheel.builtIn ? "" : "One of your wheels")
                 }
-                Button {
-                    apply(WheelChange(kind: "add"))
-                } label: {
-                    Label("New Wheel", systemImage: "plus")
-                }
-                .buttonStyle(.borderless)
-                .help("Make a wheel of your own")
             }
+            Button {
+                apply(WheelChange(kind: "add"))
+            } label: {
+                Label("New Wheel", systemImage: "plus")
+            }
+            .buttonStyle(.borderless)
+            .help("Make a wheel of your own")
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -545,30 +554,43 @@ struct ActionWheelsView: View {
 private struct WheelEditor: View {
     let wheel: WheelPage
     let choose: (Int) -> Void
+    private let across: CGFloat
+    private let down: CGFloat
+    private let slotWidth: CGFloat
+    private let slotHeight: CGFloat = 54
+    private var width: CGFloat { 2 * across + slotWidth + 12 }
+    private var height: CGFloat { 2 * down + slotHeight + 12 }
 
-    private static let across: CGFloat = 172
-    private static let down: CGFloat = 104
-    private static let slotWidth: CGFloat = 120
-    private static let slotHeight: CGFloat = 54
-    private static let width = 2 * across + slotWidth + 12
-    private static let height = 2 * down + slotHeight + 12
+    /// Where there's no room for the slots beside each other, the wheel is narrower and taller, so
+    /// they still don't overlap.
+    init(wheel: WheelPage, room: CGFloat, choose: @escaping (Int) -> Void) {
+        self.wheel = wheel
+        self.choose = choose
+        if room >= 476 {
+            (across, down, slotWidth) = (172, 104, 120)
+        } else {
+            slotWidth = max(80, min(120, (room - 12) / 3))
+            across = max(90, (room - slotWidth - 12) / 2)
+            down = 190
+        }
+    }
 
     var body: some View {
         ZStack {
             Ellipse()
                 .fill(Color.primary.opacity(0.06))
-                .frame(width: 2 * (Self.across + 30), height: 2 * (Self.down + 30))
+                .frame(width: 2 * (across + 30), height: 2 * (down + 30))
             Circle()
                 .fill(Color.primary.opacity(0.1))
                 .frame(width: 80, height: 80)
             Text(wheel.name).font(.headline).lineLimit(1).frame(width: 72)
             ForEach(Array(wheel.slots.enumerated()), id: \.offset) { index, slot in
-                let offset = WheelGeometry.offset(index, across: Self.across, down: Self.down)
+                let offset = WheelGeometry.offset(index, across: across, down: down)
                 slotButton(slot, index)
-                    .position(x: Self.width / 2 + offset.x, y: Self.height / 2 + offset.y)
+                    .position(x: width / 2 + offset.x, y: height / 2 + offset.y)
             }
         }
-        .frame(width: Self.width, height: Self.height)
+        .frame(width: width, height: height)
     }
 
     private func slotButton(_ slot: WheelPageSlot, _ index: Int) -> some View {
@@ -589,7 +611,7 @@ private struct WheelEditor: View {
                     .truncationMode(.tail)
             }
             .foregroundStyle(empty ? .secondary : .primary)
-            .frame(width: Self.slotWidth, height: Self.slotHeight)
+            .frame(width: slotWidth, height: slotHeight)
             .background {
                 if empty {
                     RoundedRectangle(cornerRadius: 14)
