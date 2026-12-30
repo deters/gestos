@@ -165,6 +165,13 @@ jobs:
       # GitHub's runners start empty, so what Cargo compiled comes back from GitHub's cache. Each
       # build saves its own, and the next one takes the newest, so it never stays with an old
       # compiler's, as when one key was saved once and only ever read again.
+      # The cache is saved compressed with zstd, which the build's own packages bring in. Without
+      # it before then, the cache looks for a gzip one, which isn't there, and finds nothing.
+      - name: Install zstd for the cache
+        run: |
+          apt-get update
+          apt-get install -y zstd
+
       - name: Bring back the compiled crates
         uses: actions/cache/restore@v6
         with:
