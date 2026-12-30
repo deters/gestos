@@ -492,29 +492,27 @@ struct ActionWheelsView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// The gesture that opens the wheel, which can be set, changed and cleared. A wheel has one. Any
-    /// more, made elsewhere, each have a row too, so none is hidden.
+    /// The gesture that opens the wheel, as the lists of gestures show one: its row opens the window
+    /// it was drawn in, which changes and deletes it. Without one, the row draws it. A wheel has
+    /// one. Any more, made elsewhere, each have a row too, so none is hidden.
+    @ViewBuilder
     private func gestures(of wheel: WheelPage) -> some View {
-        Boxed {
-            if wheel.gestures.isEmpty {
-                SettingsRow(title: "Gesture", subtitle: "No gesture opens this wheel") {
-                    Button("Set Gesture…") { model.create(from: wheel.opener) }
-                }
+        if wheel.gestures.isEmpty {
+            BoxedList(heading: "Gesture", items: [wheel.opener]) { opener in
+                OptionRow(option: unset(opener), apart: false) { model.create(from: opener) }
             }
-            ForEach(wheel.gestures) { gesture in
-                if gesture.id != wheel.gestures.first?.id {
-                    RowDivider()
-                }
-                SettingsRow(title: "Gesture", subtitle: "Draw it to open this wheel") {
-                    HStack(spacing: 8) {
-                        DrawingThumbnail(points: gesture.points, held: gesture.held, apps: gesture.apps)
-                            .frame(width: 72, height: 44)
-                        Button("Change…") { model.edit(gesture) }
-                        Button("Clear") { model.delete(gesture.id) }
-                    }
-                }
+        } else {
+            BoxedList(heading: "Gesture", items: wheel.gestures) { gesture in
+                GestureRow(gesture: gesture, selected: false)
             }
         }
+    }
+
+    /// The row of a wheel without a gesture says what it does, as the page already names the wheel.
+    private func unset(_ opener: OptionShown) -> OptionShown {
+        var shown = opener
+        shown.name = "Set Gesture…"
+        return shown
     }
 
     private func select(_ id: String) {

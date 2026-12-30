@@ -1043,7 +1043,7 @@ fn opens_editor(label: &str) -> String {
     }
 }
 
-fn suggestion_row(
+pub fn suggestion_row(
     option: &crate::state::EditorActionOption,
     status: &crate::extension::ExtensionStatus,
     query: &str,
