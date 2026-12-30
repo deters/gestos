@@ -42,6 +42,8 @@ char *gestos_save_gesture(const char *json);
 char *gestos_delete_gesture(const char *id);
 char *gestos_restore_gesture(const char *id);
 char *gestos_similar_gesture(const char *json);
+char *gestos_template(const char *id);
+char *gestos_save_template(const char *json);
 char *gestos_steps(const char *text);
 char *gestos_steps_text(const char *json);
 char *gestos_import_preview(const char *path);

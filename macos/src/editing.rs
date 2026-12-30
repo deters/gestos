@@ -67,6 +67,8 @@ pub struct OptionShown {
     pub keys: Option<String>,
     /// For an action wheel's row, the wheel, which a button in it changes.
     pub wheel: Option<String>,
+    /// For an action template's row, its ID, whose steps a button in it customizes.
+    pub template: Option<String>,
 }
 
 pub(crate) fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &str) -> OptionShown {
@@ -93,6 +95,7 @@ pub(crate) fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &
         detail: None,
         keys: None,
         wheel: opened_wheel(&option.action),
+        template: run_template(&option.action),
     }
 }
 
@@ -100,6 +103,14 @@ pub(crate) fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &
 fn opened_wheel(action: &ActionType) -> Option<String> {
     match action {
         ActionType::OpenActionWheel(id) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+/// The action template an action runs, if it runs one that's there.
+fn run_template(action: &ActionType) -> Option<String> {
+    match action {
+        ActionType::Template(id) if crate::action_templates::find(id).is_some() => Some(id.clone()),
         _ => None,
     }
 }
@@ -119,6 +130,7 @@ fn category_shown(category: Category, count: usize) -> OptionShown {
         detail: None,
         keys: None,
         wheel: None,
+        template: None,
     }
 }
 
@@ -139,6 +151,7 @@ fn app_shown(app: &str, name: String, gestures: &[Gesture], paused: &[String]) -
         detail: None,
         keys: None,
         wheel: None,
+        template: None,
     }
 }
 
@@ -167,6 +180,8 @@ pub struct Shown {
     pub variables: bool,
     /// The action wheel it opens, which a button in its row changes.
     pub wheel: Option<String>,
+    /// The action template it runs, whose steps a button in its row customizes.
+    pub template: Option<String>,
     /// Whether it's a shortcut the user recorded, whose keys a button in its row changes.
     pub own_shortcut: bool,
 }
@@ -266,6 +281,7 @@ pub(crate) fn shown(gesture: &Gesture, options: &[ActionOption]) -> Shown {
         detail,
         variables,
         wheel: opened_wheel(&action),
+        template: run_template(&action),
         own_shortcut: is_own_shortcut(gesture),
     }
 }
@@ -1060,6 +1076,57 @@ pub fn steps_text(steps: &[KeyStep]) -> String {
     format_steps(steps)
 }
 
+/// An action template as the window that customizes it shows it.
+#[derive(Debug, Serialize)]
+pub struct TemplateShown {
+    pub name: String,
+    pub description: String,
+    /// Its steps, as their text.
+    pub steps: String,
+    /// The steps Gestos has for it, as their text, if it comes with Gestos.
+    pub default_steps: Option<String>,
+}
+
+pub fn template_shown(id: &str) -> Result<TemplateShown, String> {
+    load()?;
+    let template = crate::action_templates::find(id).ok_or("That action is no longer there")?;
+    Ok(TemplateShown {
+        name: template.name,
+        description: template.description,
+        steps: format_steps(&template.steps),
+        default_steps: crate::action_templates::installed(id).map(|(template, _)| format_steps(&template.steps)),
+    })
+}
+
+/// An action template's steps, as the window that customizes it gives them.
+#[derive(Debug, Deserialize)]
+pub struct TemplateEdited {
+    pub id: String,
+    pub steps: String,
+}
+
+/// Saves an action template's steps, for every gesture that runs it. Customized ones are kept as
+/// the user's own template in place of Gestos's. With the steps Gestos has, that one is removed,
+/// so that updates to Gestos's reach it again.
+pub fn save_template(edited: &TemplateEdited) -> Result<bool, String> {
+    let mut config = load()?;
+    let steps = parse_steps(&edited.steps);
+    if steps.is_empty() {
+        return Err("Add a step first".to_string());
+    }
+    let installed = crate::action_templates::installed(&edited.id);
+    if installed.as_ref().is_some_and(|(template, _)| format_steps(&template.steps) == format_steps(&steps)) {
+        config.action_templates.remove(&edited.id);
+    } else {
+        // From the user's own, if there's one, as it may have another name.
+        let text = config.action_templates.get(&edited.id).cloned().or(installed.map(|(_, text)| text));
+        let text = crate::action_templates::with_steps(&text.ok_or("That action is no longer there")?, &steps)?;
+        config.action_templates.insert(edited.id.clone(), text);
+    }
+    config.save_to_file().map_err(|e| format!("Couldn't save the action: {e}"))?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1127,6 +1194,18 @@ mod tests {
         // Not on its action's category's page.
         let shortcuts = category_page(Category::KeyboardShortcuts, &[inside], &options, &[]);
         assert!(!titles(&shortcuts).iter().any(|title| title.starts_with("gesture")));
+    }
+
+    #[test]
+    fn mac_templates_are_the_same_after_the_steps_editor() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("action-templates");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+            let template = crate::action_templates::from_text(&text).unwrap();
+            let steps = parse_steps(&format_steps(&template.steps));
+            let saved = crate::action_templates::with_steps(&text, &steps).unwrap();
+            assert_eq!(crate::action_templates::from_text(&saved).unwrap(), template, "{}", template.id);
+        }
     }
 
     #[test]

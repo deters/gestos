@@ -265,3 +265,94 @@ struct GestureEditor: View {
         }
     }
 }
+
+/// An action template as Rust gives it.
+private struct TemplateShown: Decodable {
+    var name: String
+    var description: String
+    var steps: String
+    /// The steps Gestos has for it, if it comes with Gestos.
+    var defaultSteps: String?
+}
+
+private struct TemplateEdited: Encodable {
+    var id: String
+    var steps: String
+}
+
+/// The steps of an action template, which every gesture that runs it follows. Those Gestos has can
+/// be brought back, but not deleted.
+struct TemplateSheet: View {
+    let id: String
+    @ObservedObject private var model = GesturesWindowModel.shared
+    @State private var template: TemplateShown?
+    @State private var steps = ""
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 6) {
+                Text(template?.name ?? "").font(.headline).lineLimit(1)
+                Text(template?.description ?? "")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.top, 16)
+            .padding(.horizontal)
+            ScrollView {
+                Clamped {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Boxed {
+                            StepsEditor(text: $steps)
+                        }
+                        Text("Changes apply to every gesture that uses this action.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        if let problem {
+                            Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                        }
+                    }
+                    .padding(.vertical, 18)
+                }
+            }
+            Divider()
+            HStack {
+                if let defaultSteps = template?.defaultSteps {
+                    Button("Restore Default") { steps = defaultSteps }
+                        .disabled(steps == defaultSteps)
+                        .help("Bring back the steps that Gestos has for this action")
+                }
+                Spacer()
+                Button("Cancel", role: .cancel) { model.flow = nil }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(template == nil || steps == template?.steps || Steps.read(steps).isEmpty)
+            }
+            .padding()
+        }
+        .frame(width: 640)
+        .frame(minHeight: 360, idealHeight: 480)
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        switch id.withCString({ answer(gestos_template($0), as: TemplateShown.self) }) {
+        case .success(let shown):
+            template = shown
+            steps = shown.steps
+        case .failure(let failure):
+            problem = failure
+        }
+    }
+
+    private func save() {
+        switch call(gestos_save_template, TemplateEdited(id: id, steps: steps), as: Bool.self) {
+        case .success:
+            model.changed()
+            model.flow = nil
+        case .failure(let failure):
+            problem = failure
+        }
+    }
+}

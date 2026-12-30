@@ -301,6 +301,18 @@ pub extern "C" fn gestos_similar_gesture(json: *const c_char) -> *mut c_char {
         .unwrap_or(ptr::null_mut())
 }
 
+/// An action template, by its ID, for the window that customizes it, as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_template(id: *const c_char) -> *mut c_char {
+    answer(given(id).ok_or_else(|| "No action was given".to_string()).and_then(|id| crate::editing::template_shown(&id)))
+}
+
+/// Saves an action template's steps, given as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_save_template(json: *const c_char) -> *mut c_char {
+    answer(read::<crate::editing::TemplateEdited>(json).and_then(|edited| crate::editing::save_template(&edited)))
+}
+
 /// An advanced action's steps, from their text, as JSON.
 #[no_mangle]
 pub extern "C" fn gestos_steps(text: *const c_char) -> *mut c_char {

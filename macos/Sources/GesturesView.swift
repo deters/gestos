@@ -37,6 +37,8 @@ struct Shown: Decodable, Identifiable, Hashable {
     var variables: Bool
     /// The action wheel it opens, which a button in its row changes.
     var wheel: String?
+    /// The action template it runs, whose steps a button in its row customizes.
+    var template: String?
     /// Whether it's a shortcut the user recorded, whose keys a button in its row changes.
     var ownShortcut: Bool
 }
@@ -59,6 +61,8 @@ struct OptionShown: Decodable, Hashable {
     var keys: String?
     /// For an action wheel's row, the wheel, which a button in it changes.
     var wheel: String?
+    /// For an action template's row, its ID, whose steps a button in it customizes.
+    var template: String?
 }
 
 /// A row: a gesture, which is its action with its drawing at the end, or an action without one
@@ -73,7 +77,8 @@ struct PageRow: Decodable {
 
     /// Whether a button beside it opens its action's settings.
     var hasSettings: Bool {
-        gesture?.wheel != nil || gesture?.ownShortcut == true || option?.wheel != nil
+        gesture.map { $0.wheel != nil || $0.template != nil || $0.ownShortcut } ?? false
+            || option.map { $0.wheel != nil || $0.template != nil } ?? false
     }
 }
 
@@ -470,6 +475,8 @@ enum Flow: Identifiable {
     case changeShortcut(Draft)
     /// An action wheel, by its ID, and whether it was just made.
     case wheel(String, isNew: Bool)
+    /// The steps of an action template, by its ID.
+    case template(String)
 
     var id: String {
         switch self {
@@ -479,6 +486,7 @@ enum Flow: Identifiable {
         case .editor: return "editor"
         case .changeShortcut: return "changeShortcut"
         case .wheel: return "wheel"
+        case .template: return "template"
         }
     }
 }
@@ -771,6 +779,8 @@ struct FlowSheet: View {
             }
         case .wheel(let id, let isNew):
             WheelSheet(id: id, isNew: isNew)
+        case .template(let id):
+            TemplateSheet(id: id)
         }
     }
 }
@@ -1118,7 +1128,7 @@ struct GestureRow: View {
                 .padding(.trailing, 10)
         }
         .background(selected ? Color.accentColor.opacity(0.12) : .clear)
-        .settingsBeside(gesture.wheel != nil ? "Edit Wheel" : "Change Shortcut", action: settings)
+        .settingsBeside(settingsLabel, action: settings)
         .contextMenu {
             Button("Delete Gesture", role: .destructive) { model.delete(gesture.id) }
         }
@@ -1129,11 +1139,18 @@ struct GestureRow: View {
         model.edit(gesture)
     }
 
-    /// Opens the settings of its action, where it has some: an action wheel's, or a custom
-    /// shortcut's keys.
+    private var settingsLabel: String {
+        gesture.wheel != nil ? "Edit Wheel" : gesture.template != nil ? "Customize Action" : "Change Shortcut"
+    }
+
+    /// Opens the settings of its action, where it has some: an action wheel's, an action
+    /// template's steps, or a custom shortcut's keys.
     private var settings: (() -> Void)? {
         if let wheel = gesture.wheel {
             return { model.flow = .wheel(wheel, isNew: false) }
+        }
+        if let template = gesture.template {
+            return { model.flow = .template(template) }
         }
         return gesture.ownShortcut ? { model.changeShortcut(gesture) } : nil
     }
@@ -1219,9 +1236,12 @@ struct OptionRow: View {
                     .padding(.trailing, 10)
             }
         }
-        .settingsBeside("Edit Wheel", action: option.wheel.map { wheel in
-            { GesturesWindowModel.shared.flow = .wheel(wheel, isNew: false) }
-        })
+        .settingsBeside(option.wheel != nil ? "Edit Wheel" : "Customize Action", action: settings)
+    }
+
+    private var settings: (() -> Void)? {
+        let flow = option.wheel.map { Flow.wheel($0, isNew: false) } ?? option.template.map { Flow.template($0) }
+        return flow.map { flow in { GesturesWindowModel.shared.flow = flow } }
     }
 
     private var row: some View {
