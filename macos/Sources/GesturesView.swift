@@ -1055,10 +1055,27 @@ struct PageHeading: View {
 
 // MARK: - Rows
 
-/// The button at the end of a row that changes what its action is, as the row itself changes its
-/// gesture. A line sets it apart from the gesture's name and drawing, so it doesn't look like the
-/// row's only action.
-struct RowEditButton: View {
+/// A small button in a row, with a symbol and no border.
+struct RowIconButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The end of a row whose action has settings of its own: a line that sets it apart, then a button
+/// that opens them.
+struct RowSettingsButton: View {
     let label: String
     let action: () -> Void
 
@@ -1066,15 +1083,28 @@ struct RowEditButton: View {
         HStack(spacing: 6) {
             Divider()
                 .frame(height: 24)
-            Button(action: action) {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 15))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+            RowIconButton(symbol: "slider.horizontal.3", label: label, action: action)
+        }
+    }
+}
+
+/// The end of a gesture's row: a pencil that edits the gesture, as the row itself does, then the
+/// action's settings where it has some. Rows without keep that room empty, so the pencils line up.
+struct RowEditButtons: View {
+    let edit: () -> Void
+    var settingsLabel: String = ""
+    var settings: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 6) {
+            RowIconButton(symbol: "pencil", label: "Edit Gesture", action: edit)
+            if let settings {
+                RowSettingsButton(label: settingsLabel, action: settings)
+            } else {
+                RowSettingsButton(label: "", action: {})
+                    .hidden()
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.borderless)
-            .help(label)
-            .accessibilityLabel(label)
         }
         .padding(.trailing, 10)
     }
@@ -1093,10 +1123,19 @@ struct GestureRow: View {
     var body: some View {
         HStack(spacing: 0) {
             row
+            // Beside the drawing, as GNOME's shortcuts have beside their keys: a button that clears
+            // it, which deletes the gesture, as its menu does.
+            if gesture.points.count > 1 {
+                RowIconButton(symbol: "xmark.circle.fill", label: "Clear Gesture") { model.delete(gesture.id) }
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 4)
+            }
             if let wheel = gesture.wheel {
-                RowEditButton(label: "Edit Wheel") { model.flow = .wheel(wheel, isNew: false) }
+                RowEditButtons(edit: edit, settingsLabel: "Edit Wheel") { model.flow = .wheel(wheel, isNew: false) }
             } else if gesture.ownShortcut {
-                RowEditButton(label: "Change Shortcut") { model.changeShortcut(gesture) }
+                RowEditButtons(edit: edit, settingsLabel: "Change Shortcut") { model.changeShortcut(gesture) }
+            } else {
+                RowEditButtons(edit: edit)
             }
         }
         .background(selected ? Color.accentColor.opacity(0.12) : .clear)
@@ -1105,11 +1144,13 @@ struct GestureRow: View {
         }
     }
 
+    private func edit() {
+        model.selected = nil
+        model.edit(gesture)
+    }
+
     private var row: some View {
-        Button {
-            model.selected = nil
-            model.edit(gesture)
-        } label: {
+        Button(action: edit) {
             HStack(spacing: 16) {
                 // A custom shortcut shows its keys instead, unless it's for one app, whose icon it
                 // shows beside them.
@@ -1179,7 +1220,8 @@ struct OptionRow: View {
         HStack(spacing: 0) {
             row
             if let wheel = option.wheel {
-                RowEditButton(label: "Edit Wheel") { GesturesWindowModel.shared.flow = .wheel(wheel, isNew: false) }
+                RowSettingsButton(label: "Edit Wheel") { GesturesWindowModel.shared.flow = .wheel(wheel, isNew: false) }
+                    .padding(.trailing, 10)
             }
         }
     }

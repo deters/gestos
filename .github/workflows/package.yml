@@ -12,6 +12,10 @@ on:
         description: Publish a beta of this version, like 6.10.0
         type: string
         default: ''
+      number:
+        description: The beta's number, when it can't be counted from the one before, as after a beta was lost
+        type: string
+        default: ''
 
 jobs:
   # Betas of a version count up from 1, after the one published last, and a new version starts
@@ -27,6 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.beta }}
+          NUMBER: ${{ inputs.number }}
         run: |
           if ! echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::A beta's version is three numbers, like 6.10.0."
@@ -38,6 +43,14 @@ jobs:
             [ "$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
             echo "::error::A beta has to be of a version after $latest."
             exit 1
+          fi
+          if [ -n "$NUMBER" ]; then
+            if ! echo "$NUMBER" | grep -qE '^[1-9][0-9]*$'; then
+              echo "::error::A beta's number is a whole number, like 8."
+              exit 1
+            fi
+            echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           name=$(gh release view beta -R "$GITHUB_REPOSITORY" --json name -q .name 2>/dev/null || true)
           case "$name" in
@@ -386,6 +399,7 @@ jobs:
       - name: Write the release page
         env:
           VERSION: ${{ inputs.beta }}
+          NUMBER: ${{ inputs.number }}
         run: |
           if [ -n "$VERSION" ]; then
             last=$(git -C source describe --tags --abbrev=0 --match 'v*')
