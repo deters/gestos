@@ -22,7 +22,8 @@ build() {
 }
 
 package() {
-	DESTDIR="$pkgdir" meson install -C build
+	# What build() compiled, as installing under fakeroot would otherwise compile Gestos again.
+	DESTDIR="$pkgdir" meson install -C build --no-rebuild
 
 	# OpenRC starts the input service here, not systemd
 	install -Dm755 packaging/gestos-input.initd "$pkgdir"/etc/init.d/gestos-input

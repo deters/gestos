@@ -85,13 +85,16 @@ jobs:
           NUMBER: ${{ needs.beta.outputs.number }}
         run: sh packaging/mark-beta.sh "$VERSION" "$NUMBER"
 
-      - name: Cache Cargo dependencies
-        uses: actions/cache@v6
+      # GitHub's runners start empty, so what Cargo compiled comes back from GitHub's cache. Each
+      # build saves its own, and the next one takes the newest, so it never stays with an old
+      # compiler's, as when one key was saved once and only ever read again.
+      - name: Bring back the compiled crates
+        uses: actions/cache/restore@v6
         with:
           path: |
             .cargo
             target-fedora
-          key: ${{ runner.os }}-fedora-${{ matrix.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-fedora-${{ matrix.arch }}-cargo-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-fedora-${{ matrix.arch }}-cargo-
 
@@ -107,6 +110,25 @@ jobs:
           VERSION=$(grep '^Version:' packaging/gestos.spec | awk '{print $2}')
           tar --exclude-vcs --exclude='.cargo' --exclude='target-fedora' --transform "s,^\.,gestos-$VERSION," -czf ~/rpmbuild/SOURCES/gestos-$VERSION.tar.gz .
           rpmbuild -ba packaging/gestos.spec
+
+      # Kept for the next build is only what Cargo made of the crates Gestos uses: Gestos's own
+      # code and binaries are taken out first, so nothing of this build ends up in the next one,
+      # and the cache doesn't grow with each version.
+      - name: Keep the compiled crates for the next build
+        run: |
+          for dir in target-fedora/release; do
+            [ -d "$dir" ] || continue
+            rm -rf "$dir"/gestos "$dir"/gestosd "$dir"/gestos-input "$dir"/*.d \
+              "$dir"/deps/gestos* "$dir"/deps/libgestos* "$dir"/.fingerprint/gestos* "$dir"/build/gestos*
+          done
+
+      - name: Save the compiled crates
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .cargo
+            target-fedora
+          key: ${{ runner.os }}-fedora-${{ matrix.arch }}-cargo-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload RPM Artifacts
         uses: actions/upload-artifact@v7
@@ -140,13 +162,16 @@ jobs:
           NUMBER: ${{ needs.beta.outputs.number }}
         run: sh packaging/mark-beta.sh "$VERSION" "$NUMBER"
 
-      - name: Cache Cargo dependencies
-        uses: actions/cache@v6
+      # GitHub's runners start empty, so what Cargo compiled comes back from GitHub's cache. Each
+      # build saves its own, and the next one takes the newest, so it never stays with an old
+      # compiler's, as when one key was saved once and only ever read again.
+      - name: Bring back the compiled crates
+        uses: actions/cache/restore@v6
         with:
           path: |
             .cargo
             target
-          key: ${{ runner.os }}-debian-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-debian-cargo-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-debian-cargo-
 
@@ -169,6 +194,25 @@ jobs:
           export CARGO_HOME=$GITHUB_WORKSPACE/.cargo
           dpkg-buildpackage -us -uc -b -d
           mv ../*.deb .
+
+      # Kept for the next build is only what Cargo made of the crates Gestos uses: Gestos's own
+      # code and binaries are taken out first, so nothing of this build ends up in the next one,
+      # and the cache doesn't grow with each version.
+      - name: Keep the compiled crates for the next build
+        run: |
+          for dir in target/release; do
+            [ -d "$dir" ] || continue
+            rm -rf "$dir"/gestos "$dir"/gestosd "$dir"/gestos-input "$dir"/*.d \
+              "$dir"/deps/gestos* "$dir"/deps/libgestos* "$dir"/.fingerprint/gestos* "$dir"/build/gestos*
+          done
+
+      - name: Save the compiled crates
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .cargo
+            target
+          key: ${{ runner.os }}-debian-cargo-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload Debian Artifacts
         uses: actions/upload-artifact@v7
@@ -201,13 +245,16 @@ jobs:
           NUMBER: ${{ needs.beta.outputs.number }}
         run: sh packaging/mark-beta.sh "$VERSION" "$NUMBER"
 
-      - name: Cache Cargo dependencies
-        uses: actions/cache@v6
+      # GitHub's runners start empty, so what Cargo compiled comes back from GitHub's cache. Each
+      # build saves its own, and the next one takes the newest, so it never stays with an old
+      # compiler's, as when one key was saved once and only ever read again.
+      - name: Bring back the compiled crates
+        uses: actions/cache/restore@v6
         with:
           path: |
             .cargo
             target-alpine
-          key: ${{ runner.os }}-alpine-${{ matrix.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-alpine-${{ matrix.arch }}-cargo-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-alpine-${{ matrix.arch }}-cargo-
 
@@ -217,6 +264,25 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src alpine:latest sh packaging/build-apk.sh
           # Give the checkout back to the runner, which cleans up its git settings afterwards.
           sudo chown -R "$(id -u):$(id -g)" .
+
+      # Kept for the next build is only what Cargo made of the crates Gestos uses: Gestos's own
+      # code and binaries are taken out first, so nothing of this build ends up in the next one,
+      # and the cache doesn't grow with each version.
+      - name: Keep the compiled crates for the next build
+        run: |
+          for dir in target-alpine/release; do
+            [ -d "$dir" ] || continue
+            rm -rf "$dir"/gestos "$dir"/gestosd "$dir"/gestos-input "$dir"/*.d \
+              "$dir"/deps/gestos* "$dir"/deps/libgestos* "$dir"/.fingerprint/gestos* "$dir"/build/gestos*
+          done
+
+      - name: Save the compiled crates
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .cargo
+            target-alpine
+          key: ${{ runner.os }}-alpine-${{ matrix.arch }}-cargo-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload Alpine Artifacts
         uses: actions/upload-artifact@v7
