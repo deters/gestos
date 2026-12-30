@@ -1144,7 +1144,8 @@ struct GestureRow: View {
 
     private var row: some View {
         Button(action: edit) {
-            HStack(spacing: 16) {
+            // As far from the icon as an action's row has its name, so the names line up.
+            HStack(spacing: 12) {
                 // A custom shortcut shows its keys instead, unless it's for one app, whose icon it
                 // shows beside them.
                 if gesture.keys == nil || gesture.app != nil {
