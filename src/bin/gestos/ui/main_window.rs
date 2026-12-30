@@ -873,10 +873,6 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
         }
     } else {
         let mut left = get_visible_gestures(&state, Some(category));
-        // The user's own shortcuts are listed with the others, by name, rather than under the row
-        // that makes them.
-        let by_name = category == Category::KeyboardShortcuts;
-        let mut own_shortcuts = Vec::new();
         for option in &apart {
             let row = suggestion_row(option, &state.extension_status, "");
             row.add_css_class("build-your-own");
@@ -885,10 +881,6 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
             let own = take_gestures(&mut left, |g| {
                 g.actions.first().is_some_and(|action| crate::actions::action_matches(action, option))
             });
-            if by_name && crate::suggestions::is_custom_shortcut(option) {
-                own_shortcuts.extend(own);
-                continue;
-            }
             for gesture in &own {
                 add_gesture_row(state_rc, &page.apart, &mut apart_shown, gesture, select_name);
             }
@@ -914,14 +906,6 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
             page.apart.append(&row);
             apart_shown.push(Entry::NewWheel);
         }
-        // What the page lists, in the order it's offered, or by name on Keyboard Shortcuts.
-        enum Listed<'a> {
-            Action(&'a crate::state::EditorActionOption),
-            Gesture(Gesture),
-            Category(Category, usize),
-            App(&'a String),
-        }
-        let mut listed = Vec::new();
         for suggestion in &found {
             match suggestion {
                 Suggestion::Action(option) => {
@@ -929,40 +913,18 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
                         g.actions.first().is_some_and(|action| crate::suggestions::is_action_of(action, option))
                     });
                     if its.is_empty() {
-                        listed.push(Listed::Action(option));
+                        page.actions.append(&action_row(state_rc, option, &state.extension_status, ""));
+                        actions_shown.push(Entry::Action(option.clone()));
                     }
-                    listed.extend(its.into_iter().map(Listed::Gesture));
+                    for gesture in &its {
+                        add_gesture_row(state_rc, &page.actions, &mut actions_shown, gesture, select_name);
+                    }
                 }
-                Suggestion::Category(category, count) => listed.push(Listed::Category(*category, *count)),
-                Suggestion::App(app) => listed.push(Listed::App(app)),
-            }
-        }
-        if by_name {
-            listed.extend(own_shortcuts.into_iter().map(Listed::Gesture));
-            listed.sort_by_cached_key(|item| {
-                match item {
-                    Listed::Action(option) => option.name.clone(),
-                    Listed::Gesture(gesture) => listed_name(gesture),
-                    Listed::Category(category, _) => category.name().to_string(),
-                    Listed::App(app) => app.to_string(),
+                Suggestion::Category(category, count) => {
+                    page.actions.append(&category_row(*category, *count));
+                    actions_shown.push(Entry::Category(*category));
                 }
-                .to_lowercase()
-            });
-        }
-        for item in listed {
-            match item {
-                Listed::Action(option) => {
-                    page.actions.append(&action_row(state_rc, option, &state.extension_status, ""));
-                    actions_shown.push(Entry::Action(option.clone()));
-                }
-                Listed::Gesture(gesture) => {
-                    add_gesture_row(state_rc, &page.actions, &mut actions_shown, &gesture, select_name);
-                }
-                Listed::Category(category, count) => {
-                    page.actions.append(&category_row(category, count));
-                    actions_shown.push(Entry::Category(category));
-                }
-                Listed::App(app) => {
+                Suggestion::App(app) => {
                     page.actions.append(&app_row(&state, app));
                     actions_shown.push(Entry::AppPage(app.clone()));
                 }
@@ -976,21 +938,6 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
     page.apart.set_visible(!apart_shown.is_empty());
     page.actions.set_visible(!actions_shown.is_empty());
     *page.shown.borrow_mut() = (apart_shown, actions_shown);
-}
-
-/// What a gesture's row is listed by: its keys, for a shortcut of the user's that its row names by
-/// them, or its name.
-fn listed_name(gesture: &Gesture) -> String {
-    match gesture.actions.first() {
-        Some(gestos::config::ActionType::Keypress(keys))
-            if ["Custom Keyboard Shortcut", "Keyboard Shortcut", "Custom Keyboard Action"]
-                .iter()
-                .any(|made| gesture.name.starts_with(made)) =>
-        {
-            keys.clone()
-        }
-        _ => gesture.name.clone(),
-    }
 }
 
 /// A category, with how many gestures there are in it, if any, which opens its page.
