@@ -262,15 +262,23 @@ jobs:
       - name: Add the Rust targets for both kinds of Mac
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-      - name: Cache Cargo dependencies
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            macos/target
-          key: ${{ runner.os }}-macos-cargo-${{ hashFiles('macos/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-macos-cargo-
+      # The Mac keeps what Cargo compiled from one build to the next, in the runner's own folder
+      # for tools, rather than sending it to GitHub's cache and back, which took longer than the
+      # build. Only what Cargo makes is kept: the app, its binaries and what signed it are removed
+      # first, so a build never packages or skips signing because of the one before. Cargo's own
+      # downloads stay in its home folder, which the Mac keeps too. Past 10 GB it starts over.
+      - name: Keep the compiled code between builds
+        run: |
+          kept="$RUNNER_TOOL_CACHE/gestos-macos-target"
+          mkdir -p "$kept"
+          if [ "$(du -sk "$kept" | cut -f1)" -gt 10485760 ]; then
+            echo "The kept build is over 10 GB, so this one starts over."
+            rm -rf "$kept"
+            mkdir -p "$kept"
+          fi
+          rm -rf "$kept/Gestos.app" "$kept/Gestos.app.fingerprint" "$kept/staging.noindex" "$kept"/gestos-*
+          rm -rf macos/target
+          ln -s "$kept" macos/target
 
       # macOS keeps the Accessibility permission with how the app is signed. Signed with the same
       # certificate each time, from the repository's secrets, which make-release-certificate.sh
