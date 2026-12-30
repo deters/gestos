@@ -35,6 +35,8 @@ struct Shown: Decodable, Identifiable, Hashable {
     var optionName: String
     var detail: String
     var variables: Bool
+    /// Whether the user named it, rather than its action.
+    var named = true
     /// The action wheel it opens, which a button in its row changes.
     var wheel: String?
     /// The action template it runs, whose steps a button in its row customizes.
@@ -63,6 +65,19 @@ struct OptionShown: Decodable, Hashable {
     var wheel: String?
     /// For an action template's row, its ID, whose steps a button in it customizes.
     var template: String?
+    /// Whether the command in `detail` is given what's copied or selected.
+    var variables = false
+    /// For an action the user made that has no gesture yet, the action, which a button in its row
+    /// changes or deletes, and what selects its row.
+    var own: OwnAction?
+    var ownRow: String?
+
+    /// What selects its row, for one the user can make.
+    var rowID: String? {
+        ownRow ?? wheel.map(Self.wheelRowID)
+    }
+
+    static func wheelRowID(_ wheel: String) -> String { "wheel \(wheel)" }
 }
 
 /// A row: a gesture, which is its action with its drawing at the end, or an action without one
@@ -78,7 +93,7 @@ struct PageRow: Decodable {
     /// Whether a button beside it opens its action's settings.
     var hasSettings: Bool {
         gesture.map { $0.wheel != nil || $0.template != nil || $0.ownShortcut } ?? false
-            || option.map { $0.wheel != nil || $0.template != nil } ?? false
+            || option.map { $0.wheel != nil || $0.template != nil || $0.own != nil } ?? false
     }
 }
 
@@ -99,6 +114,31 @@ struct PageContent: Decodable {
     var noMatch: String?
     /// On an app's page, whether the shortcuts in its menus were ever read.
     var menusRead: Bool?
+}
+
+/// A shortcut, command or advanced action the user made, which is offered as an action until it has
+/// a gesture.
+struct OwnAction: Codable, Hashable {
+    var action: String
+    var name: String?
+    var apps: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case action = "do", name, apps
+    }
+}
+
+/// A change to the user's actions, as Rust takes it: a new one, one changed, or without a new one,
+/// one deleted.
+struct OwnChange: Encodable {
+    var old: OwnAction?
+    var new: Draft?
+}
+
+/// Where a change to the user's actions shows: what selects its row, and its category.
+struct OwnSaved: Decodable {
+    var row: String
+    var category: String?
 }
 
 struct SavedAt: Decodable {
@@ -333,8 +373,8 @@ final class GesturesWindowModel: ObservableObject {
         revision += 1
     }
 
-    /// Starts making a gesture from an action, as Linux does: a custom shortcut's keys first, then
-    /// the drawing, then the editor.
+    /// Starts making a gesture from an action, by drawing it. A custom shortcut, a command or an
+    /// advanced action is only made at first, and its own row then sets its gesture.
     func create(from option: OptionShown) {
         var draft = Draft.new(option: option, query: onGesturesPage ? search : "")
         // "Other Folder" opens the folder chosen first.
@@ -344,29 +384,26 @@ final class GesturesWindowModel: ObservableObject {
             flow = drawOrOpen(draft)
             return
         }
-        // One of an app's shortcuts has its keys already.
-        flow = option.key == "keypress" && option.detail == nil ? .shortcut(draft) : drawOrOpen(draft)
+        // One of an app's shortcuts, or an action already made, has its keys, command or steps.
+        if option.detail == nil, option.key == "keypress" || draft.usesEditor {
+            flow = .ownEditor(draft, nil)
+        } else {
+            flow = drawOrOpen(draft)
+        }
     }
 
     /// Draws the new gesture, unless its action already has one in the same apps, as an action has
     /// one gesture: that one opens instead, as on Linux.
     func drawOrOpen(_ draft: Draft) -> Flow {
         if case .success(let existing?) = call(gestos_existing_gesture, draft, as: Shown?.self) {
-            let draft = Draft.existing(existing)
-            return draft.usesEditor ? .editor(draft) : .redraw(draft)
+            return editing(existing)
         }
         return .draw(draft)
     }
 
-    /// A new gesture's drawing is set: it's saved at once, unless it's "Run Command in Shell" or
-    /// "Advanced Action" and still has its command or steps to fill in. Then the editor opens, as
-    /// it does on Linux. One very like another gesture is saved too, as "Draw Gesture" said so
-    /// before it was set.
+    /// A new gesture's drawing is set: it's saved at once. One very like another gesture is saved
+    /// too, as "Draw Gesture" said so before it was set.
     func drawn(_ draft: Draft) {
-        guard !draft.usesEditor || draft.info?.missing == nil else {
-            flow = .editor(draft)
-            return
-        }
         switch call(gestos_save_gesture, draft, as: SavedAt.self) {
         case .success(let at):
             saved(at, madeOnMainPage: draft.madeOnMainPage)
@@ -383,16 +420,43 @@ final class GesturesWindowModel: ObservableObject {
     /// Opens "Run Command in Shell" and "Advanced Action" in the editor. Any other gesture only
     /// has its drawing, so "Draw Gesture" opens, with it, to draw a new one or delete it.
     func edit(_ gesture: Shown) {
-        let draft = Draft.existing(gesture)
-        flow = draft.usesEditor ? .editor(draft) : .redraw(draft)
+        flow = editing(gesture)
     }
 
-    /// Records other keys for a shortcut of the user's. Its gesture stays, and so does a name the
-    /// user gave it. One named after its keys, which its row then shows, is named after the new ones.
+    private func editing(_ gesture: Shown) -> Flow {
+        var draft = Draft.existing(gesture)
+        guard draft.usesEditor else { return .redraw(draft) }
+        // One named after its command or steps has no name to change, and is named after new ones.
+        if !gesture.named { draft.name = "" }
+        return .editor(draft)
+    }
+
+    /// Changes the name or the keys of a shortcut of the user's. Its gesture stays. One named after
+    /// its keys, which its row then shows, has no name to change, and is named after the new ones.
     func changeShortcut(_ gesture: Shown) {
         var draft = Draft.existing(gesture)
         if gesture.keys != nil { draft.name = "" }
-        flow = .changeShortcut(draft)
+        flow = .ownEditor(draft, nil)
+    }
+
+    /// Adds, changes or deletes an action of the user's that has no gesture, and shows its row
+    /// selected, on its category's page. What went wrong, if anything did.
+    func changeOwn(_ change: OwnChange) -> String? {
+        switch call(gestos_change_own, change, as: OwnSaved.self) {
+        case .success(let saved):
+            flow = nil
+            if change.new?.madeOnMainPage == true { search = "" }
+            // One for an app is made and changed on the app's page.
+            if let category = saved.category, change.new?.apps.isEmpty == true, selection != .category(category) {
+                open(category: category)
+            }
+            pageSearch = ""
+            selected = saved.row
+            changed()
+            return nil
+        case .failure(let problem):
+            return problem
+        }
     }
 
     /// Makes a wheel, and opens it to choose its actions.
@@ -466,13 +530,13 @@ final class GesturesWindowModel: ObservableObject {
 
 /// What's open over the window while a gesture is made or changed.
 enum Flow: Identifiable {
-    case shortcut(Draft)
     case draw(Draft)
     /// A gesture with only its drawing, drawn again.
     case redraw(Draft)
     case editor(Draft)
-    /// Other keys for a shortcut that has its gesture already.
-    case changeShortcut(Draft)
+    /// A shortcut, command or advanced action of the user's, without its drawing: a new one, one
+    /// already made, or a shortcut that has a gesture, which the draft then is.
+    case ownEditor(Draft, OwnAction?)
     /// An action wheel, by its ID, and whether it was just made.
     case wheel(String, isNew: Bool)
     /// The steps of an action template, by its ID.
@@ -480,11 +544,10 @@ enum Flow: Identifiable {
 
     var id: String {
         switch self {
-        case .shortcut: return "shortcut"
         case .draw: return "draw"
         case .redraw: return "redraw"
         case .editor: return "editor"
-        case .changeShortcut: return "changeShortcut"
+        case .ownEditor: return "ownEditor"
         case .wheel: return "wheel"
         case .template: return "template"
         }
@@ -736,15 +799,6 @@ struct FlowSheet: View {
 
     var body: some View {
         switch flow {
-        case .shortcut(let draft):
-            ShortcutSheet(title: draft.title, keys: "", notice: { shortcutInUse($0, by: nil) }) { keys in
-                var draft = draft
-                draft.detail = keys
-                // One with another's keys is still one of its own, as its window said.
-                model.flow = .draw(draft)
-            } cancel: {
-                model.flow = nil
-            }
         case .draw(let draft):
             DrawSheet(name: draft.title, apps: draft.apps) { drawing in
                 var draft = draft
@@ -769,14 +823,8 @@ struct FlowSheet: View {
             }
         case .editor(let draft):
             GestureEditor(draft: draft)
-        case .changeShortcut(let draft):
-            ShortcutSheet(title: draft.title, keys: draft.detail, notice: { shortcutInUse($0, by: draft.id) }) { keys in
-                var draft = draft
-                draft.detail = keys
-                model.redrawn(draft)
-            } cancel: {
-                model.flow = nil
-            }
+        case .ownEditor(let draft, let own):
+            GestureEditor(draft: draft, withoutGesture: true, own: own)
         case .wheel(let id, let isNew):
             WheelSheet(id: id, isNew: isNew)
         case .template(let id):
@@ -893,7 +941,9 @@ struct PageView: View {
                                         GestureRow(gesture: gesture, inside: row.inside, selected: model.selected == gesture.name)
                                             .id(gesture.name)
                                     } else if let option = row.option {
-                                        OptionRow(option: option, apart: section.apart) { open(option) }
+                                        let selected = option.rowID != nil && option.rowID == model.selected
+                                        OptionRow(option: option, apart: section.apart, selected: selected) { open(option) }
+                                            .id(option.rowID)
                                     } else if row.readsMenus, case .app(let app) = route {
                                         MenusRow(app: app, name: content.title ?? "", read: content.menusRead == true)
                                     }
@@ -1219,6 +1269,7 @@ struct GestureRow: View {
 struct OptionRow: View {
     let option: OptionShown
     let apart: Bool
+    let selected: Bool
     let open: () -> Void
 
     private var title: String {
@@ -1236,11 +1287,21 @@ struct OptionRow: View {
                     .padding(.trailing, 10)
             }
         }
-        .settingsBeside(option.wheel != nil ? "Edit Wheel" : "Customize Action", action: settings)
+        .background(selected ? Color.accentColor.opacity(0.12) : .clear)
+        .settingsBeside(settingsLabel, action: settings)
+    }
+
+    private var settingsLabel: String {
+        if option.wheel != nil { return "Edit Wheel" }
+        if option.template != nil { return "Customize Action" }
+        return option.key == "keypress" ? "Change Shortcut" : "Edit Action"
     }
 
     private var settings: (() -> Void)? {
         let flow = option.wheel.map { Flow.wheel($0, isNew: false) } ?? option.template.map { Flow.template($0) }
+            ?? option.own.map { own in
+                Flow.ownEditor(Draft.new(option: option, query: ""), own)
+            }
         return flow.map { flow in { GesturesWindowModel.shared.flow = flow } }
     }
 

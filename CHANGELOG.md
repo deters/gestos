@@ -12,8 +12,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - New action "Open Action Wheel": a gesture opens a wheel of up to eight actions around the pointer. Move the pointer toward an action and click the gesture button to run it.
 - New page "Open Action Wheel", with seven wheels that come with Gestos, such as "Window Wheel" and "Media Wheel". "New Wheel" makes a wheel of your own, and the button with sliders changes a wheel. A slot that you change keeps your action when a new version of Gestos changes that wheel.
-- New section "Action Wheels" in Settings. With "Selection Mode" set to "Swipe", an action runs when the pointer moves past the edge of the wheel. The edge has a different color where an action opens another wheel. "Swipe Timeout" sets how long the wheel then stays open.
-- A custom keyboard shortcut now has a button with sliders that changes its keys. The gesture does not change.
+- New section "Action Wheels" in Settings. With "Selection Mode" set to "Swipe", an action runs when the pointer moves past the edge of the wheel. The edge has a different color where an action opens another wheel. "Swipe Timeout" sets how long the wheel then stays open. On macOS, the time starts again each time the pointer moves.
+- A custom keyboard shortcut now has a button with sliders that changes its keys. On macOS, it also changes its name. The gesture does not change.
 - Each action's row now ends with a pencil that sets or edits its gesture, as clicking the row does. A row that makes something new, such as "New Wheel", ends with a plus instead. Where the action has settings of its own, such as an action wheel, the button with sliders beside the row opens them.
 - An action that runs a script, such as "Translate", now has a button with sliders that changes its steps for every gesture that uses it. "Restore Default" brings back the steps that Gestos has. (macOS)
 - Experimental: hold a key and move the mouse to change the volume or the screen brightness. The pointer does not move while you hold the key. To turn it on, add "key_slider: volume" or "key_slider: brightness" to gestos.yaml. The key is Caps Lock on Linux and Fn on macOS. To use other keys, add "key_slider_key", such as "key_slider_key: ctrl+alt".
@@ -21,7 +21,9 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- "Run Command in Shell" can now have a name. (macOS)
 - In the window that sets a gesture, "Delete Gesture" is now "Clear", with the icon that GNOME uses to clear a shortcut. It still deletes the gesture, which you can undo.
+- "Custom Keyboard Shortcut", "Run Command in Shell" and "Advanced Action" no longer ask for a drawing. They add the new action to the list, and you can set its gesture there. (macOS)
 - "Set Shortcut" now says when another gesture or a standard shortcut already uses the keys. You can still use them.
 - A new installation now starts with no gestures. Before, Gestos made nine gestures the first time it started on a Mac. On Linux, Gestos could copy gestures from a file that an older version left in a system folder. Gestures that you already have do not change.
 

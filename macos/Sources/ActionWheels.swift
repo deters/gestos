@@ -66,6 +66,7 @@ private final class WheelView: NSView {
     var center: CGPoint
     var picked: Int?
     var clicked: (Int?) -> Void
+    var moved: () -> Void = {}
     /// Whether the pointer has been in the middle since it last went out past the edge. Near the
     /// screen's edge the wheel can open away from the pointer, which isn't choosing anything.
     private var fromMiddle = false
@@ -120,6 +121,7 @@ private final class WheelView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        moved()
         follow(convert(event.locationInWindow, from: nil))
     }
 
@@ -245,6 +247,8 @@ enum WheelPanel {
     private static var panel: WheelWindow?
     private static var monitors: [Any] = []
     private static var timeout: DispatchWorkItem?
+    /// When the pointer last moved, or else when the wheel opened.
+    private static var lastMove = DispatchTime.now()
 
     static func show(_ json: String) {
         guard let data = json.data(using: .utf8), let wheel = try? JSONDecoder().decode(WheelToShow.self, from: data),
@@ -292,9 +296,13 @@ enum WheelPanel {
             view.follow(CGPoint(x: at.x - frame.minX, y: frame.maxY - at.y))
         }
         followPointer()
+        lastMove = .now()
+        view.moved = { lastMove = .now() }
         // Moved fast, the pointer can go on to another screen, which the wheel doesn't cover.
-        if wheel.swipe,
-           let moves = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { _ in followPointer() }) {
+        if let moves = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { _ in
+            lastMove = .now()
+            if wheel.swipe { followPointer() }
+        }) {
             monitors.append(moves)
         }
 
@@ -310,12 +318,22 @@ enum WheelPanel {
         }) {
             monitors.append(keys)
         }
-        // Not once an action is about to run.
-        let cancel = DispatchWorkItem { [weak view] in
-            if view?.lit == nil { finish(nil) }
+        closeOnceStill(view, after: .milliseconds(wheel.closeAfterMs))
+    }
+
+    /// Closes the wheel once the pointer hasn't moved for this long, though not once an action is
+    /// about to run.
+    private static func closeOnceStill(_ view: WheelView, after still: DispatchTimeInterval) {
+        let check = DispatchWorkItem { [weak view] in
+            guard let view, view.lit == nil else { return }
+            if lastMove + still > .now() {
+                closeOnceStill(view, after: still)
+            } else {
+                finish(nil)
+            }
         }
-        timeout = cancel
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(wheel.closeAfterMs), execute: cancel)
+        timeout = check
+        DispatchQueue.main.asyncAfter(deadline: lastMove + still, execute: check)
     }
 
     private static func close() {
@@ -355,7 +373,6 @@ struct WheelPage: Decodable, Identifiable, Hashable {
     var slots: [WheelPageSlot]
     /// Its name where it isn't clear that it's a wheel.
     var title: String
-    var opener: OptionShown
 }
 
 private struct WheelsContent: Decodable {
@@ -486,12 +503,15 @@ struct WheelSheet: View {
             model.flow = nil
             return
         }
-        if wheel.slots.contains(where: { $0.action != nil }) {
-            model.flow = model.drawOrOpen(Draft.new(option: wheel.opener, query: ""))
+        // Its row, which sets its gesture, is selected. One left as it was made isn't kept.
+        if wheel.name == firstName, wheel.slots.allSatisfy({ $0.action == nil }) {
+            apply(WheelChange(kind: "remove", wheel: id))
         } else {
-            if wheel.name == firstName { apply(WheelChange(kind: "remove", wheel: id)) }
-            model.flow = nil
+            model.pageSearch = ""
+            model.selected = OptionShown.wheelRowID(id)
+            model.changed()
         }
+        model.flow = nil
     }
 }
 

@@ -26,6 +26,12 @@ struct Draft: Encodable, Equatable {
     static func new(option: OptionShown, query: String) -> Draft {
         var draft = Draft(option: option.key, detail: option.detail ?? "", apps: option.apps,
                           madeOnMainPage: GesturesWindowModel.shared.onGesturesPage)
+        // An action the user made has its own name, if any, whatever is searched.
+        if let own = option.own {
+            draft.name = own.name ?? ""
+            draft.variables = option.variables
+            return draft
+        }
         // An advanced action or a custom shortcut made from a search is named after it.
         let info = draft.info
         if info?.ownName == true, let name = nameFromSearch(query, actionName: info?.name ?? "") {
@@ -65,6 +71,8 @@ struct OptionInfo: Decodable, Equatable {
     var customizable: Bool
     var worksHere: Bool
     var missing: String?
+    /// What the action itself still needs, whatever its drawing.
+    var missingInAction: String?
 }
 
 /// A name from a search, with its first letter capitalized, unless the search was for the action
@@ -90,15 +98,24 @@ struct Similar: Encodable {
 
 struct GestureEditor: View {
     @State var draft: Draft
+    /// Whether it only makes or changes the action, whose gesture is set from its row.
+    var withoutGesture = false
+    /// The action changed then, unless it's new.
+    var own: OwnAction?
     @ObservedObject private var model = GesturesWindowModel.shared
     @State private var info: OptionInfo?
     @State private var similar: String?
     @State private var redrawing = false
     @State private var editingCommand = false
+    @State private var recordingKeys = false
     @State private var problem: String?
 
     private var title: String {
         info?.name ?? ""
+    }
+
+    private var missing: String? {
+        withoutGesture ? info?.missingInAction : info?.missing
     }
 
     var body: some View {
@@ -114,7 +131,7 @@ struct GestureEditor: View {
                 Clamped {
                     VStack(alignment: .leading, spacing: 12) {
                         details
-                        trigger
+                        if !withoutGesture { trigger }
                         if info?.worksHere == false {
                             Text("This action doesn't work on macOS.")
                                 .foregroundStyle(.secondary)
@@ -129,11 +146,18 @@ struct GestureEditor: View {
                                 .frame(maxWidth: .infinity)
                                 .help("Make it an advanced action, to do more once the app is open")
                         }
-                        if let id = draft.id {
+                        if let id = draft.id, !withoutGesture {
                             // Last, with room above it, as GNOME's apps place destructive buttons.
                             Button("Delete Gesture", role: .destructive) {
                                 model.flow = nil
                                 model.delete(id)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 18)
+                        }
+                        if let own {
+                            Button(info?.detail == "keys" ? "Delete Shortcut" : "Delete Action", role: .destructive) {
+                                problem = model.changeOwn(OwnChange(old: own))
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.top, 18)
@@ -151,13 +175,13 @@ struct GestureEditor: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Save", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(info?.missing != nil)
-                    .help(info?.missing ?? "")
+                    .disabled(missing != nil)
+                    .help(missing ?? "")
             }
             .padding()
         }
         .frame(width: 640)
-        .frame(minHeight: 480, idealHeight: 640)
+        .frame(minHeight: withoutGesture ? 320 : 480, idealHeight: withoutGesture ? 400 : 640)
         .onAppear(perform: refresh)
         .onChange(of: draft) { _, _ in refresh() }
         .sheet(isPresented: $redrawing) {
@@ -167,6 +191,16 @@ struct GestureEditor: View {
                 redrawing = false
             } cancel: {
                 redrawing = false
+            }
+        }
+        .sheet(isPresented: $recordingKeys) {
+            ShortcutSheet(title: draft.name, keys: draft.detail, notice: { keys in
+                keys == draft.detail ? nil : shortcutInUse(keys, by: draft.id)
+            }) { keys in
+                draft.detail = keys
+                recordingKeys = false
+            } cancel: {
+                recordingKeys = false
             }
         }
         .sheet(isPresented: $editingCommand) {
@@ -204,6 +238,14 @@ struct GestureEditor: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Button("Edit Command…") { editingCommand = true }
+                    }
+                }
+            case "keys":
+                Boxed {
+                    SettingsRow(title: "Shortcut") {
+                        Text(draft.detail.isEmpty ? "None" : shortcutLabel(draft.detail))
+                            .foregroundStyle(draft.detail.isEmpty ? .tertiary : .secondary)
+                        Button("Set Shortcut…") { recordingKeys = true }
                     }
                 }
             case "steps":
@@ -257,6 +299,10 @@ struct GestureEditor: View {
     }
 
     private func save() {
+        if withoutGesture, draft.id == nil {
+            problem = model.changeOwn(OwnChange(old: own, new: draft))
+            return
+        }
         switch call(gestos_save_gesture, draft, as: SavedAt.self) {
         case .success(let at):
             model.saved(at, madeOnMainPage: draft.madeOnMainPage && draft.id == nil)

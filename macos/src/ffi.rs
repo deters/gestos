@@ -258,6 +258,12 @@ pub extern "C" fn gestos_shortcut_in_use(json: *const c_char) -> *mut c_char {
     answer(read::<crate::editing::Recorded>(json).and_then(|recorded| crate::editing::shortcut_in_use(&recorded)))
 }
 
+/// Adds, changes or deletes one of the user's own actions, given as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_change_own(json: *const c_char) -> *mut c_char {
+    answer(read::<crate::editing::OwnChange>(json).and_then(crate::editing::change_own))
+}
+
 /// What the editor shows for the gesture as it's being edited.
 #[no_mangle]
 pub extern "C" fn gestos_option_info(json: *const c_char) -> *mut c_char {
