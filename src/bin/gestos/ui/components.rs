@@ -658,25 +658,6 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, s
 
     // 3. What triggers it, as an action's shortcut would show.
     append_trigger(&main_hbox, gesture);
-    // Beside the drawing, as GNOME's shortcuts have beside their keys: a button that clears it,
-    // which deletes the gesture, as its menu does.
-    if gesture.points.len() > 1 {
-        let clear = gtk::Button::from_icon_name("edit-clear-symbolic");
-        clear.add_css_class("flat");
-        clear.add_css_class("circular");
-        clear.set_valign(gtk::Align::Center);
-        clear.set_tooltip_text(Some("Clear Gesture"));
-        clear.update_property(&[gtk::accessible::Property::Label("Clear Gesture")]);
-        let state_clear = Rc::downgrade(state_rc);
-        let id = gesture.id.clone();
-        clear.connect_clicked(move |_| {
-            let Some(state_rc) = state_clear.upgrade() else { return };
-            let id = id.clone();
-            // Once the click is over, as deleting makes the list again, with this row.
-            glib::idle_add_local_once(move || crate::ui::editor::delete_gesture(&state_rc, &id));
-        });
-        main_hbox.append(&clear);
-    }
 
     // 4. A pencil that edits the gesture, as the row itself does. A row whose action has settings
     // of its own ends with a second button, set apart by a line, that opens them. The others keep

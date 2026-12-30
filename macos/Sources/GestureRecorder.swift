@@ -106,10 +106,14 @@ struct DrawSheet: View {
             }
             HStack {
                 if let delete {
-                    Button("Delete Gesture", role: .destructive) {
+                    // "Clear", with the icon of a key that clears, as GNOME's shortcuts have.
+                    Button(role: .destructive) {
                         stop()
                         delete()
+                    } label: {
+                        Label("Clear", systemImage: "delete.left")
                     }
+                    .help("Clear the gesture, which deletes it")
                 }
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)

@@ -609,7 +609,14 @@ pub fn open_gesture_recorder_with(
 
     // It doesn't ask first, as a toast offers to undo it, as in the editor.
     if let Some(on_delete) = options.on_delete {
-        let delete_btn = gtk::Button::with_mnemonic("_Delete Gesture");
+        // "Clear", with the icon GNOME's shortcuts clear their keys with.
+        let delete_btn = gtk::Button::new();
+        let label = adw::ButtonContent::new();
+        label.set_icon_name("edit-clear-symbolic");
+        label.set_label("_Clear");
+        label.set_use_underline(true);
+        delete_btn.set_child(Some(&label));
+        delete_btn.set_tooltip_text(Some("Clear the gesture, which deletes it"));
         delete_btn.add_css_class("destructive-action");
         delete_btn.set_halign(gtk::Align::Center);
         delete_btn.set_margin_top(6);

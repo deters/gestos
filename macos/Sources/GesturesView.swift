@@ -1123,13 +1123,6 @@ struct GestureRow: View {
     var body: some View {
         HStack(spacing: 0) {
             row
-            // Beside the drawing, as GNOME's shortcuts have beside their keys: a button that clears
-            // it, which deletes the gesture, as its menu does.
-            if gesture.points.count > 1 {
-                RowIconButton(symbol: "xmark.circle.fill", label: "Clear Gesture") { model.delete(gesture.id) }
-                    .foregroundStyle(.secondary)
-                    .padding(.trailing, 4)
-            }
             if let wheel = gesture.wheel {
                 RowEditButtons(edit: edit, settingsLabel: "Edit Wheel") { model.flow = .wheel(wheel, isNew: false) }
             } else if gesture.ownShortcut {
