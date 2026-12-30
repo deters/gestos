@@ -277,6 +277,46 @@ pub fn from_text(text: &str) -> Result<ActionTemplate, String> {
     parse(text)
 }
 
+/// The template with this ID that comes with Gestos, whatever the user has in its place, and its
+/// text.
+pub fn installed(id: &str) -> Option<(ActionTemplate, String)> {
+    read_dirs(&template_dirs()).into_iter().find(|(template, _)| template.id == id)
+}
+
+/// A template's text with other steps, and all else as it was, to keep as the user's own. What's
+/// copied or selected is always given to a template's commands and texts, so whether these steps
+/// ask for it isn't kept.
+pub fn with_steps(text: &str, steps: &[KeyStep]) -> Result<String, String> {
+    use serde_yaml::{Mapping, Value};
+    parse(text)?;
+    let mut file: Mapping = serde_yaml::from_str(text).map_err(|e| e.to_string())?;
+    let steps = steps
+        .iter()
+        .map(|step| {
+            let (kind, value): (&str, Value) = match step {
+                KeyStep::Copy(CopyKind::Files) => ("copy", "files".into()),
+                KeyStep::Copy(CopyKind::Text) => ("copy", "text".into()),
+                KeyStep::Run(command) => ("run", command.text.trim().into()),
+                KeyStep::Press(keys) => ("press", keys.as_str().into()),
+                KeyStep::Type(typed) => ("type", typed.text.as_str().into()),
+                KeyStep::Wait(millis) => ("wait", (*millis).into()),
+                KeyStep::Open(app) => ("open", app.as_str().into()),
+                KeyStep::Show(seconds) => ("show", (*seconds).into()),
+                KeyStep::AppleScript(script) => ("applescript", script.trim().into()),
+            };
+            Value::Mapping(Mapping::from_iter([(kind.into(), value)]))
+        })
+        .collect();
+    file.insert("steps".into(), Value::Sequence(steps));
+    let text = serde_yaml::to_string(&file).map_err(|e| e.to_string())?;
+    if text.len() as u64 > MAX_SIZE {
+        return Err(format!("It's larger than {} KB", MAX_SIZE / 1024));
+    }
+    // Never kept unless it can be read again.
+    parse(&text)?;
+    Ok(text)
+}
+
 /// The templates offered, the user's in place of those with the same ID that come with Gestos.
 fn load_from(own: &[String], dirs: &[PathBuf]) -> Vec<ActionTemplate> {
     list_from(own, dirs).into_iter().map(|listed| listed.template).collect()
@@ -498,6 +538,25 @@ steps:
                 KeyStep::Show(MAX_SHOW_SECONDS),
             ]
         );
+    }
+
+    #[test]
+    fn other_steps_keep_the_rest_of_a_template() {
+        let script = "#!/bin/sh\n# A: \"b\" 'c' \\d\n\n\tif [ -z \"$1\" ]; then\n    exit 1\nfi";
+        let steps = [
+            KeyStep::Open("org.gnome.TextEditor".into()),
+            KeyStep::Press("Control+N".into()),
+            KeyStep::Type(TypedText::new("no: \n yes {{Clipboard}}\n", true)),
+            KeyStep::Wait(200),
+            KeyStep::Copy(CopyKind::Text),
+            KeyStep::Run(ShellCommand::new(script, true)),
+            KeyStep::AppleScript("tell application \"Finder\"\n    activate\nend tell".into()),
+            KeyStep::Show(5),
+        ];
+        let changed = parse(&with_steps(PDF, &steps).unwrap()).unwrap();
+        assert_eq!(changed.steps, steps);
+        assert_eq!(ActionTemplate { steps: Vec::new(), ..changed }, ActionTemplate { steps: Vec::new(), ..parse(PDF).unwrap() });
+        assert!(with_steps(PDF, &[]).is_err());
     }
 
     #[test]

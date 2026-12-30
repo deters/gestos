@@ -35,8 +35,12 @@ struct Shown: Decodable, Identifiable, Hashable {
     var optionName: String
     var detail: String
     var variables: Bool
+    /// Whether the user named it, rather than its action.
+    var named = true
     /// The action wheel it opens, which a button in its row changes.
     var wheel: String?
+    /// The action template it runs, whose steps a button in its row customizes.
+    var template: String?
     /// Whether it's a shortcut the user recorded, whose keys a button in its row changes.
     var ownShortcut: Bool
 }
@@ -51,12 +55,29 @@ struct OptionShown: Decodable, Hashable {
     var paused: Bool
     var category: String?
     var opensPage: Bool
+    /// Whether it makes something new, so its row ends in a plus instead of a pencil.
+    var createsNew: Bool
     var apps: [String]
     /// For one of an app's shortcuts, its keys, and how its row shows them.
     var detail: String?
     var keys: String?
     /// For an action wheel's row, the wheel, which a button in it changes.
     var wheel: String?
+    /// For an action template's row, its ID, whose steps a button in it customizes.
+    var template: String?
+    /// Whether the command in `detail` is given what's copied or selected.
+    var variables = false
+    /// For an action the user made that has no gesture yet, the action, which a button in its row
+    /// changes or deletes, and what selects its row.
+    var own: OwnAction?
+    var ownRow: String?
+
+    /// What selects its row, for one the user can make.
+    var rowID: String? {
+        ownRow ?? wheel.map(Self.wheelRowID)
+    }
+
+    static func wheelRowID(_ wheel: String) -> String { "wheel \(wheel)" }
 }
 
 /// A row: a gesture, which is its action with its drawing at the end, or an action without one
@@ -68,6 +89,12 @@ struct PageRow: Decodable {
     var option: OptionShown?
     /// The row that reads the app's menus again, on an app's page.
     var readsMenus: Bool
+
+    /// Whether a button beside it opens its action's settings.
+    var hasSettings: Bool {
+        gesture.map { $0.wheel != nil || $0.template != nil || $0.ownShortcut } ?? false
+            || option.map { $0.wheel != nil || $0.template != nil || $0.own != nil } ?? false
+    }
 }
 
 struct PageSection: Decodable {
@@ -87,6 +114,31 @@ struct PageContent: Decodable {
     var noMatch: String?
     /// On an app's page, whether the shortcuts in its menus were ever read.
     var menusRead: Bool?
+}
+
+/// A shortcut, command or advanced action the user made, which is offered as an action until it has
+/// a gesture.
+struct OwnAction: Codable, Hashable {
+    var action: String
+    var name: String?
+    var apps: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case action = "do", name, apps
+    }
+}
+
+/// A change to the user's actions, as Rust takes it: a new one, one changed, or without a new one,
+/// one deleted.
+struct OwnChange: Encodable {
+    var old: OwnAction?
+    var new: Draft?
+}
+
+/// Where a change to the user's actions shows: what selects its row, and its category.
+struct OwnSaved: Decodable {
+    var row: String
+    var category: String?
 }
 
 struct SavedAt: Decodable {
@@ -321,8 +373,8 @@ final class GesturesWindowModel: ObservableObject {
         revision += 1
     }
 
-    /// Starts making a gesture from an action, as Linux does: a custom shortcut's keys first, then
-    /// the drawing, then the editor.
+    /// Starts making a gesture from an action, by drawing it. A custom shortcut, a command or an
+    /// advanced action is only made at first, and its own row then sets its gesture.
     func create(from option: OptionShown) {
         var draft = Draft.new(option: option, query: onGesturesPage ? search : "")
         // "Other Folder" opens the folder chosen first.
@@ -332,29 +384,26 @@ final class GesturesWindowModel: ObservableObject {
             flow = drawOrOpen(draft)
             return
         }
-        // One of an app's shortcuts has its keys already.
-        flow = option.key == "keypress" && option.detail == nil ? .shortcut(draft) : drawOrOpen(draft)
+        // One of an app's shortcuts, or an action already made, has its keys, command or steps.
+        if option.detail == nil, option.key == "keypress" || draft.usesEditor {
+            flow = .ownEditor(draft, nil)
+        } else {
+            flow = drawOrOpen(draft)
+        }
     }
 
     /// Draws the new gesture, unless its action already has one in the same apps, as an action has
     /// one gesture: that one opens instead, as on Linux.
     func drawOrOpen(_ draft: Draft) -> Flow {
         if case .success(let existing?) = call(gestos_existing_gesture, draft, as: Shown?.self) {
-            let draft = Draft.existing(existing)
-            return draft.usesEditor ? .editor(draft) : .redraw(draft)
+            return editing(existing)
         }
         return .draw(draft)
     }
 
-    /// A new gesture's drawing is set: it's saved at once, unless it's "Run Command in Shell" or
-    /// "Advanced Action" and still has its command or steps to fill in. Then the editor opens, as
-    /// it does on Linux. One very like another gesture is saved too, as "Draw Gesture" said so
-    /// before it was set.
+    /// A new gesture's drawing is set: it's saved at once. One very like another gesture is saved
+    /// too, as "Draw Gesture" said so before it was set.
     func drawn(_ draft: Draft) {
-        guard !draft.usesEditor || draft.info?.missing == nil else {
-            flow = .editor(draft)
-            return
-        }
         switch call(gestos_save_gesture, draft, as: SavedAt.self) {
         case .success(let at):
             saved(at, madeOnMainPage: draft.madeOnMainPage)
@@ -371,16 +420,43 @@ final class GesturesWindowModel: ObservableObject {
     /// Opens "Run Command in Shell" and "Advanced Action" in the editor. Any other gesture only
     /// has its drawing, so "Draw Gesture" opens, with it, to draw a new one or delete it.
     func edit(_ gesture: Shown) {
-        let draft = Draft.existing(gesture)
-        flow = draft.usesEditor ? .editor(draft) : .redraw(draft)
+        flow = editing(gesture)
     }
 
-    /// Records other keys for a shortcut of the user's. Its gesture stays, and so does a name the
-    /// user gave it. One named after its keys, which its row then shows, is named after the new ones.
+    private func editing(_ gesture: Shown) -> Flow {
+        var draft = Draft.existing(gesture)
+        guard draft.usesEditor else { return .redraw(draft) }
+        // One named after its command or steps has no name to change, and is named after new ones.
+        if !gesture.named { draft.name = "" }
+        return .editor(draft)
+    }
+
+    /// Changes the name or the keys of a shortcut of the user's. Its gesture stays. One named after
+    /// its keys, which its row then shows, has no name to change, and is named after the new ones.
     func changeShortcut(_ gesture: Shown) {
         var draft = Draft.existing(gesture)
         if gesture.keys != nil { draft.name = "" }
-        flow = .changeShortcut(draft)
+        flow = .ownEditor(draft, nil)
+    }
+
+    /// Adds, changes or deletes an action of the user's that has no gesture, and shows its row
+    /// selected, on its category's page. What went wrong, if anything did.
+    func changeOwn(_ change: OwnChange) -> String? {
+        switch call(gestos_change_own, change, as: OwnSaved.self) {
+        case .success(let saved):
+            flow = nil
+            if change.new?.madeOnMainPage == true { search = "" }
+            // One for an app is made and changed on the app's page.
+            if let category = saved.category, change.new?.apps.isEmpty == true, selection != .category(category) {
+                open(category: category)
+            }
+            pageSearch = ""
+            selected = saved.row
+            changed()
+            return nil
+        case .failure(let problem):
+            return problem
+        }
     }
 
     /// Makes a wheel, and opens it to choose its actions.
@@ -454,24 +530,26 @@ final class GesturesWindowModel: ObservableObject {
 
 /// What's open over the window while a gesture is made or changed.
 enum Flow: Identifiable {
-    case shortcut(Draft)
     case draw(Draft)
     /// A gesture with only its drawing, drawn again.
     case redraw(Draft)
     case editor(Draft)
-    /// Other keys for a shortcut that has its gesture already.
-    case changeShortcut(Draft)
+    /// A shortcut, command or advanced action of the user's, without its drawing: a new one, one
+    /// already made, or a shortcut that has a gesture, which the draft then is.
+    case ownEditor(Draft, OwnAction?)
     /// An action wheel, by its ID, and whether it was just made.
     case wheel(String, isNew: Bool)
+    /// The steps of an action template, by its ID.
+    case template(String)
 
     var id: String {
         switch self {
-        case .shortcut: return "shortcut"
         case .draw: return "draw"
         case .redraw: return "redraw"
         case .editor: return "editor"
-        case .changeShortcut: return "changeShortcut"
+        case .ownEditor: return "ownEditor"
         case .wheel: return "wheel"
+        case .template: return "template"
         }
     }
 }
@@ -721,15 +799,6 @@ struct FlowSheet: View {
 
     var body: some View {
         switch flow {
-        case .shortcut(let draft):
-            ShortcutSheet(title: draft.title, keys: "", notice: { shortcutInUse($0, by: nil) }) { keys in
-                var draft = draft
-                draft.detail = keys
-                // One with another's keys is still one of its own, as its window said.
-                model.flow = .draw(draft)
-            } cancel: {
-                model.flow = nil
-            }
         case .draw(let draft):
             DrawSheet(name: draft.title, apps: draft.apps) { drawing in
                 var draft = draft
@@ -754,16 +823,12 @@ struct FlowSheet: View {
             }
         case .editor(let draft):
             GestureEditor(draft: draft)
-        case .changeShortcut(let draft):
-            ShortcutSheet(title: draft.title, keys: draft.detail, notice: { shortcutInUse($0, by: draft.id) }) { keys in
-                var draft = draft
-                draft.detail = keys
-                model.redrawn(draft)
-            } cancel: {
-                model.flow = nil
-            }
+        case .ownEditor(let draft, let own):
+            GestureEditor(draft: draft, withoutGesture: true, own: own)
         case .wheel(let id, let isNew):
             WheelSheet(id: id, isNew: isNew)
+        case .template(let id):
+            TemplateSheet(id: id)
         }
     }
 }
@@ -856,7 +921,7 @@ struct PageView: View {
             ScrollView {
                 // Laid out as the Linux app's pages: one column in the middle, with a heading over
                 // each list.
-                Clamped {
+                Clamped(margin: 48) {
                     VStack(alignment: .leading, spacing: 0) {
                         if let content {
                             // The sidebar and the title name a category, so only an app's page has a
@@ -876,11 +941,16 @@ struct PageView: View {
                                         GestureRow(gesture: gesture, inside: row.inside, selected: model.selected == gesture.name)
                                             .id(gesture.name)
                                     } else if let option = row.option {
-                                        OptionRow(option: option, apart: section.apart) { open(option) }
+                                        let selected = option.rowID != nil && option.rowID == model.selected
+                                        OptionRow(option: option, apart: section.apart, selected: selected) { open(option) }
+                                            .id(option.rowID)
                                     } else if row.readsMenus, case .app(let app) = route {
                                         MenusRow(app: app, name: content.title ?? "", read: content.menusRead == true)
                                     }
                                 }
+                                // A box with settings beside a row is narrower, so the button ends
+                                // where the other boxes do.
+                                .padding(.trailing, section.rows.contains(where: \.hasSettings) ? RowIconButton.besideWidth : 0)
                                 .padding(.bottom, section.apart ? 16 : 24)
                             }
                         }
@@ -1057,6 +1127,10 @@ struct PageHeading: View {
 
 /// A small button in a row, with a symbol and no border.
 struct RowIconButton: View {
+    static let size: CGFloat = 28
+    /// The room one takes beside a box, with the space between them.
+    static let besideWidth = size + 8
+
     let symbol: String
     let label: String
     let action: () -> Void
@@ -1064,7 +1138,7 @@ struct RowIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .frame(width: 28, height: 28)
+                .frame(width: Self.size, height: Self.size)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -1073,40 +1147,16 @@ struct RowIconButton: View {
     }
 }
 
-/// The end of a row whose action has settings of its own: a line that sets it apart, then a button
-/// that opens them.
-struct RowSettingsButton: View {
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Divider()
-                .frame(height: 24)
-            RowIconButton(symbol: "slider.horizontal.3", label: label, action: action)
-        }
-    }
-}
-
-/// The end of a gesture's row: a pencil that edits the gesture, as the row itself does, then the
-/// action's settings where it has some. Rows without keep that room empty, so the pencils line up.
-struct RowEditButtons: View {
-    let edit: () -> Void
-    var settingsLabel: String = ""
-    var settings: (() -> Void)? = nil
-
-    var body: some View {
-        HStack(spacing: 6) {
-            RowIconButton(symbol: "pencil", label: "Edit Gesture", action: edit)
-            if let settings {
-                RowSettingsButton(label: settingsLabel, action: settings)
-            } else {
-                RowSettingsButton(label: "", action: {})
-                    .hidden()
-                    .accessibilityHidden(true)
+extension View {
+    /// Puts the button that opens the settings of a row's action beside the row, out of its box,
+    /// which leaves it the room.
+    func settingsBeside(_ label: String, action: (() -> Void)?) -> some View {
+        overlay(alignment: .trailing) {
+            if let action {
+                RowIconButton(symbol: "slider.horizontal.3", label: label, action: action)
+                    .offset(x: RowIconButton.besideWidth)
             }
         }
-        .padding(.trailing, 10)
     }
 }
 
@@ -1123,15 +1173,12 @@ struct GestureRow: View {
     var body: some View {
         HStack(spacing: 0) {
             row
-            if let wheel = gesture.wheel {
-                RowEditButtons(edit: edit, settingsLabel: "Edit Wheel") { model.flow = .wheel(wheel, isNew: false) }
-            } else if gesture.ownShortcut {
-                RowEditButtons(edit: edit, settingsLabel: "Change Shortcut") { model.changeShortcut(gesture) }
-            } else {
-                RowEditButtons(edit: edit)
-            }
+            // Edits the gesture, as the row itself does.
+            RowIconButton(symbol: "pencil", label: "Edit Gesture", action: edit)
+                .padding(.trailing, 10)
         }
         .background(selected ? Color.accentColor.opacity(0.12) : .clear)
+        .settingsBeside(settingsLabel, action: settings)
         .contextMenu {
             Button("Delete Gesture", role: .destructive) { model.delete(gesture.id) }
         }
@@ -1140,6 +1187,22 @@ struct GestureRow: View {
     private func edit() {
         model.selected = nil
         model.edit(gesture)
+    }
+
+    private var settingsLabel: String {
+        gesture.wheel != nil ? "Edit Wheel" : gesture.template != nil ? "Customize Action" : "Change Shortcut"
+    }
+
+    /// Opens the settings of its action, where it has some: an action wheel's, an action
+    /// template's steps, or a custom shortcut's keys.
+    private var settings: (() -> Void)? {
+        if let wheel = gesture.wheel {
+            return { model.flow = .wheel(wheel, isNew: false) }
+        }
+        if let template = gesture.template {
+            return { model.flow = .template(template) }
+        }
+        return gesture.ownShortcut ? { model.changeShortcut(gesture) } : nil
     }
 
     private var row: some View {
@@ -1183,11 +1246,13 @@ struct GestureRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                // Wide enough for any drawing as tall as the row, and close to the pencil after it.
                 GestureShape(points: gesture.points, inRow: true)
-                    .frame(width: 80)
+                    .frame(width: 48)
                     .padding(.vertical, 4)
             }
-            .padding(.horizontal, 16)
+            .padding(.leading, 16)
+            .padding(.trailing, 8)
             .frame(maxHeight: 44)
             .contentShape(Rectangle())
         }
@@ -1198,11 +1263,13 @@ struct GestureRow: View {
 }
 
 /// An action without a gesture, a category or an app, as the Linux app's rows: its icon and name.
-/// An action ends in an ellipsis, as it opens the editor, which asks for the gesture first. A
+/// An action ends in an ellipsis, as it opens the editor, which asks for the gesture first, and in
+/// a pencil, or a plus where it makes something new. A
 /// category or an app opens a page, so it ends in a chevron, after how many gestures it has.
 struct OptionRow: View {
     let option: OptionShown
     let apart: Bool
+    let selected: Bool
     let open: () -> Void
 
     private var title: String {
@@ -1212,11 +1279,30 @@ struct OptionRow: View {
     var body: some View {
         HStack(spacing: 0) {
             row
-            if let wheel = option.wheel {
-                RowSettingsButton(label: "Edit Wheel") { GesturesWindowModel.shared.flow = .wheel(wheel, isNew: false) }
+            // Does what the row does, as in the gestures' rows. Rows that open a page have a
+            // chevron instead.
+            if !option.opensPage {
+                RowIconButton(symbol: option.createsNew ? "plus" : "pencil",
+                              label: option.createsNew ? "Create New" : "Set Gesture", action: open)
                     .padding(.trailing, 10)
             }
         }
+        .background(selected ? Color.accentColor.opacity(0.12) : .clear)
+        .settingsBeside(settingsLabel, action: settings)
+    }
+
+    private var settingsLabel: String {
+        if option.wheel != nil { return "Edit Wheel" }
+        if option.template != nil { return "Customize Action" }
+        return option.key == "keypress" ? "Change Shortcut" : "Edit Action"
+    }
+
+    private var settings: (() -> Void)? {
+        let flow = option.wheel.map { Flow.wheel($0, isNew: false) } ?? option.template.map { Flow.template($0) }
+            ?? option.own.map { own in
+                Flow.ownEditor(Draft.new(option: option, query: ""), own)
+            }
+        return flow.map { flow in { GesturesWindowModel.shared.flow = flow } }
     }
 
     private var row: some View {

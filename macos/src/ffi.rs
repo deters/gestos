@@ -258,6 +258,12 @@ pub extern "C" fn gestos_shortcut_in_use(json: *const c_char) -> *mut c_char {
     answer(read::<crate::editing::Recorded>(json).and_then(|recorded| crate::editing::shortcut_in_use(&recorded)))
 }
 
+/// Adds, changes or deletes one of the user's own actions, given as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_change_own(json: *const c_char) -> *mut c_char {
+    answer(read::<crate::editing::OwnChange>(json).and_then(crate::editing::change_own))
+}
+
 /// What the editor shows for the gesture as it's being edited.
 #[no_mangle]
 pub extern "C" fn gestos_option_info(json: *const c_char) -> *mut c_char {
@@ -299,6 +305,18 @@ pub extern "C" fn gestos_similar_gesture(json: *const c_char) -> *mut c_char {
         .and_then(|drawn| crate::editing::similar(&drawn.points, drawn.except.as_deref(), drawn.held, &drawn.apps))
         .map(handed_back)
         .unwrap_or(ptr::null_mut())
+}
+
+/// An action template, by its ID, for the window that customizes it, as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_template(id: *const c_char) -> *mut c_char {
+    answer(given(id).ok_or_else(|| "No action was given".to_string()).and_then(|id| crate::editing::template_shown(&id)))
+}
+
+/// Saves an action template's steps, given as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_save_template(json: *const c_char) -> *mut c_char {
+    answer(read::<crate::editing::TemplateEdited>(json).and_then(|edited| crate::editing::save_template(&edited)))
 }
 
 /// An advanced action's steps, from their text, as JSON.
