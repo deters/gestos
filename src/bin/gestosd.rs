@@ -870,7 +870,8 @@ fn open_action_wheel(
     std::thread::spawn(move || {
         let mut id = id;
         for _ in 0..MOST_WHEELS_IN_A_ROW {
-            let Some(wheel) = gestos::action_wheels::current().find(&id) else {
+            let settings = gestos::action_wheels::current();
+            let Some(wheel) = settings.find(&id) else {
                 println!("There's no action wheel \"{id}\".");
                 gestos::wayland::action_failed("This action wheel was removed".to_string());
                 return;
@@ -881,7 +882,7 @@ fn open_action_wheel(
                 return;
             }
             println!("Opening the action wheel \"{}\".", wheel.name);
-            let Some((slot, took_focus)) = show_action_wheel(&wheel, wayland_ctx.is_gnome) else {
+            let Some((slot, took_focus)) = show_action_wheel(&gestos::action_wheels::ShownWheel::of(&wheel, &settings), wayland_ctx.is_gnome) else {
                 println!("The action wheel was closed without an action.");
                 return;
             };
@@ -918,10 +919,9 @@ fn open_action_wheel(
 /// it. On GNOME the extension shows it, without a window. Without the extension, the app shows it
 /// in a window of its own.
 #[cfg(target_os = "linux")]
-fn show_action_wheel(wheel: &gestos::action_wheels::Wheel, is_gnome: bool) -> Option<(usize, bool)> {
-    let shown = gestos::action_wheels::ShownWheel::of(wheel);
+fn show_action_wheel(shown: &gestos::action_wheels::ShownWheel, is_gnome: bool) -> Option<(usize, bool)> {
     if is_gnome {
-        match gestos::wayland::show_action_wheel_in_gnome_extension(&shown) {
+        match gestos::wayland::show_action_wheel_in_gnome_extension(shown) {
             Ok(slot) => return slot.map(|slot| (slot, false)),
             Err(error) => println!("Showing the wheel in the app, as the extension can't: {error}"),
         }
@@ -934,7 +934,7 @@ fn show_action_wheel(wheel: &gestos::action_wheels::Wheel, is_gnome: bool) -> Op
         .spawn();
     let output = shower.and_then(|mut child| {
         if let Some(mut stdin) = child.stdin.take() {
-            let text = serde_json::to_string(&shown).map_err(std::io::Error::other)?;
+            let text = serde_json::to_string(shown).map_err(std::io::Error::other)?;
             stdin.write_all(text.as_bytes())?;
         }
         child.wait_with_output()

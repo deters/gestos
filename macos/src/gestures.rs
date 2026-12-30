@@ -1,5 +1,6 @@
 //! The user's gestures, from the same `gestos.yaml` as on Linux, and finding the one drawn.
 
+use crate::action_wheels::SwipeTimeout;
 use crate::config::{Configuration, Gesture};
 use crate::modifiers::Modifiers;
 use crate::protractor::{match_gesture_candidates, Point2D};
@@ -21,6 +22,13 @@ pub struct GestureOptions {
     /// action runs: "Target App" in Settings.
     #[serde(default)]
     pub act_on_window_under_pointer: bool,
+    /// Whether going past an action wheel's edge runs the action there, without a click:
+    /// "Selection Mode" in Settings.
+    #[serde(default)]
+    pub wheels_swipe: bool,
+    /// How long an action wheel stays open with Swipe.
+    #[serde(default)]
+    pub wheels_swipe_timeout: SwipeTimeout,
 }
 
 pub fn path() -> PathBuf {
@@ -83,8 +91,17 @@ impl Gestures {
                 draw_button: config.button.unwrap_or(DEFAULT_BUTTON),
                 overview_click: config.overview_click,
                 act_on_window_under_pointer: config.act_on_window_under_pointer,
+                wheels_swipe: config.action_wheels.swipe,
+                wheels_swipe_timeout: config.action_wheels.swipe_timeout,
             },
-            None => GestureOptions { show_path: true, draw_button: DEFAULT_BUTTON, overview_click: false, act_on_window_under_pointer: false },
+            None => GestureOptions {
+                show_path: true,
+                draw_button: DEFAULT_BUTTON,
+                overview_click: false,
+                act_on_window_under_pointer: false,
+                wheels_swipe: false,
+                wheels_swipe_timeout: SwipeTimeout::default(),
+            },
         }
     }
 
@@ -97,6 +114,8 @@ impl Gestures {
             && config.button == button
             && config.overview_click == options.overview_click
             && config.act_on_window_under_pointer == options.act_on_window_under_pointer
+            && config.action_wheels.swipe == options.wheels_swipe
+            && config.action_wheels.swipe_timeout == options.wheels_swipe_timeout
         {
             return Ok(());
         }
@@ -104,6 +123,8 @@ impl Gestures {
         config.button = button;
         config.overview_click = options.overview_click;
         config.act_on_window_under_pointer = options.act_on_window_under_pointer;
+        config.action_wheels.swipe = options.wheels_swipe;
+        config.action_wheels.swipe_timeout = options.wheels_swipe_timeout;
         config.save_to_file().map_err(|e| format!("Couldn't save the gestures' file: {e}"))?;
         crate::mouse::set_options(options.draw_button, options.overview_click);
         self.modified = std::fs::metadata(path()).and_then(|m| m.modified()).ok();

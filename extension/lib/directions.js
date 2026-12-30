@@ -23,6 +23,34 @@ export function slotAt(dx, dy, deadZone = DEAD_ZONE) {
 }
 
 /**
+ * Tells when the pointer moves out past the wheel's edge, which runs the action there when wheels
+ * work without a click. It has to be in the middle first: near the screen's edge the wheel can open
+ * away from the pointer, and that isn't the user choosing anything.
+ */
+export class EdgeCrossing {
+    constructor(radius) {
+        this._radius = radius;
+        this._fromMiddle = false;
+    }
+
+    /**
+     * @param {number} dx - the pointer's distance from the center, right being more
+     * @param {number} dy - down, as on the screen
+     * @returns {number} the slot it went out through, once, until it's been in the middle again,
+     *   or -1
+     */
+    moved(dx, dy) {
+        const distance = Math.hypot(dx, dy);
+        if (distance < DEAD_ZONE)
+            this._fromMiddle = true;
+        if (distance < this._radius || !this._fromMiddle)
+            return -1;
+        this._fromMiddle = false;
+        return slotAt(dx, dy);
+    }
+}
+
+/**
  * Where a slot's middle is from the center, up being negative.
  *
  * @param {number} slot - 0 to 7, clockwise from up

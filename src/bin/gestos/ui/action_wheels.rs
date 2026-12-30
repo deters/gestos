@@ -132,11 +132,15 @@ pub fn wheels_page(state_rc: &Rc<RefCell<AppState>>) -> gtk::ScrolledWindow {
     content.set_margin_top(24);
     content.set_margin_bottom(24);
 
-    let intro = gtk::Label::new(Some(
+    let intro = gtk::Label::new(Some(if state_rc.borrow().config.action_wheels.swipe {
+        "A gesture can open a wheel of up to eight actions around the pointer. Move the pointer \
+         past the edge of the wheel, toward an action, to run it. Click in the middle to close the \
+         wheel."
+    } else {
         "A gesture can open a wheel of up to eight actions around the pointer. Move the pointer \
          toward an action and click the gesture button to run it. Click in the middle to close the \
-         wheel.",
-    ));
+         wheel."
+    }));
     intro.set_wrap(true);
     intro.set_xalign(0.0);
     intro.add_css_class("dim-label");

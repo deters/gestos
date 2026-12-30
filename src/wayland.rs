@@ -218,7 +218,7 @@ pub fn show_action_wheel_in_gnome_extension(
         GESTOS_EXTENSION_PATH,
         Some(GESTOS_EXTENSION_INTERFACE),
         "ShowActionWheel",
-        &(wheel.name.as_str(), slots),
+        &(wheel.name.as_str(), slots, wheel.swipe, wheel.close_after_ms),
     )?;
     let choice: i32 = reply.body().deserialize()?;
     Ok(usize::try_from(choice).ok().filter(|&choice| choice < wheel.slots.len()))

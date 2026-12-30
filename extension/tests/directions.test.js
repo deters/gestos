@@ -2,7 +2,7 @@
 
 import {exit} from 'system';
 
-import {DEAD_ZONE, centerOnMonitor, slotAt, slotOffset} from '../lib/directions.js';
+import {DEAD_ZONE, EdgeCrossing, centerOnMonitor, slotAt, slotOffset} from '../lib/directions.js';
 
 const results = [];
 
@@ -19,6 +19,14 @@ results.push(['stays at the pointer away from the edges', centerOnMonitor(500, 1
 results.push(['moves in from the left edge', centerOnMonitor(20, 100, 0, 1000), 100]);
 results.push(['moves in from the right edge', centerOnMonitor(990, 100, 0, 1000), 900]);
 results.push(['works on a second monitor', centerOnMonitor(1010, 100, 1000, 1000), 1100]);
+
+const crossing = new EdgeCrossing(160);
+results.push(['going out past the edge gives the slot, once',
+    [[0, 0], [150, 0], [165, 0], [0, 165], [0, 0], [0, 165]].map(at => crossing.moved(...at)),
+    [-1, -1, 2, -1, -1, 4]]);
+const outside = new EdgeCrossing(160);
+results.push(['a pointer that starts outside the middle runs nothing',
+    [[-170, 0], [-60, 0], [-170, 0]].map(at => outside.moved(...at)), [-1, -1, -1]]);
 
 let failures = 0;
 for (const [name, actual, expected] of results) {

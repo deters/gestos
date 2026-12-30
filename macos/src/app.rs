@@ -1133,7 +1133,8 @@ fn shown_slot(action: &crate::config::ActionType, options: &[crate::catalog::Act
 /// Opens an action wheel at the pointer, to run the action picked in it. Without the window to
 /// show it in, nothing runs, and that's said.
 fn open_wheel(state: &mut State, id: &str, app: Option<String>, target: Option<Win>) {
-    let Some(wheel) = crate::action_wheels::current().find(id) else {
+    let settings = crate::action_wheels::current();
+    let Some(wheel) = settings.find(id) else {
         println!("gestos: There's no action wheel \"{id}\".");
         return show_notice(state, "exclamationmark.triangle", "This action wheel was removed", true);
     };
@@ -1151,7 +1152,12 @@ fn open_wheel(state: &mut State, id: &str, app: Option<String>, target: Option<W
         .iter()
         .map(|slot| slot.as_ref().map_or(serde_json::Value::Null, |action| shown_slot(action, &options)))
         .collect();
-    let json = serde_json::json!({ "name": wheel.name, "slots": slots });
+    let json = serde_json::json!({
+        "name": wheel.name,
+        "slots": slots,
+        "swipe": settings.swipe,
+        "closeAfterMs": settings.close_after_millis(),
+    });
     state.wheeling = Some((wheel, app, target));
     if let Ok(json) = std::ffi::CString::new(json.to_string()) {
         show(json.as_ptr());

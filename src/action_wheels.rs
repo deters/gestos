@@ -1,6 +1,7 @@
 //! Action wheels: up to eight actions around the pointer, one in each direction, that a gesture
-//! opens. Moving the pointer toward one picks it, and a click of the gesture button runs it. A slot
-//! can also open another wheel, for more than eight.
+//! opens. Moving the pointer toward one picks it, and a click of the gesture button runs it, or, if
+//! the user chose that, moving past the wheel's edge there. A slot can also open another wheel, for
+//! more than eight.
 //!
 //! Gestos comes with wheels of its own. The user's changes to them are kept slot by slot, so that a
 //! slot they didn't change follows what Gestos offers in a later version, and one they did keeps
@@ -22,6 +23,42 @@ pub const DIRECTION_NAMES: [&str; 8] =
 /// How far from the center, at 96 DPI, the pointer has to move before a slot is picked. Closer,
 /// nothing is, and a click there closes the wheel.
 pub const DEAD_ZONE: f64 = 28.0;
+
+/// How long a wheel waits for a click before it closes by itself.
+pub const CLOSE_AFTER_WITH_CLICK_MILLIS: u32 = 30_000;
+/// How long a wheel stays open with Swipe, where no click ends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SwipeTimeout {
+    Fast,
+    #[default]
+    Normal,
+    Slow,
+}
+
+impl SwipeTimeout {
+    pub const ALL: [SwipeTimeout; 3] = [SwipeTimeout::Fast, SwipeTimeout::Normal, SwipeTimeout::Slow];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SwipeTimeout::Fast => "Fast",
+            SwipeTimeout::Normal => "Normal",
+            SwipeTimeout::Slow => "Slow",
+        }
+    }
+
+    pub fn millis(self) -> u32 {
+        match self {
+            SwipeTimeout::Fast => 1_000,
+            SwipeTimeout::Normal => 2_000,
+            SwipeTimeout::Slow => 4_000,
+        }
+    }
+
+    fn is_normal(&self) -> bool {
+        *self == SwipeTimeout::Normal
+    }
+}
 
 /// The actions in a wheel's eight slots, by direction. An empty slot is None.
 pub type Slots = [Option<ActionType>; 8];
@@ -46,6 +83,13 @@ pub struct WheelSettings {
     /// The wheels the user made, in the order they were made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own: Vec<OwnWheel>,
+    /// Whether moving the pointer past the wheel's edge runs the action there, without a click:
+    /// "Swipe", rather than "Click", in Settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub swipe: bool,
+    /// How long a wheel stays open with Swipe. Only written when it isn't the usual time.
+    #[serde(default, skip_serializing_if = "SwipeTimeout::is_normal")]
+    pub swipe_timeout: SwipeTimeout,
 }
 
 /// A wheel the user made.
@@ -72,7 +116,12 @@ fn slot_text(action: &Option<ActionType>) -> String {
 
 impl WheelSettings {
     pub fn is_empty(&self) -> bool {
-        self.changed.is_empty() && self.own.is_empty()
+        self.changed.is_empty() && self.own.is_empty() && !self.swipe && self.swipe_timeout.is_normal()
+    }
+
+    /// How long a wheel opened now stays open without an action, in milliseconds.
+    pub fn close_after_millis(&self) -> u32 {
+        if self.swipe { self.swipe_timeout.millis() } else { CLOSE_AFTER_WITH_CLICK_MILLIS }
     }
 
     /// Every wheel, Gestos's own first, with the user's changes, then the user's own.
@@ -447,6 +496,35 @@ pub fn slot_offset(slot: usize, distance: f64) -> (f64, f64) {
     (distance * angle.sin(), -distance * angle.cos())
 }
 
+/// Tells when the pointer moves out past the wheel's edge, which runs the action there when wheels
+/// work without a click. It has to be in the middle first: near the screen's edge the wheel can
+/// open away from the pointer, and that isn't the user choosing anything.
+#[derive(Debug, Default)]
+pub struct EdgeCrossing {
+    from_middle: bool,
+}
+
+impl EdgeCrossing {
+    /// The pointer is this far from the center of a wheel that reaches this far across and down.
+    /// Gives the slot it went out through, once, until it's been in the middle again.
+    pub fn moved(&mut self, (dx, dy): (f64, f64), (across, down): (f64, f64)) -> Option<usize> {
+        if dx.hypot(dy) < DEAD_ZONE {
+            self.from_middle = true;
+            return None;
+        }
+        if (dx / across).hypot(dy / down) < 1.0 {
+            return None;
+        }
+        self.left().then(|| slot_at(dx, dy, DEAD_ZONE)).flatten()
+    }
+
+    /// The pointer went where it can't be followed, which is past the edge too. Whether it had
+    /// been in the middle.
+    pub fn left(&mut self) -> bool {
+        std::mem::take(&mut self.from_middle)
+    }
+}
+
 /// A slot as the wheel shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShownSlot {
@@ -476,17 +554,27 @@ pub fn shown_slots(wheel: &Wheel) -> Vec<Option<ShownSlot>> {
 pub struct ShownWheel {
     pub name: String,
     pub slots: Vec<Option<ShownSlot>>,
+    /// Whether moving past its edge runs the action there, without a click.
+    pub swipe: bool,
+    /// How long it stays open without an action, in milliseconds.
+    pub close_after_ms: u32,
 }
 
 impl ShownWheel {
-    pub fn of(wheel: &Wheel) -> Self {
-        ShownWheel { name: wheel.name.clone(), slots: shown_slots(wheel) }
+    pub fn of(wheel: &Wheel, settings: &WheelSettings) -> Self {
+        ShownWheel {
+            name: wheel.name.clone(),
+            slots: shown_slots(wheel),
+            swipe: settings.swipe,
+            close_after_ms: settings.close_after_millis(),
+        }
     }
 }
 
 /// The slot picked, from the output of the window that shows a wheel. None means it was closed.
+/// It's on the last line, after what the app logs as it starts.
 pub fn parse_choice(output: &str) -> Option<usize> {
-    output.trim().parse::<usize>().ok().filter(|slot| *slot < 8)
+    output.lines().last()?.trim().parse::<usize>().ok().filter(|slot| *slot < 8)
 }
 
 #[cfg(test)]
@@ -511,6 +599,45 @@ mod tests {
     fn the_center_picks_nothing() {
         assert_eq!(slot_at(0.0, 0.0, DEAD_ZONE), None);
         assert_eq!(slot_at(10.0, -10.0, DEAD_ZONE), None);
+    }
+
+    #[test]
+    fn going_out_past_the_edge_gives_the_slot_once() {
+        let edge = (200.0, 150.0);
+        let mut crossing = EdgeCrossing::default();
+        assert_eq!(crossing.moved((0.0, 5.0), edge), None);
+        assert_eq!(crossing.moved((190.0, 0.0), edge), None);
+        assert_eq!(crossing.moved((205.0, 0.0), edge), Some(2));
+        // Going around outside runs nothing more.
+        assert_eq!(crossing.moved((0.0, 160.0), edge), None);
+        crossing.moved((0.0, 0.0), edge);
+        assert_eq!(crossing.moved((0.0, 160.0), edge), Some(4));
+    }
+
+    #[test]
+    fn a_pointer_that_starts_outside_the_middle_runs_nothing() {
+        let mut crossing = EdgeCrossing::default();
+        assert_eq!(crossing.moved((-240.0, 0.0), (200.0, 150.0)), None);
+        assert_eq!(crossing.moved((-60.0, 0.0), (200.0, 150.0)), None);
+        assert_eq!(crossing.moved((-240.0, 0.0), (200.0, 150.0)), None);
+        assert!(!crossing.left());
+    }
+
+    #[test]
+    fn how_wheels_work_is_kept_and_only_written_when_changed() {
+        let mut settings = WheelSettings::default();
+        settings.swipe_timeout = SwipeTimeout::Fast;
+        // The timeout is only for Swipe.
+        assert_eq!(settings.close_after_millis(), CLOSE_AFTER_WITH_CLICK_MILLIS);
+        settings.swipe = true;
+        assert_eq!(settings.close_after_millis(), 1_000);
+        assert!(!settings.is_empty());
+        let text = serde_yaml::to_string(&settings).unwrap();
+        assert!(text.contains("swipe_timeout: fast"));
+        assert_eq!(serde_yaml::from_str::<WheelSettings>(&text).unwrap(), settings);
+        settings.swipe = false;
+        settings.swipe_timeout = SwipeTimeout::Normal;
+        assert!(settings.is_empty());
     }
 
     #[test]
@@ -630,6 +757,7 @@ mod tests {
     #[test]
     fn choices_are_read_back() {
         assert_eq!(parse_choice("3\n"), Some(3));
+        assert_eq!(parse_choice("gestos: Started as an action wheel, PID 7.\n3\n"), Some(3));
         assert_eq!(parse_choice("8"), None);
         assert_eq!(parse_choice(""), None);
     }

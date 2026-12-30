@@ -8,10 +8,8 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {DEAD_ZONE, centerOnMonitor, slotAt, slotOffset} from './directions.js';
+import {DEAD_ZONE, EdgeCrossing, centerOnMonitor, slotAt, slotOffset} from './directions.js';
 
-// How long the wheel waits for a click before it closes by itself.
-const CLOSE_AFTER_SECONDS = 30;
 // How far each slot's middle is from the center.
 const SLOT_DISTANCE = 108;
 const SLOT_WIDTH = 112;
@@ -28,15 +26,19 @@ const PICKED_BACKGROUND = 'background-color: #3584e4;';
 
 /*
  * An action wheel around the pointer: up to eight actions, one in each direction. Moving the
- * pointer toward one picks it, and a click runs it. A click in the middle, Escape, or waiting too
- * long closes it. It's drawn by the Shell, so no window opens or takes focus.
+ * pointer toward one picks it, and a click runs it, or moving on past the ring's edge. A click in
+ * the middle, Escape, or waiting too long closes it. It's drawn by the Shell, so no window opens or takes focus.
  */
 export class ActionWheel {
     // The name is shown in the middle. Each of the eight slots is null, or has a label, an icon's
-    // name and whether it opens another wheel. Done is called once, with the slot picked, or -1.
-    constructor(name, slots, done) {
+    // name and whether it opens another wheel. Without a click, going past the ring's edge runs
+    // what's there. The wheel closes by itself after so many milliseconds. Done is called once,
+    // with the slot picked, or -1.
+    constructor(name, slots, swipe, closeAfter, done) {
         this._name = name;
         this._slots = slots;
+        this._crossing = swipe ? new EdgeCrossing(RING_RADIUS) : null;
+        this._closeAfter = closeAfter;
         this._done = done;
         this._picked = -1;
     }
@@ -62,6 +64,8 @@ export class ActionWheel {
         // Near an edge, the pointer goes to the middle with the wheel, so it starts on nothing.
         if (this._x !== px || this._y !== py)
             warpPointer(this._x, this._y);
+        else
+            this._crossing?.moved(0, 0);
 
         this._layer = new St.Widget({
             reactive: true,
@@ -102,6 +106,9 @@ export class ActionWheel {
         this._layer.connect('motion-event', (_actor, event) => {
             const [x, y] = event.get_coords();
             this._pick(slotAt(x - this._x, y - this._y, DEAD_ZONE));
+            const out = this._crossing?.moved(x - this._x, y - this._y) ?? -1;
+            if (out >= 0 && this._slots[out])
+                this._finish(out);
             return Clutter.EVENT_STOP;
         });
         // Any button runs what's picked, as the gesture button's click reaches here like any other.
@@ -122,7 +129,7 @@ export class ActionWheel {
 
         Main.layoutManager.uiGroup.add_child(this._layer);
         this._grab = Main.pushModal(this._layer, {actionMode: Shell.ActionMode.POPUP});
-        this._timeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, CLOSE_AFTER_SECONDS, () => {
+        this._timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._closeAfter, () => {
             this._timeoutId = 0;
             this._finish(-1);
             return GLib.SOURCE_REMOVE;

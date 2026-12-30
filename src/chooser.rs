@@ -42,9 +42,12 @@ pub fn decode_entries(text: &str) -> Vec<ChooserEntry> {
         .collect()
 }
 
-/// The entry the user picked, from the chooser's output. Nothing means they cancelled.
+/// The entry the user picked, from the chooser's output. Nothing means they cancelled. It's on the
+/// last line, after what the app logs as it starts.
 pub fn parse_choice(output: &str, entry_count: usize) -> Option<usize> {
     output
+        .lines()
+        .last()?
         .trim()
         .parse::<usize>()
         .ok()
@@ -87,6 +90,8 @@ mod tests {
     #[test]
     fn only_a_valid_choice_counts() {
         assert_eq!(parse_choice("1\n", 2), Some(1));
+        assert_eq!(parse_choice("gestos: Started as the gesture chooser, PID 7.\n1\n", 2), Some(1));
+        assert_eq!(parse_choice("gestos: Started as the gesture chooser, PID 7.\n", 2), None);
         assert_eq!(parse_choice("2", 2), None);
         assert_eq!(parse_choice("", 2), None);
         assert_eq!(parse_choice("nope", 2), None);

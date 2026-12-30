@@ -261,6 +261,11 @@ struct GestosSettings: Codable, Equatable {
     /// Whether the window under the pointer where a gesture starts becomes active before its
     /// action runs: "Target App".
     var actOnWindowUnderPointer: Bool
+    /// Whether going past an action wheel's edge runs the action there, without a click:
+    /// "Selection Mode".
+    var wheelsSwipe: Bool
+    /// How long an action wheel stays open with Swipe: "fast", "normal" or "slow".
+    var wheelsSwipeTimeout: String
 }
 
 /// What the menu and the Settings window show, read from Rust again whenever it changes.
@@ -274,7 +279,7 @@ final class GestosModel: ObservableObject {
     @Published private(set) var tiling = false
     /// Whether gestures run, or the user stopped them.
     @Published private(set) var running = true
-    @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, neverMinimized: [], trackpadFingers: 0, fourFingers: "off", shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false, actOnWindowUnderPointer: false)
+    @Published private(set) var settings = GestosSettings(windowGap: 8, tileShortcut: "Control+Alt+T", tileAutomatically: false, neverMinimized: [], trackpadFingers: 0, fourFingers: "off", shortcutLabel: "⌃⌥T", showPath: true, drawButton: 3, overviewClick: false, actOnWindowUnderPointer: false, wheelsSwipe: false, wheelsSwipeTimeout: "normal")
     /// What went wrong when settings were last saved, if anything did.
     @Published var problem: String?
 

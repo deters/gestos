@@ -58,6 +58,8 @@ const INTERFACE_XML = `
     <method name="ShowActionWheel">
       <arg type="s" direction="in" name="name"/>
       <arg type="a(bssb)" direction="in" name="slots"/>
+      <arg type="b" direction="in" name="swipe"/>
+      <arg type="u" direction="in" name="closeAfter"/>
       <arg type="i" direction="out" name="choice"/>
     </method>
   </interface>
@@ -2261,10 +2263,11 @@ class WindowActions {
      * shown, and it counts as closed.
      *
      * @param {Array} params - the wheel's name, and its eight slots, each whether it has an
-     *   action, its label, its icon's name, and whether it opens another wheel
+     *   action, its label, its icon's name, and whether it opens another wheel; whether going past
+     *   its edge runs the action there, without a click; and after how many milliseconds it closes
      * @param {Gio.DBusMethodInvocation} invocation - answered with the slot picked, or -1
      */
-    ShowActionWheelAsync([name, slots], invocation) {
+    ShowActionWheelAsync([name, slots, swipe, closeAfter], invocation) {
         answerGestosOnly(invocation, () => {
             if (Main.sessionMode.isLocked) {
                 invocation.return_value(new GLib.Variant('(i)', [-1]));
@@ -2278,7 +2281,7 @@ class WindowActions {
             this._wheel?.close();
             const shown = slots.map(([used, label, icon, opensWheel]) =>
                 used ? {label, icon, opensWheel} : null);
-            const wheel = new ActionWheel(name, shown, choice => {
+            const wheel = new ActionWheel(name, shown, swipe, closeAfter, choice => {
                 if (this._wheel === wheel)
                     this._wheel = null;
                 invocation.return_value(new GLib.Variant('(i)', [choice]));

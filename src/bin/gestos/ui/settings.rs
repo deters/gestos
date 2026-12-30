@@ -356,6 +356,83 @@ fn target_app_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
     row
 }
 
+/// Buttons side by side, of which one is on, as the mouse button is chosen.
+fn linked_buttons(labels: &[&str], current: usize) -> (gtk::Box, Vec<gtk::ToggleButton>) {
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    buttons.add_css_class("linked");
+    buttons.set_valign(gtk::Align::Center);
+    let toggles: Vec<gtk::ToggleButton> = labels.iter().map(|label| gtk::ToggleButton::with_label(label)).collect();
+    for (index, toggle) in toggles.iter().enumerate() {
+        toggle.set_group(toggles.first().filter(|_| index > 0));
+        toggle.set_active(index == current);
+        buttons.append(toggle);
+    }
+    (buttons, toggles)
+}
+
+/// Changes how action wheels work, saves it, and has the daemon follow it. Whether it was saved.
+fn change_wheels(
+    state_rc: &Rc<RefCell<AppState>>,
+    toggle: &gtk::ToggleButton,
+    subtitle: &Subtitle,
+    change: impl FnOnce(&mut gestos::action_wheels::WheelSettings),
+) -> bool {
+    let mut state = state_rc.borrow_mut();
+    let before = state.config.action_wheels.clone();
+    change(&mut state.config.action_wheels);
+    if let Err(e) = state.config.save_to_file() {
+        state.config.action_wheels = before;
+        subtitle.set_text(&format!("Could not change this setting: {e}"));
+        return false;
+    }
+    let parent = toggle.root().and_downcast::<gtk::Window>();
+    reload_daemon(state.dbus_conn.as_ref(), parent.as_ref());
+    true
+}
+
+/// "Selection Mode": whether an action wheel's action runs with a click, or as the pointer goes
+/// past the wheel's edge. The timeout is only for the second.
+fn selection_mode_row(state_rc: &Rc<RefCell<AppState>>, timeout_row: &adw::ActionRow) -> adw::ActionRow {
+    let describe = |swipe: bool| {
+        if swipe { "Move past the edge of the wheel to run an action" } else { "Move toward an action and click to run it" }
+    };
+    let swipe = state_rc.borrow().config.action_wheels.swipe;
+    let (row, row_box, subtitle) = settings_row("Selection Mode", describe(swipe));
+    let (buttons, toggles) = linked_buttons(&["Click", "Swipe"], usize::from(swipe));
+    timeout_row.set_sensitive(swipe);
+    let timeout_row = timeout_row.clone();
+    let state_rc = Rc::clone(state_rc);
+    toggles[1].connect_toggled(move |toggle| {
+        let swipe = toggle.is_active();
+        if change_wheels(&state_rc, toggle, &subtitle, |wheels| wheels.swipe = swipe) {
+            subtitle.set_text(describe(swipe));
+            timeout_row.set_sensitive(swipe);
+        }
+    });
+    row_box.append(&buttons);
+    row
+}
+
+/// "Swipe Timeout": how long an action wheel stays open with Swipe.
+fn swipe_timeout_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
+    use gestos::action_wheels::SwipeTimeout;
+    const DESCRIPTION: &str = "The wheel closes if you do not choose an action";
+    let (row, row_box, subtitle) = settings_row("Swipe Timeout", DESCRIPTION);
+    let current = state_rc.borrow().config.action_wheels.swipe_timeout;
+    let place = SwipeTimeout::ALL.iter().position(|timeout| *timeout == current).unwrap_or(0);
+    let (buttons, toggles) = linked_buttons(&SwipeTimeout::ALL.map(SwipeTimeout::name), place);
+    for (timeout, toggle) in SwipeTimeout::ALL.into_iter().zip(&toggles) {
+        let (state_rc, subtitle) = (Rc::clone(state_rc), subtitle.clone());
+        toggle.connect_toggled(move |toggle| {
+            if toggle.is_active() && change_wheels(&state_rc, toggle, &subtitle, |wheels| wheels.swipe_timeout = timeout) {
+                subtitle.set_text(DESCRIPTION);
+            }
+        });
+    }
+    row_box.append(&buttons);
+    row
+}
+
 /// On X11 and KDE, Gestos draws gestures' paths itself, as its configuration says.
 fn daemon_path_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ActionRow {
     let title = "Show Gesture Path";
@@ -1110,6 +1187,12 @@ pub fn general_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> a
         needs_extension.push(row.upcast());
     }
     gestures_list.add(&paused_apps_row(state_rc, dialog));
+
+    // --- Action Wheels ---
+    let wheels_list = append_section(&page, "Action Wheels");
+    let timeout_row = swipe_timeout_row(state_rc);
+    wheels_list.add(&selection_mode_row(state_rc, &timeout_row));
+    wheels_list.add(&timeout_row);
 
     if on_gnome {
         // --- Window Tiling ---

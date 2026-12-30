@@ -1,7 +1,8 @@
 // Action wheels, as on Linux: up to eight actions around the pointer, one in each direction, that
 // a gesture opens. Moving the pointer toward one picks it, and a click of the gesture button runs
-// it. A click in the middle, Escape, or a while without a click closes it. The Action Wheels page
-// shows Gestos's own wheels and the user's, and chooses what each slot does.
+// it, or, if the user chose that, moving past the wheel's edge there. A click in the middle, Escape,
+// or a while without an action closes it. The Action Wheels page shows Gestos's own wheels and the
+// user's, and chooses what each slot does.
 
 import SwiftUI
 
@@ -31,6 +32,11 @@ private enum WheelGeometry {
         return Int((degrees / 45).rounded()) % 8
     }
 
+    /// Whether a point this far from the middle is past the ring's edge.
+    static func isPastEdge(dx: CGFloat, dyDown: CGFloat) -> Bool {
+        hypot(dx / ringAcross, dyDown / ringDown) >= 1
+    }
+
     /// Where a slot's middle is from the wheel's, with y going down, scaled across and down.
     static func offset(_ slot: Int, across: CGFloat, down: CGFloat) -> CGPoint {
         let angle = CGFloat(slot) * .pi / 4
@@ -49,6 +55,10 @@ private struct WheelSlotShown: Decodable {
 private struct WheelToShow: Decodable {
     var name: String
     var slots: [WheelSlotShown?]
+    /// Whether moving past its edge runs the action there, without a click.
+    var swipe: Bool
+    /// How long it stays open without an action.
+    var closeAfterMs: Int
 }
 
 /// Draws the wheel, with y going down, and follows the pointer and its clicks.
@@ -57,6 +67,9 @@ private final class WheelView: NSView {
     var center: CGPoint
     var picked: Int?
     var clicked: (Int?) -> Void
+    /// Whether the pointer has been in the middle since it last went out past the edge. Near the
+    /// screen's edge the wheel can open away from the pointer, which isn't choosing anything.
+    private var fromMiddle = false
 
     init(frame: NSRect, wheel: WheelToShow, center: CGPoint, clicked: @escaping (Int?) -> Void) {
         self.wheel = wheel
@@ -85,9 +98,18 @@ private final class WheelView: NSView {
 
     func follow(_ point: CGPoint) {
         let slot = slot(at: point)
-        guard slot != picked else { return }
-        picked = slot
-        needsDisplay = true
+        if slot != picked {
+            picked = slot
+            needsDisplay = true
+        }
+        guard wheel.swipe else { return }
+        let (dx, dy) = (point.x - center.x, point.y - center.y)
+        if hypot(dx, dy) < WheelGeometry.deadZone {
+            fromMiddle = true
+        } else if fromMiddle && WheelGeometry.isPastEdge(dx: dx, dyDown: dy) {
+            fromMiddle = false
+            if let slot { clicked(slot) }
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -186,8 +208,6 @@ private final class WheelWindow: NSPanel {
 }
 
 enum WheelPanel {
-    private static let closeAfter = 30.0
-
     private static var panel: WheelWindow?
     private static var monitors: [Any] = []
     private static var timeout: DispatchWorkItem?
@@ -232,6 +252,17 @@ enum WheelPanel {
         panel.setFrame(frame, display: true)
         self.panel = panel
         panel.orderFrontRegardless()
+        // Where the pointer is now, as it's only reported once it moves.
+        func followPointer() {
+            let at = NSEvent.mouseLocation
+            view.follow(CGPoint(x: at.x - frame.minX, y: frame.maxY - at.y))
+        }
+        followPointer()
+        // Moved fast, the pointer can go on to another screen, which the wheel doesn't cover.
+        if wheel.swipe,
+           let moves = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { _ in followPointer() }) {
+            monitors.append(moves)
+        }
 
         // A click on another screen closes it, as the wheel only covers this one.
         if let clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown], handler: { _ in
@@ -247,7 +278,7 @@ enum WheelPanel {
         }
         let cancel = DispatchWorkItem { finish(nil) }
         timeout = cancel
-        DispatchQueue.main.asyncAfter(deadline: .now() + closeAfter, execute: cancel)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(wheel.closeAfterMs), execute: cancel)
     }
 
     private static func close() {
@@ -342,7 +373,9 @@ struct ActionWheelsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("A gesture can open a wheel of up to eight actions around the pointer. Move the pointer toward an action and click the gesture button to run it. Click in the middle to close the wheel.")
+                Text(GestosModel.shared.settings.wheelsSwipe
+                    ? "A gesture can open a wheel of up to eight actions around the pointer. Move the pointer past the edge of the wheel, toward an action, to run it. Click in the middle to close the wheel."
+                    : "A gesture can open a wheel of up to eight actions around the pointer. Move the pointer toward an action and click the gesture button to run it. Click in the middle to close the wheel.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 tabs

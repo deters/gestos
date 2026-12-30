@@ -1,15 +1,14 @@
 //! The action wheel in a window of its own, where the desktop can't show it without one: a
 //! transparent layer over the screen, with the wheel where the pointer is. Moving the pointer toward
-//! a slot picks it, and a click runs it, as in GNOME's extension.
+//! a slot picks it, and a click runs it, or moving past the edge, as in GNOME's extension.
 
-use gestos::action_wheels::{slot_at, slot_offset, ShownWheel, DEAD_ZONE};
+use gestos::action_wheels::{slot_at, slot_offset, EdgeCrossing, ShownWheel, DEAD_ZONE};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use gtk4 as gtk;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-const CLOSE_AFTER_SECS: u32 = 30;
 const POINTER_WAIT_MILLIS: u64 = 500;
 const POINTER_ASK_MILLIS: u64 = 50;
 const EXIT_CLOSED: i32 = 1;
@@ -222,13 +221,30 @@ pub fn build_wheel_ui(app: &gtk::Application, wheel: ShownWheel) {
         }
     };
 
+    // Without a click, going out past the ring's edge runs what's there.
+    let crossing = wheel.swipe.then(|| Rc::new(RefCell::new(EdgeCrossing::default())));
+    let cross = {
+        let center = Rc::clone(&center);
+        let slots = slots.clone();
+        let crossing = crossing.clone();
+        move |x: f64, y: f64| {
+            let (Some(crossing), Some((cx, cy))) = (&crossing, center.get()) else { return };
+            let out = crossing.borrow_mut().moved((x - cx, y - cy), (RING_ACROSS, RING_DOWN));
+            if let Some(slot) = out.filter(|&slot| slots[slot].is_some()) {
+                pick(slot);
+            }
+        }
+    };
+
     let motion = gtk::EventControllerMotion::new();
     {
         let place = place.clone();
         let update = update.clone();
+        let cross = cross.clone();
         motion.connect_enter(move |_, x, y| {
             place(x, y);
             update(x, y);
+            cross(x, y);
         });
     }
     {
@@ -236,6 +252,17 @@ pub fn build_wheel_ui(app: &gtk::Application, wheel: ShownWheel) {
         motion.connect_motion(move |_, x, y| {
             place(x, y);
             update(x, y);
+            cross(x, y);
+        });
+    }
+    // Moved fast, the pointer can go from inside the ring to a panel or another screen, where
+    // this window can't follow it. The whole ring is in the window, so it's past the edge there.
+    if let Some(crossing) = crossing {
+        let picked = Rc::clone(&picked);
+        motion.connect_leave(move |_| {
+            if let (Some(slot), true) = (picked.get(), crossing.borrow_mut().left()) {
+                pick(slot);
+            }
         });
     }
     window.add_controller(motion);
@@ -288,7 +315,7 @@ pub fn build_wheel_ui(app: &gtk::Application, wheel: ShownWheel) {
             glib::ControlFlow::Break
         }
     });
-    glib::timeout_add_seconds_local(CLOSE_AFTER_SECS, || close());
+    glib::timeout_add_local_once(std::time::Duration::from_millis(wheel.close_after_ms.into()), || close());
 
     // Maximized rather than fullscreen, as the gesture chooser is, so what's behind it shows.
     if let Some(monitor) = gdk::Display::default()

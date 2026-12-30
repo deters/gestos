@@ -52,6 +52,7 @@ struct SettingsView: View {
                         }
                     }
                     gestures
+                    actionWheels
                     tiling
                     yourGestures
                     troubleshooting
@@ -182,6 +183,39 @@ struct SettingsView: View {
                 AppListRows(title: "Disable Gestures In", apps: pausedApps, add: addPausedApp) { app in
                     setPaused(app, false)
                 }
+            }
+        }
+    }
+
+    private var actionWheels: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Heading("Action Wheels")
+            Boxed {
+                SettingsRow(title: "Selection Mode",
+                            subtitle: model.settings.wheelsSwipe
+                                ? "Move past the edge of the wheel to run an action"
+                                : "Move toward an action and click to run it") {
+                    Picker("Selection Mode", selection: setting(\.wheelsSwipe)) {
+                        Text("Click").tag(false)
+                        Text("Swipe").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                RowDivider()
+                SettingsRow(title: "Swipe Timeout", subtitle: "The wheel closes if you do not choose an action") {
+                    Picker("Swipe Timeout", selection: setting(\.wheelsSwipeTimeout)) {
+                        Text("Fast").tag("fast")
+                        Text("Normal").tag("normal")
+                        Text("Slow").tag("slow")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                // With Click, the wheel waits for the click.
+                .disabled(!model.settings.wheelsSwipe)
             }
         }
     }
