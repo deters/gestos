@@ -62,6 +62,8 @@ pub struct OptionShown {
     /// its row shows them.
     pub detail: Option<String>,
     pub keys: Option<String>,
+    /// For an action wheel's row, the wheel, which a button in it changes.
+    pub wheel: Option<String>,
 }
 
 pub(crate) fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &str) -> OptionShown {
@@ -86,6 +88,15 @@ pub(crate) fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &
         apps: Vec::new(),
         detail: None,
         keys: None,
+        wheel: opened_wheel(&option.action),
+    }
+}
+
+/// The action wheel an action opens, if it opens one.
+fn opened_wheel(action: &ActionType) -> Option<String> {
+    match action {
+        ActionType::OpenActionWheel(id) => Some(id.clone()),
+        _ => None,
     }
 }
 
@@ -102,6 +113,7 @@ fn category_shown(category: Category, count: usize) -> OptionShown {
         apps: Vec::new(),
         detail: None,
         keys: None,
+        wheel: None,
     }
 }
 
@@ -120,6 +132,7 @@ fn app_shown(app: &str, name: String, gestures: &[Gesture], paused: &[String]) -
         apps: Vec::new(),
         detail: None,
         keys: None,
+        wheel: None,
     }
 }
 
@@ -146,6 +159,10 @@ pub struct Shown {
     pub option_name: String,
     pub detail: String,
     pub variables: bool,
+    /// The action wheel it opens, which a button in its row changes.
+    pub wheel: Option<String>,
+    /// Whether it's a shortcut the user recorded, whose keys a button in its row changes.
+    pub own_shortcut: bool,
 }
 
 /// The name a search gives a gesture made from it, unless it found the action by its own name.
@@ -242,7 +259,46 @@ pub(crate) fn shown(gesture: &Gesture, options: &[ActionOption]) -> Shown {
         option_name: option.name,
         detail,
         variables,
+        wheel: opened_wheel(&action),
+        own_shortcut: is_own_shortcut(gesture),
     }
+}
+
+/// Whether a gesture presses a shortcut the user recorded, whose keys can be changed, rather than
+/// one Gestos or an app's menus offer.
+fn is_own_shortcut(gesture: &Gesture) -> bool {
+    let Some(ActionType::Keypress(keys)) = gesture.actions.first() else { return false };
+    let offered_by_app = || match gesture.apps.as_slice() {
+        [app] => crate::menus::title_for(app, keys).is_some(),
+        _ => false,
+    };
+    catalog::standard_shortcut_name(keys).as_deref() != Some(gesture.name.as_str()) && !offered_by_app()
+}
+
+/// Keys being recorded for a shortcut, and the gesture they're for, if it's made already.
+#[derive(Debug, Deserialize)]
+pub struct Recorded {
+    pub keys: String,
+    #[serde(default)]
+    pub id: Option<String>,
+}
+
+/// What to say about keys that something else has already: another gesture, or a standard shortcut.
+/// They can be used all the same.
+pub fn shortcut_in_use(recorded: &Recorded) -> Result<Option<String>, String> {
+    Ok(in_use(&load()?.gestures, &recorded.keys, recorded.id.as_deref()))
+}
+
+fn in_use(gestures: &[Gesture], keys: &str, own_id: Option<&str>) -> Option<String> {
+    let other = gestures.iter().find(|gesture| {
+        !gesture.is_deleted
+            && Some(gesture.id.as_str()) != own_id
+            && matches!(gesture.actions.first(), Some(ActionType::Keypress(its)) if catalog::same_keys(its, keys))
+    });
+    other
+        .map(|gesture| gesture.name.clone())
+        .or_else(|| catalog::standard_shortcut_name(keys))
+        .map(|name| format!("\u{201c}{name}\u{201d} already uses this shortcut"))
 }
 
 /// The gestures made inside an app, which work only there, and maybe in others too.
@@ -527,6 +583,15 @@ fn category_page(category: Category, gestures: &[Gesture], options: &[ActionOpti
     if category == Category::KeyboardShortcuts {
         let mut row = category_shown(Category::InsideApps, 0);
         row.name = "Shortcuts in Apps".to_string();
+        apart_rows.push(Row::option(row));
+    }
+    // Wheels are made here, as custom shortcuts are on their page.
+    if category == Category::Wheels {
+        let mut row = category_shown(Category::Wheels, 0);
+        row.key = "new-wheel".to_string();
+        row.name = "New Wheel".to_string();
+        row.category = None;
+        row.opens_page = false;
         apart_rows.push(Row::option(row));
     }
     page.add(None, apart_rows, true);

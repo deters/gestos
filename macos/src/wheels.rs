@@ -1,10 +1,10 @@
-//! The Action Wheels page, as on Linux: Gestos's own wheels and the user's, with what each of
-//! their eight slots does, the actions a slot can have, and changing them.
+//! What the window that changes an action wheel shows, as on Linux: what each of the wheel's eight
+//! slots does, the actions a slot can have, and changing them.
 
 use crate::action_wheels::{built_in_wheels, slot_label, Wheel, DIRECTION_NAMES};
 use crate::catalog::{self, ActionOption, Category};
 use crate::config::ActionType;
-use crate::editing::{OptionShown, Shown};
+use crate::editing::OptionShown;
 use serde::{Deserialize, Serialize};
 
 /// A slot as the page shows it.
@@ -30,8 +30,8 @@ pub struct WheelShown {
     /// Whether any slot of Gestos's wheel was changed.
     pub changed: bool,
     pub slots: Vec<SlotShown>,
-    /// The gestures that open it.
-    pub gestures: Vec<Shown>,
+    /// Its name where it isn't clear that it's a wheel.
+    pub title: String,
     /// What makes a gesture that opens it.
     pub opener: OptionShown,
 }
@@ -83,18 +83,14 @@ fn wheel_shown(
         })
         .collect();
     let opens = ActionType::OpenActionWheel(wheel.id.clone());
-    let opener = ActionOption { action: opens.clone(), name: format!("{} Wheel", wheel.name), category: Category::Wheels };
+    let opener = ActionOption { action: opens.clone(), name: crate::action_wheels::wheel_title(&wheel.name), category: Category::Wheels };
     WheelShown {
         id: wheel.id.clone(),
         name: wheel.name.clone(),
         built_in: wheel.built_in,
         changed: wheel.built_in && settings.wheel_is_changed(&wheel.id),
         slots,
-        gestures: gestures
-            .iter()
-            .filter(|gesture| !gesture.is_deleted && gesture.actions.first() == Some(&opens))
-            .map(|gesture| crate::editing::shown(gesture, options))
-            .collect(),
+        title: crate::action_wheels::wheel_title(&wheel.name),
         opener: crate::editing::option_shown(&opener, gestures, ""),
     }
 }

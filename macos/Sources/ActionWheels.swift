@@ -1,8 +1,8 @@
 // Action wheels, as on Linux: up to eight actions around the pointer, one in each direction, that
 // a gesture opens. Moving the pointer toward one picks it, and a click of the gesture button runs
 // it, or, if the user chose that, moving past the wheel's edge there. A click in the middle, Escape,
-// or a while without an action closes it. The Action Wheels page shows Gestos's own wheels and the
-// user's, and chooses what each slot does.
+// or a while without an action closes it. Each wheel is changed in a window of its own, which chooses
+// what each slot does.
 
 import SwiftUI
 
@@ -335,7 +335,7 @@ enum WheelPanel {
     }
 }
 
-// MARK: - The Action Wheels page
+// MARK: - Changing a wheel
 
 struct WheelPageSlot: Decodable, Hashable {
     var direction: String
@@ -353,7 +353,8 @@ struct WheelPage: Decodable, Identifiable, Hashable {
     var builtIn: Bool
     var changed: Bool
     var slots: [WheelPageSlot]
-    var gestures: [Shown]
+    /// Its name where it isn't clear that it's a wheel.
+    var title: String
     var opener: OptionShown
 }
 
@@ -374,7 +375,7 @@ struct WheelActionGroup: Decodable, Hashable {
 }
 
 /// A change to the wheels, as Rust takes it.
-private struct WheelChange: Encodable {
+struct WheelChange: Encodable {
     var kind: String
     var wheel: String?
     var slot: Int?
@@ -389,55 +390,55 @@ private struct SlotPick: Identifiable {
     var id: String { "\(wheel.id)-\(slot)" }
 }
 
-/// The wheel shown, kept between visits to the page.
-private enum ShownWheel {
-    static var id = "window"
-}
-
-struct ActionWheelsView: View {
+/// Changes a wheel, Gestos's own or one of the user's. A new one goes on to its gesture's drawing once
+/// it's done, as a new keyboard shortcut does, and one left without actions or a name isn't kept.
+struct WheelSheet: View {
+    let id: String
+    let isNew: Bool
     @ObservedObject private var model = GesturesWindowModel.shared
-    @State private var wheels: [WheelPage] = []
-    @State private var shown = ShownWheel.id
+    @State private var wheel: WheelPage?
+    /// The name a new wheel was made with.
+    @State private var firstName: String?
     @State private var picking: SlotPick?
     @State private var renaming = false
     @State private var newName = ""
     @State private var removing = false
-    /// How wide the page's content can be.
-    @State private var room: CGFloat = 552
-
-    private var wheel: WheelPage? {
-        wheels.first { $0.id == shown } ?? wheels.first
-    }
+    @State private var problem: String?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(GestosModel.shared.settings.wheelsSwipe
-                    ? "A gesture can open a wheel of up to eight actions around the pointer. Move the pointer past the edge of the wheel, toward an action, to run it. Click in the middle to close the wheel."
-                    : "A gesture can open a wheel of up to eight actions around the pointer. Move the pointer toward an action and click the gesture button to run it. Click in the middle to close the wheel.")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                tabs
-                if let wheel {
-                    WheelEditor(wheel: wheel, room: room) { slot in picking = SlotPick(wheel: wheel, slot: slot) }
-                        .frame(maxWidth: .infinity)
-                    buttons(for: wheel)
-                    gestures(of: wheel)
+        VStack(spacing: 18) {
+            VStack(spacing: 6) {
+                Text(wheel?.title ?? "").font(.headline)
+                Text("Click a slot to choose its action").foregroundStyle(.secondary)
+            }
+            if let wheel {
+                WheelEditor(wheel: wheel) { slot in picking = SlotPick(wheel: wheel, slot: slot) }
+                HStack(spacing: 12) {
+                    if wheel.builtIn {
+                        Button("Restore Wheel") { apply(WheelChange(kind: "restore_wheel", wheel: id)) }
+                            .disabled(!wheel.changed)
+                            .help("Make every slot do what Gestos has there")
+                    } else {
+                        Button("Rename…") {
+                            newName = wheel.name
+                            renaming = true
+                        }
+                        Button("Delete Wheel", role: .destructive) { removing = true }
+                    }
+                    Spacer()
+                    Button("Done", action: done).keyboardShortcut(.defaultAction)
                 }
             }
-            .padding(24)
-            .frame(maxWidth: 600)
-            .frame(maxWidth: .infinity)
-        }
-        .background {
-            GeometryReader { geometry in
-                Color.clear.onChange(of: geometry.size.width, initial: true) { _, width in
-                    room = min(width, 600) - 48
-                }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red)
             }
         }
+        .padding(24)
+        .frame(width: 524)
+        // Escape is done too, as every change is saved as it's made.
+        .interactiveDismissDisabled()
+        .onExitCommand(perform: done)
         .onAppear(perform: load)
-        .onChange(of: model.revision) { _, _ in load() }
         .sheet(item: $picking) { pick in
             SlotPicker(wheel: pick.wheel, slot: pick.slot) { change in
                 picking = nil
@@ -447,104 +448,49 @@ struct ActionWheelsView: View {
         .alert("Rename Wheel", isPresented: $renaming) {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                apply(WheelChange(kind: "rename", wheel: shown, name: newName))
-            }
+            Button("Rename") { apply(WheelChange(kind: "rename", wheel: id, name: newName)) }
         }
         .confirmationDialog("Delete the wheel \u{201c}\(wheel?.name ?? "")\u{201d}?", isPresented: $removing) {
             Button("Delete", role: .destructive) {
-                apply(WheelChange(kind: "remove", wheel: shown))
+                if apply(WheelChange(kind: "remove", wheel: id)) { model.flow = nil }
             }
         } message: {
             Text("Gestures that open it no longer do anything. Slots of other wheels that open it become empty.")
         }
     }
 
-    /// A tab for each wheel, Gestos's first, then a button that makes a new one. They go on to the
-    /// next line when there's no more room, so all of them show in a narrow window.
-    private var tabs: some View {
-        WrappingRow(spacing: 8) {
-            ForEach(wheels) { wheel in
-                if wheel.id == (self.wheel?.id ?? "") {
-                    Button(wheel.name) { select(wheel.id) }.buttonStyle(.borderedProminent)
-                } else {
-                    Button(wheel.name) { select(wheel.id) }.buttonStyle(.bordered)
-                        .help(wheel.builtIn ? "" : "One of your wheels")
-                }
-            }
-            Button {
-                apply(WheelChange(kind: "add"))
-            } label: {
-                Label("New Wheel", systemImage: "plus")
-            }
-            .buttonStyle(.borderless)
-            .help("Make a wheel of your own")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private func buttons(for wheel: WheelPage) -> some View {
-        HStack(spacing: 12) {
-            if wheel.builtIn {
-                Button("Restore Wheel") { apply(WheelChange(kind: "restore_wheel", wheel: wheel.id)) }
-                    .disabled(!wheel.changed)
-                    .help("Make every slot do what Gestos has there")
-            } else {
-                Button("Rename…") {
-                    newName = wheel.name
-                    renaming = true
-                }
-                Button("Delete Wheel", role: .destructive) { removing = true }
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    /// The gesture that opens the wheel, as the lists of gestures show one: its row opens the window
-    /// it was drawn in, which changes and deletes it. Without one, the row draws it. A wheel has
-    /// one. Any more, made elsewhere, each have a row too, so none is hidden.
-    @ViewBuilder
-    private func gestures(of wheel: WheelPage) -> some View {
-        if wheel.gestures.isEmpty {
-            BoxedList(heading: "Gesture", items: [wheel.opener]) { opener in
-                OptionRow(option: unset(opener), apart: false) { model.create(from: opener) }
-            }
-        } else {
-            BoxedList(heading: "Gesture", items: wheel.gestures) { gesture in
-                GestureRow(gesture: gesture, selected: false)
-            }
-        }
-    }
-
-    /// The row of a wheel without a gesture says what it does, as the page already names the wheel.
-    private func unset(_ opener: OptionShown) -> OptionShown {
-        var shown = opener
-        shown.name = "Set Gesture…"
-        return shown
-    }
-
-    private func select(_ id: String) {
-        shown = id
-        ShownWheel.id = id
-    }
-
     private func load() {
-        if case .success(let content) = answer(gestos_wheels(), as: WheelsContent.self) {
-            wheels = content.wheels
-        }
+        guard case .success(let content) = answer(gestos_wheels(), as: WheelsContent.self) else { return }
+        wheel = content.wheels.first { $0.id == id }
+        if firstName == nil { firstName = wheel?.name }
     }
 
-    /// Saves a change, shows the wheel it gives, and has every page read itself again, as the
-    /// wheels are actions too.
-    private func apply(_ change: WheelChange) {
+    /// Saves a change, shows it, and has every page read itself again, as the wheels are actions too.
+    /// Whether it was saved.
+    @discardableResult
+    private func apply(_ change: WheelChange) -> Bool {
         switch call(gestos_change_wheels, change, as: String.self) {
-        case .success(let show):
-            select(show)
+        case .success:
+            problem = nil
             load()
             model.changed()
-        case .failure(let problem):
-            model.problem = problem
+            return true
+        case .failure(let failure):
+            problem = failure
+            return false
+        }
+    }
+
+    private func done() {
+        guard isNew, let wheel else {
+            model.flow = nil
+            return
+        }
+        if wheel.slots.contains(where: { $0.action != nil }) {
+            model.flow = model.drawOrOpen(Draft.new(option: wheel.opener, query: ""))
+        } else {
+            if wheel.name == firstName { apply(WheelChange(kind: "remove", wheel: id)) }
+            model.flow = nil
         }
     }
 }
@@ -554,26 +500,12 @@ struct ActionWheelsView: View {
 private struct WheelEditor: View {
     let wheel: WheelPage
     let choose: (Int) -> Void
-    private let across: CGFloat
-    private let down: CGFloat
-    private let slotWidth: CGFloat
+    private let across: CGFloat = 172
+    private let down: CGFloat = 104
+    private let slotWidth: CGFloat = 120
     private let slotHeight: CGFloat = 54
     private var width: CGFloat { 2 * across + slotWidth + 12 }
     private var height: CGFloat { 2 * down + slotHeight + 12 }
-
-    /// Where there's no room for the slots beside each other, the wheel is narrower and taller, so
-    /// they still don't overlap.
-    init(wheel: WheelPage, room: CGFloat, choose: @escaping (Int) -> Void) {
-        self.wheel = wheel
-        self.choose = choose
-        if room >= 476 {
-            (across, down, slotWidth) = (172, 104, 120)
-        } else {
-            slotWidth = max(80, min(120, (room - 12) / 3))
-            across = max(90, (room - slotWidth - 12) / 2)
-            down = 190
-        }
-    }
 
     var body: some View {
         ZStack {

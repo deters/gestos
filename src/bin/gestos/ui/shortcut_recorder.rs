@@ -4,10 +4,13 @@ use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+/// Records a shortcut into the entry. The notice, if given, is asked what to say about the keys
+/// recorded, which can be set all the same.
 pub fn open_shortcut_recorder(
     parent: &gtk::Window,
     gesture_name: &str,
     entry: &gtk::Entry,
+    notice: Option<Rc<dyn Fn(&str) -> Option<String>>>,
     udn: Rc<dyn Fn() + 'static>,
 ) {
     let dialog = gtk::Window::new();
@@ -87,6 +90,12 @@ pub fn open_shortcut_recorder(
     shortcut_display_box.set_visible(false);
     vbox.append(&shortcut_display_box);
 
+    let notice_label = gtk::Label::new(None);
+    notice_label.set_wrap(true);
+    notice_label.set_justify(gtk::Justification::Center);
+    notice_label.set_visible(false);
+    vbox.append(&notice_label);
+
     // A shortcut that's set can be taken away.
     let clear_btn = gtk::Button::with_label("Clear Shortcut");
     clear_btn.add_css_class("flat");
@@ -135,7 +144,11 @@ pub fn open_shortcut_recorder(
         Rc::new(move |modifiers: &[&str], key: Option<&str>, keep: bool| {
             if keep {
                 let combo: Vec<&str> = modifiers.iter().copied().chain(key).collect();
-                *captured.borrow_mut() = Some(combo.join("+"));
+                let combo = combo.join("+");
+                let said = notice.as_ref().and_then(|notice| notice(&combo));
+                notice_label.set_text(said.as_deref().unwrap_or_default());
+                notice_label.set_visible(said.is_some());
+                *captured.borrow_mut() = Some(combo);
                 set_btn.set_sensitive(true);
             }
             clear_btn.set_visible(false);

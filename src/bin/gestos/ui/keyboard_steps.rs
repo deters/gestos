@@ -435,7 +435,7 @@ impl StepsEditor {
             editor.changed();
             editor.rebuild();
         });
-        open_shortcut_recorder(&self.parent, "this step", &entry, done);
+        open_shortcut_recorder(&self.parent, "this step", &entry, None, done);
     }
 }
 

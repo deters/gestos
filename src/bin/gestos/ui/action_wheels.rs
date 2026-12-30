@@ -1,9 +1,9 @@
-//! The Action Wheels page: Gestos's own wheels and the user's, each shown as it opens, with a
-//! button in each of its eight slots that chooses what the slot does.
+//! The window that changes an action wheel, Gestos's own or one of the user's: the wheel as it
+//! opens, with a button in each of its eight slots that chooses what the slot does.
 
 use crate::state::{AppState, EditorActionOption};
 use crate::suggestions::{category_of, Category};
-use gestos::action_wheels::{slot_label, slot_offset, Wheel, DIRECTION_NAMES};
+use gestos::action_wheels::{slot_label, slot_offset, wheel_title, Wheel, DIRECTION_NAMES};
 use gestos::config::ActionType;
 use adw::prelude::*;
 use gtk::{gdk, glib};
@@ -24,16 +24,14 @@ const CSS: &str = "\
 .wheel-editor-slot { padding: 4px 6px; border-radius: 14px; }\n\
 .wheel-editor-slot.empty { background: none; border: 2px dashed alpha(currentColor, 0.25); color: alpha(currentColor, 0.55); }\n\
 .wheel-changed-dot { background-color: #f6d32d; border-radius: 5px; min-width: 10px; min-height: 10px; margin: 2px; }\n\
-.wheel-tab { padding: 4px 12px; }\n\
 .wheel-center-name { font-weight: bold; }\n";
 
 thread_local! {
     /// The page's look, added once to the display.
     static STYLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The wheel shown, by ID, so the page opens on it again after a change.
-    static SHOWN: RefCell<String> = RefCell::new("window".to_string());
-    /// Where the page shows the gesture that opens its wheel, by the wheel's ID.
-    static OPENER: RefCell<Option<(glib::WeakRef<gtk::Box>, String)>> = const { RefCell::new(None) };
+    /// The window open, what's in it, made again after each change, and its wheel's ID.
+    static OPEN: RefCell<Option<(glib::WeakRef<gtk::Window>, glib::WeakRef<gtk::Box>, String)>> =
+        const { RefCell::new(None) };
 }
 
 fn add_style() {
@@ -47,19 +45,19 @@ fn add_style() {
     }
 }
 
-/// The actions that open each wheel, for gestures and for slots of other wheels.
+/// The action that opens a wheel, for gestures and for slots of other wheels.
+fn wheel_option(wheel: &Wheel) -> EditorActionOption {
+    EditorActionOption {
+        category: 7,
+        action_type: ActionType::OpenActionWheel(wheel.id.clone()),
+        name: wheel_title(&wheel.name),
+        tooltip: "Open this action wheel around the pointer".to_string(),
+    }
+}
+
+/// The actions that open each wheel.
 pub fn wheel_options(config: &gestos::config::Configuration) -> Vec<EditorActionOption> {
-    config
-        .action_wheels
-        .wheels()
-        .into_iter()
-        .map(|wheel| EditorActionOption {
-            category: 7,
-            action_type: ActionType::OpenActionWheel(wheel.id.clone()),
-            name: format!("{} Wheel", wheel.name),
-            tooltip: "Open this action wheel around the pointer".to_string(),
-        })
-        .collect()
+    config.action_wheels.wheels().iter().map(wheel_option).collect()
 }
 
 /// Replaces the actions that open wheels with the wheels there are now, after one is made, renamed
@@ -86,7 +84,7 @@ fn action_name(state: &AppState, action: &ActionType) -> String {
 /// put back as they were, and that's said.
 fn save(state_rc: &Rc<RefCell<AppState>>, before: gestos::action_wheels::WheelSettings) -> bool {
     let mut state = state_rc.borrow_mut();
-    let parent = crate::ui::main_window::dialog_parent(&state);
+    let parent = parent(&state);
     if let Err(e) = state.config.save_to_file() {
         state.config.action_wheels = before;
         drop(state);
@@ -99,128 +97,115 @@ fn save(state_rc: &Rc<RefCell<AppState>>, before: gestos::action_wheels::WheelSe
     true
 }
 
-/// Changes the wheels, saves them, and shows the page again with the change, on the wheel the
-/// change gives, if it gives one.
-fn change(
-    state_rc: &Rc<RefCell<AppState>>,
-    edit: impl FnOnce(&mut gestos::action_wheels::WheelSettings) -> Option<String>,
-) {
-    let (before, show) = {
+/// What the windows opened from the wheel's are over: the wheel's, or the main one without it.
+fn parent(state: &AppState) -> gtk::Window {
+    OPEN.with(|open| open.borrow().as_ref().and_then(|(window, _, _)| window.upgrade()))
+        .unwrap_or_else(|| crate::ui::main_window::dialog_parent(state))
+}
+
+/// Changes the wheels, saves them, and shows the change, in the wheel's window and in the lists.
+fn change(state_rc: &Rc<RefCell<AppState>>, edit: impl FnOnce(&mut gestos::action_wheels::WheelSettings)) -> bool {
+    let before = {
         let mut state = state_rc.borrow_mut();
         let before = state.config.action_wheels.clone();
-        let show = edit(&mut state.config.action_wheels);
-        (before, show)
+        edit(&mut state.config.action_wheels);
+        before
     };
-    if save(state_rc, before) {
+    let saved = save(state_rc, before);
+    if saved {
         refresh_wheel_options(state_rc);
-        if let Some(id) = show {
-            SHOWN.with(|shown| *shown.borrow_mut() = id);
-        }
     }
-    show_page(state_rc);
+    show_wheel(state_rc);
+    if saved {
+        crate::ui::main_window::refresh_gesture_list(state_rc, None);
+    }
+    saved
 }
 
-fn show_page(state_rc: &Rc<RefCell<AppState>>) {
-    crate::ui::main_window::open_setup_page(state_rc, crate::ui::main_window::SetupPage::ActionWheels);
+/// Shows the wheel in its window as it is now.
+fn show_wheel(state_rc: &Rc<RefCell<AppState>>) {
+    let open = OPEN.with(|open| {
+        open.borrow().as_ref().and_then(|(window, content, id)| Some((window.upgrade()?, content.upgrade()?, id.clone())))
+    });
+    let Some((window, content, id)) = open else { return };
+    let wheel = state_rc.borrow().config.action_wheels.find(&id);
+    let Some(wheel) = wheel else { return };
+    window.set_title(Some(&wheel_title(&wheel.name)));
+    while let Some(child) = content.first_child() {
+        content.remove(&child);
+    }
+    let hint = gtk::Label::new(Some("Click a slot to choose its action"));
+    hint.add_css_class("dim-label");
+    content.append(&hint);
+    content.append(&wheel_view(state_rc, &wheel));
+    content.append(&wheel_buttons(state_rc, &wheel));
 }
 
-pub fn wheels_page(state_rc: &Rc<RefCell<AppState>>) -> gtk::ScrolledWindow {
+/// Makes a wheel, and opens it to choose its actions.
+pub fn new_wheel(state_rc: &Rc<RefCell<AppState>>) {
+    let mut id = String::new();
+    let made = change(state_rc, |wheels| {
+        let name = wheels.new_wheel_name();
+        id = wheels.add_own(&name);
+    });
+    if made {
+        open_wheel(state_rc, &id, true);
+    }
+}
+
+/// Opens the window that changes a wheel. A new one goes on to its gesture's drawing once it's
+/// done, as a new keyboard shortcut does, and one left without actions or a name isn't kept.
+pub fn open_wheel(state_rc: &Rc<RefCell<AppState>>, id: &str, is_new: bool) {
     add_style();
-    let wheels = state_rc.borrow().config.action_wheels.wheels();
-    let shown_id = SHOWN.with(|shown| shown.borrow().clone());
-    let shown = wheels.iter().find(|wheel| wheel.id == shown_id).or(wheels.first()).cloned();
+    let main = crate::ui::main_window::dialog_parent(&state_rc.borrow());
+    let window = gtk::Window::builder().transient_for(&main).modal(true).resizable(false).build();
+    let header = gtk::HeaderBar::new();
+    header.set_show_title_buttons(false);
+    let done = gtk::Button::with_mnemonic("_Done");
+    done.add_css_class("suggested-action");
+    header.pack_end(&done);
+    window.set_titlebar(Some(&header));
+    crate::ui::components::close_with_keys(&window);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 18);
-    content.set_margin_top(24);
+    content.set_margin_top(18);
     content.set_margin_bottom(24);
+    content.set_margin_start(24);
+    content.set_margin_end(24);
+    window.set_child(Some(&content));
+    OPEN.with(|open| *open.borrow_mut() = Some((window.downgrade(), content.downgrade(), id.to_string())));
+    show_wheel(state_rc);
 
-    let intro = gtk::Label::new(Some(if state_rc.borrow().config.action_wheels.swipe {
-        "A gesture can open a wheel of up to eight actions around the pointer. Move the pointer \
-         past the edge of the wheel, toward an action, to run it. Click in the middle to close the \
-         wheel."
-    } else {
-        "A gesture can open a wheel of up to eight actions around the pointer. Move the pointer \
-         toward an action and click the gesture button to run it. Click in the middle to close the \
-         wheel."
-    }));
-    intro.set_wrap(true);
-    intro.set_xalign(0.0);
-    intro.add_css_class("dim-label");
-    content.append(&intro);
-
-    content.append(&tabs(state_rc, &wheels, shown.as_ref().map(|wheel| wheel.id.as_str())));
-    if let Some(wheel) = shown {
-        content.append(&wheel_view(state_rc, &wheel));
-        content.append(&wheel_buttons(state_rc, &wheel));
-        let opener = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        opener.append(&opened_by(state_rc, &wheel));
-        OPENER.with(|shown| *shown.borrow_mut() = Some((opener.downgrade(), wheel.id.clone())));
-        content.append(&opener);
-    }
-
-    let clamp = adw::Clamp::new();
-    clamp.set_maximum_size(560);
-    clamp.set_tightening_threshold(560);
-    clamp.set_margin_start(24);
-    clamp.set_margin_end(24);
-    clamp.set_child(Some(&content));
-    let scrolled = gtk::ScrolledWindow::new();
-    scrolled.set_hscrollbar_policy(gtk::PolicyType::Never);
-    scrolled.set_vexpand(true);
-    scrolled.set_child(Some(&clamp));
-    scrolled
-}
-
-/// A tab for each wheel, Gestos's first, then a button that makes a new one.
-fn tabs(state_rc: &Rc<RefCell<AppState>>, wheels: &[Wheel], shown: Option<&str>) -> gtk::FlowBox {
-    let flow = gtk::FlowBox::new();
-    flow.set_selection_mode(gtk::SelectionMode::None);
-    flow.set_column_spacing(6);
-    flow.set_row_spacing(6);
-    flow.set_max_children_per_line(8);
-    flow.set_homogeneous(false);
-    let mut group: Option<gtk::ToggleButton> = None;
-    for wheel in wheels {
-        let tab = gtk::ToggleButton::with_label(&wheel.name);
-        tab.add_css_class("wheel-tab");
-        if !wheel.built_in {
-            tab.set_tooltip_text(Some("One of your wheels"));
-        }
-        tab.set_active(Some(wheel.id.as_str()) == shown);
-        if let Some(first) = &group {
-            tab.set_group(Some(first));
-        } else {
-            group = Some(tab.clone());
-        }
-        let id = wheel.id.clone();
-        let state_weak = Rc::downgrade(state_rc);
-        tab.connect_clicked(move |tab| {
-            if !tab.is_active() {
-                return;
+    done.connect_clicked({
+        let window = window.downgrade();
+        move |_| {
+            if let Some(window) = window.upgrade() {
+                window.close();
             }
+        }
+    });
+    let first_name = state_rc.borrow().config.action_wheels.find(id).map(|wheel| wheel.name);
+    let (state_weak, id) = (Rc::downgrade(state_rc), id.to_string());
+    window.connect_unmap(move |_| {
+        let was_open = OPEN.with(|open| open.borrow_mut().take()).is_some();
+        if !is_new || !was_open {
+            return;
+        }
+        let (state_weak, id, first_name) = (state_weak.clone(), id.clone(), first_name.clone());
+        // Once this window has gone, as the next one opens over the main window.
+        glib::idle_add_local_once(move || {
             let Some(state_rc) = state_weak.upgrade() else { return };
-            SHOWN.with(|shown| *shown.borrow_mut() = id.clone());
-            show_page(&state_rc);
-        });
-        flow.insert(&tab, -1);
-    }
-    let add = gtk::Button::new();
-    let add_content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    add_content.append(&gtk::Image::from_icon_name("list-add-symbolic"));
-    add_content.append(&gtk::Label::with_mnemonic("_New Wheel"));
-    add.set_child(Some(&add_content));
-    add.add_css_class("flat");
-    add.set_tooltip_text(Some("Make a wheel of your own"));
-    let state_weak = Rc::downgrade(state_rc);
-    add.connect_clicked(move |_| {
-        let Some(state_rc) = state_weak.upgrade() else { return };
-        change(&state_rc, |wheels| {
-            let name = wheels.new_wheel_name();
-            Some(wheels.add_own(&name))
+            let wheel = state_rc.borrow().config.action_wheels.find(&id);
+            let Some(wheel) = wheel else { return };
+            if wheel.slots.iter().any(Option::is_some) {
+                crate::ui::editor::open_gesture_editor_for_action(&state_rc, wheel_option(&wheel));
+            } else if Some(&wheel.name) == first_name.as_ref() {
+                change(&state_rc, |wheels| wheels.remove_own(&id));
+            }
         });
     });
-    flow.insert(&add, -1);
-    flow
+    window.present();
+    done.grab_focus();
 }
 
 /// The wheel as it opens: its eight slots around its name, each a button that chooses its action.
@@ -353,7 +338,6 @@ fn wheel_buttons(state_rc: &Rc<RefCell<AppState>>, wheel: &Wheel) -> gtk::Box {
             if let Some(state_rc) = state_weak.upgrade() {
                 change(&state_rc, |wheels| {
                     wheels.restore_wheel(&id);
-                    None
                 });
             }
         });
@@ -380,73 +364,8 @@ fn wheel_buttons(state_rc: &Rc<RefCell<AppState>>, wheel: &Wheel) -> gtk::Box {
     buttons
 }
 
-/// Shows the gesture that opens the wheel again, after one was set, changed, cleared or brought
-/// back, if the page is open.
-pub fn refresh_opener(state_rc: &Rc<RefCell<AppState>>) {
-    let state_weak = Rc::downgrade(state_rc);
-    // Once the button that changed it is done, as it's one of those replaced.
-    glib::idle_add_local_once(move || {
-        let Some(state_rc) = state_weak.upgrade() else { return };
-        let shown = OPENER.with(|shown| shown.borrow().as_ref().and_then(|(opener, id)| Some((opener.upgrade()?, id.clone()))));
-        let Some((opener, id)) = shown else { return };
-        let wheel = state_rc.borrow().config.action_wheels.find(&id);
-        let Some(wheel) = wheel else { return };
-        while let Some(child) = opener.first_child() {
-            opener.remove(&child);
-        }
-        opener.append(&opened_by(&state_rc, &wheel));
-    });
-}
-
-/// The gesture that opens the wheel, as the lists of gestures show one: its row opens the window it
-/// was drawn in, which changes and deletes it. Without one, the row draws it. A wheel has one. Any
-/// more, made elsewhere, each have a row too, so none is hidden.
-fn opened_by(state_rc: &Rc<RefCell<AppState>>, wheel: &Wheel) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title("Gesture").build();
-    let opens = ActionType::OpenActionWheel(wheel.id.clone());
-    let gestures: Vec<gestos::config::Gesture> = state_rc
-        .borrow()
-        .config
-        .gestures
-        .iter()
-        .filter(|gesture| !gesture.is_deleted && gesture.actions.first() == Some(&opens))
-        .cloned()
-        .collect();
-    let list = gtk::ListBox::new();
-    list.add_css_class("boxed-list");
-    list.set_selection_mode(gtk::SelectionMode::None);
-    group.add(&list);
-    let state_weak = Rc::downgrade(state_rc);
-    if gestures.is_empty() {
-        let option = EditorActionOption {
-            category: 7,
-            action_type: opens,
-            name: format!("{} Wheel", wheel.name),
-            tooltip: String::new(),
-        };
-        let shown = EditorActionOption { name: "Set Gesture…".to_string(), ..option.clone() };
-        let row = crate::ui::main_window::suggestion_row(&shown, &state_rc.borrow().extension_status, "");
-        list.append(&row);
-        list.connect_row_activated(move |_, _| {
-            if let Some(state_rc) = state_weak.upgrade() {
-                crate::ui::editor::open_gesture_editor_for_action(&state_rc, option.clone());
-            }
-        });
-        return group;
-    }
-    for gesture in &gestures {
-        list.append(&crate::ui::components::create_gesture_row(gesture, state_rc, true));
-    }
-    list.connect_row_activated(move |_, row| {
-        if let (Some(state_rc), Some(gesture)) = (state_weak.upgrade(), gestures.get(row.index() as usize)) {
-            crate::ui::editor::open_gesture(&state_rc, gesture.clone());
-        }
-    });
-    group
-}
-
 fn ask_name(state_rc: &Rc<RefCell<AppState>>, id: &str, name: &str) {
-    let parent = crate::ui::main_window::dialog_parent(&state_rc.borrow());
+    let parent = parent(&state_rc.borrow());
     let dialog = adw::MessageDialog::new(Some(&parent), Some("Rename Wheel"), None);
     let entry = gtk::Entry::new();
     entry.set_text(name);
@@ -466,7 +385,6 @@ fn ask_name(state_rc: &Rc<RefCell<AppState>>, id: &str, name: &str) {
         if let Some(state_rc) = state_weak.upgrade() {
             change(&state_rc, |wheels| {
                 wheels.rename_own(&id, &name);
-                None
             });
         }
     });
@@ -474,7 +392,7 @@ fn ask_name(state_rc: &Rc<RefCell<AppState>>, id: &str, name: &str) {
 }
 
 fn confirm_removal(state_rc: &Rc<RefCell<AppState>>, id: &str, name: &str) {
-    let parent = crate::ui::main_window::dialog_parent(&state_rc.borrow());
+    let parent = parent(&state_rc.borrow());
     let dialog = adw::MessageDialog::new(
         Some(&parent),
         Some(&format!("Delete the wheel \"{name}\"?")),
@@ -490,10 +408,12 @@ fn confirm_removal(state_rc: &Rc<RefCell<AppState>>, id: &str, name: &str) {
             return;
         }
         if let Some(state_rc) = state_weak.upgrade() {
-            change(&state_rc, |wheels| {
-                wheels.remove_own(&id);
-                Some("window".to_string())
-            });
+            if change(&state_rc, |wheels| wheels.remove_own(&id)) {
+                let window = OPEN.with(|open| open.borrow().as_ref().and_then(|(window, _, _)| window.upgrade()));
+                if let Some(window) = window {
+                    window.close();
+                }
+            }
         }
     });
     dialog.present();
@@ -597,7 +517,7 @@ fn matches_search(option: &EditorActionOption, search: &str) -> bool {
 /// it back.
 fn choose_action(state_rc: &Rc<RefCell<AppState>>, wheel_id: &str, slot: usize) {
     let state = state_rc.borrow();
-    let parent = crate::ui::main_window::dialog_parent(&state);
+    let parent = parent(&state);
     let wheel = state.config.action_wheels.find(wheel_id);
     let wheel_name = wheel.as_ref().map(|wheel| wheel.name.clone()).unwrap_or_default();
 
@@ -646,7 +566,6 @@ fn choose_action(state_rc: &Rc<RefCell<AppState>>, wheel_id: &str, slot: usize) 
                 } else {
                     wheels.set_slot(&wheel_id, slot, action);
                 }
-                None
             });
         })
     };

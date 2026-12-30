@@ -617,6 +617,8 @@ fn remember_page(name: &str) {
 fn remembered_page() -> Option<String> {
     let name = std::fs::read_to_string(page_file()?).ok()?;
     let name = name.trim();
+    // Betas had a page for the wheels, which are changed from this category's now.
+    let name = if name == "#action-wheels" { Category::Wheels.name() } else { name };
     (!name.is_empty()).then(|| name.to_string())
 }
 
@@ -702,19 +704,16 @@ fn refresh_sidebar(state_rc: &Rc<RefCell<AppState>>) {
 /// than for actions: what used to be in the Preferences window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SetupPage {
-    ActionWheels,
     CustomActions,
     CustomApps,
     Settings,
 }
 
 impl SetupPage {
-    const ALL: [SetupPage; 4] =
-        [SetupPage::ActionWheels, SetupPage::CustomActions, SetupPage::CustomApps, SetupPage::Settings];
+    const ALL: [SetupPage; 3] = [SetupPage::CustomActions, SetupPage::CustomApps, SetupPage::Settings];
 
     pub fn name(self) -> &'static str {
         match self {
-            SetupPage::ActionWheels => "Action Wheels",
             SetupPage::CustomActions => "Custom Actions",
             SetupPage::CustomApps => "Custom Apps",
             SetupPage::Settings => "Settings",
@@ -723,7 +722,6 @@ impl SetupPage {
 
     fn icon(self) -> &'static str {
         match self {
-            SetupPage::ActionWheels => "media-optical-symbolic",
             SetupPage::CustomActions => "system-run-symbolic",
             SetupPage::CustomApps => "view-app-grid-symbolic",
             SetupPage::Settings => "emblem-system-symbolic",
@@ -733,7 +731,6 @@ impl SetupPage {
     /// As the page the window opens on is kept, apart from the categories' names.
     fn key(self) -> &'static str {
         match self {
-            SetupPage::ActionWheels => "#action-wheels",
             SetupPage::CustomActions => "#custom-actions",
             SetupPage::CustomApps => "#custom-apps",
             SetupPage::Settings => "#settings",
@@ -769,7 +766,6 @@ fn setup_row(setup: SetupPage) -> gtk::ListBoxRow {
 pub fn open_setup_page(state_rc: &Rc<RefCell<AppState>>, setup: SetupPage) {
     let parent: gtk::Window = state_rc.borrow().window.clone().upcast();
     let page: gtk::Widget = match setup {
-        SetupPage::ActionWheels => crate::ui::action_wheels::wheels_page(state_rc).upcast(),
         SetupPage::CustomActions => crate::ui::settings::actions_page(state_rc, &parent).upcast(),
         SetupPage::CustomApps => crate::ui::settings::programs_page(state_rc, &parent).upcast(),
         SetupPage::Settings => crate::ui::settings::general_page(state_rc, &parent).upcast(),
@@ -800,6 +796,8 @@ pub enum Entry {
     /// An app's page, of what's done inside it.
     AppPage(String),
     Category(Category),
+    /// Makes an action wheel.
+    NewWheel,
 }
 
 /// Opens what a row is: a gesture in its editor, an action in a new gesture's, after it's drawn,
@@ -817,6 +815,7 @@ fn open_entry(state_rc: &Rc<RefCell<AppState>>, entry: Entry) {
         Entry::ActionIn(option, apps) => crate::ui::editor::open_gesture_editor_in_apps(state_rc, option, &apps),
         Entry::AppShortcut(app, keys) => crate::ui::editor::open_gesture_editor_for_app_shortcut(state_rc, &app, &keys),
         Entry::Category(category) => open_category(state_rc, Some(category)),
+        Entry::NewWheel => crate::ui::action_wheels::new_wheel(state_rc),
     }
 }
 
@@ -894,6 +893,19 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
             page.apart.append(&row);
             apart_shown.push(Entry::Category(Category::InsideApps));
         }
+        // Wheels are made here, as custom shortcuts are on their page.
+        if category == Category::Wheels {
+            let option = crate::state::EditorActionOption {
+                category: 7,
+                action_type: gestos::config::ActionType::OpenActionWheel(String::new()),
+                name: "New Wheel".to_string(),
+                tooltip: String::new(),
+            };
+            let row = suggestion_row(&option, &state.extension_status, "");
+            row.add_css_class("build-your-own");
+            page.apart.append(&row);
+            apart_shown.push(Entry::NewWheel);
+        }
         for suggestion in &found {
             match suggestion {
                 Suggestion::Action(option) => {
@@ -901,7 +913,7 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
                         g.actions.first().is_some_and(|action| crate::suggestions::is_action_of(action, option))
                     });
                     if its.is_empty() {
-                        page.actions.append(&suggestion_row(option, &state.extension_status, ""));
+                        page.actions.append(&action_row(state_rc, option, &state.extension_status, ""));
                         actions_shown.push(Entry::Action(option.clone()));
                     }
                     for gesture in &its {
@@ -1043,7 +1055,26 @@ fn opens_editor(label: &str) -> String {
     }
 }
 
-pub fn suggestion_row(
+/// An action's row. An action wheel's ends with a button that changes the wheel.
+fn action_row(
+    state_rc: &Rc<RefCell<AppState>>,
+    option: &crate::state::EditorActionOption,
+    status: &crate::extension::ExtensionStatus,
+    query: &str,
+) -> gtk::ListBoxRow {
+    let row = suggestion_row(option, status, query);
+    if let (gestos::config::ActionType::OpenActionWheel(wheel), Some(row_box)) =
+        (&option.action_type, row.child().and_downcast::<gtk::Box>())
+    {
+        crate::ui::components::append_wheel_button(&row_box, state_rc, wheel);
+        // The button takes some of the room above and below the text, so the row is as tall as others.
+        row_box.set_margin_top(5);
+        row_box.set_margin_bottom(5);
+    }
+    row
+}
+
+fn suggestion_row(
     option: &crate::state::EditorActionOption,
     status: &crate::extension::ExtensionStatus,
     query: &str,
@@ -1180,7 +1211,7 @@ fn refresh_suggestions(state_rc: &Rc<RefCell<AppState>>, no_gestures_shown: bool
     state.apart_list.set_visible(!apart.is_empty());
     for suggestion in &found {
         let row = match suggestion {
-            Suggestion::Action(option) => suggestion_row(option, &state.extension_status, &query),
+            Suggestion::Action(option) => action_row(state_rc, option, &state.extension_status, &query),
             Suggestion::Category(category, count) => category_row(*category, *count),
             Suggestion::App(app) => {
                 let title = format!("Actions inside {}", crate::ui::app_picker::app_name(app));
@@ -1235,7 +1266,6 @@ pub fn refresh_gesture_list(state_rc: &Rc<RefCell<AppState>>, select_name: Optio
     refresh_sidebar(state_rc);
     refresh_category_page(state_rc, select_name);
     refresh_app_page(state_rc, select_name);
-    crate::ui::action_wheels::refresh_opener(state_rc);
 }
 
 /// Shows the gestures that match the search. The one named, such as the one just saved, gets the

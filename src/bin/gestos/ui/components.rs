@@ -658,11 +658,50 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, s
 
     // 3. What triggers it, as an action's shortcut would show.
     append_trigger(&main_hbox, gesture);
+    let id = gesture.id.clone();
+    match gesture.actions.first() {
+        Some(ActionType::OpenActionWheel(wheel)) => append_wheel_button(&main_hbox, state_rc, wheel),
+        _ if crate::ui::editor::is_own_shortcut(gesture) => {
+            append_edit_button(&main_hbox, state_rc, "Change Shortcut", move |state_rc| {
+                crate::ui::editor::change_shortcut(state_rc, &id);
+            });
+        }
+        _ => {}
+    }
     row.set_child(Some(&main_hbox));
 
     add_gesture_menu(&row, &gesture.id, state_rc);
     row
 }
+/// Ends a row with a button that changes what its action is, as the row itself changes its gesture.
+fn append_edit_button(
+    row_box: &gtk::Box,
+    state_rc: &Rc<RefCell<AppState>>,
+    label: &str,
+    edit: impl Fn(&Rc<RefCell<AppState>>) + 'static,
+) {
+    let button = gtk::Button::from_icon_name("document-edit-symbolic");
+    button.add_css_class("flat");
+    button.set_valign(gtk::Align::Center);
+    button.set_tooltip_text(Some(label));
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
+    let state_weak = Rc::downgrade(state_rc);
+    button.connect_clicked(move |_| {
+        if let Some(state_rc) = state_weak.upgrade() {
+            edit(&state_rc);
+        }
+    });
+    row_box.append(&button);
+}
+
+/// The button that changes an action wheel, at the end of its row.
+pub fn append_wheel_button(row_box: &gtk::Box, state_rc: &Rc<RefCell<AppState>>, wheel: &str) {
+    let wheel = wheel.to_string();
+    append_edit_button(row_box, state_rc, "Edit Wheel", move |state_rc| {
+        crate::ui::action_wheels::open_wheel(state_rc, &wheel, false);
+    });
+}
+
 /// Ends an action's row with the gesture that triggers it, where a shortcut's keys would be: the
 /// keys to hold, small, as they're part of what triggers it, then its drawing, as tall as the row,
 /// less a little, so it doesn't make the row taller. The apps it's for are the page's or the

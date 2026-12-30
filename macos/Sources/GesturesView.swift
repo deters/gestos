@@ -35,6 +35,10 @@ struct Shown: Decodable, Identifiable, Hashable {
     var optionName: String
     var detail: String
     var variables: Bool
+    /// The action wheel it opens, which a button in its row changes.
+    var wheel: String?
+    /// Whether it's a shortcut the user recorded, whose keys a button in its row changes.
+    var ownShortcut: Bool
 }
 
 struct OptionShown: Decodable, Hashable {
@@ -51,6 +55,8 @@ struct OptionShown: Decodable, Hashable {
     /// For one of an app's shortcuts, its keys, and how its row shows them.
     var detail: String?
     var keys: String?
+    /// For an action wheel's row, the wheel, which a button in it changes.
+    var wheel: String?
 }
 
 /// A row: a gesture, which is its action with its drawing at the end, or an action without one
@@ -208,11 +214,11 @@ enum Route: Hashable {
 enum SidebarItem: Hashable {
     case gestures
     case category(String)
-    case wheels
     case settings
 
     /// As Settings is kept, apart from the categories' keys.
     private static let settingsKept = "#settings"
+    /// Betas had a page for the wheels, which are changed from their category's now.
     private static let wheelsKept = "#action-wheels"
 
     /// As it's kept between launches: empty for "Your Gestures".
@@ -220,7 +226,6 @@ enum SidebarItem: Hashable {
         switch self {
         case .gestures: return ""
         case .category(let category): return category
-        case .wheels: return Self.wheelsKept
         case .settings: return Self.settingsKept
         }
     }
@@ -229,7 +234,7 @@ enum SidebarItem: Hashable {
         switch kept {
         case "": self = .gestures
         case Self.settingsKept: self = .settings
-        case Self.wheelsKept: self = .wheels
+        case Self.wheelsKept: self = .category("Wheels")
         default: self = .category(kept)
         }
     }
@@ -370,7 +375,26 @@ final class GesturesWindowModel: ObservableObject {
         flow = draft.usesEditor ? .editor(draft) : .redraw(draft)
     }
 
-    /// Saves a gesture drawn again in "Draw Gesture".
+    /// Records other keys for a shortcut of the user's. Its gesture stays, and so does a name the
+    /// user gave it. One named after its keys, which its row then shows, is named after the new ones.
+    func changeShortcut(_ gesture: Shown) {
+        var draft = Draft.existing(gesture)
+        if gesture.keys != nil { draft.name = "" }
+        flow = .changeShortcut(draft)
+    }
+
+    /// Makes a wheel, and opens it to choose its actions.
+    func newWheel() {
+        switch call(gestos_change_wheels, WheelChange(kind: "add"), as: String.self) {
+        case .success(let id):
+            changed()
+            flow = .wheel(id, isNew: true)
+        case .failure(let problem):
+            self.problem = problem
+        }
+    }
+
+    /// Saves a gesture changed in "Draw Gesture" or "Set Shortcut".
     func redrawn(_ draft: Draft) {
         switch call(gestos_save_gesture, draft, as: SavedAt.self) {
         case .success(let at):
@@ -435,6 +459,10 @@ enum Flow: Identifiable {
     /// A gesture with only its drawing, drawn again.
     case redraw(Draft)
     case editor(Draft)
+    /// Other keys for a shortcut that has its gesture already.
+    case changeShortcut(Draft)
+    /// An action wheel, by its ID, and whether it was just made.
+    case wheel(String, isNew: Bool)
 
     var id: String {
         switch self {
@@ -442,6 +470,8 @@ enum Flow: Identifiable {
         case .draw: return "draw"
         case .redraw: return "redraw"
         case .editor: return "editor"
+        case .changeShortcut: return "changeShortcut"
+        case .wheel: return "wheel"
         }
     }
 }
@@ -475,10 +505,6 @@ struct GesturesView: View {
                         // A category's page has its own search, which only looks in that page.
                         .searchable(text: $model.pageSearch, placement: .toolbar, prompt: "Search")
                         .id(category)
-                case .wheels:
-                    // Without a search, as Settings.
-                    ActionWheelsView()
-                        .navigationTitle("Action Wheels")
                 case .settings:
                     // Without a search, as on Linux.
                     SettingsView()
@@ -604,14 +630,14 @@ enum WindowKeys {
             return goBack()
         case (3, .command):
             // Settings has no search, so ⌘F searches "Your Gestures", as on Linux.
-            if model.selection == .settings || model.selection == .wheels { model.selection = .gestures }
+            if model.selection == .settings { model.selection = .gestures }
             focusSearch(in: window, typing: nil)
             return true
         default:
             break
         }
         // Typing in Settings stays there, as it has no search.
-        if (model.selection == .settings || model.selection == .wheels) && !(model.narrow && model.listShown) {
+        if model.selection == .settings && !(model.narrow && model.listShown) {
             return false
         }
         // Typing goes to the search of the page in front, unless something else takes text. The
@@ -696,10 +722,11 @@ struct FlowSheet: View {
     var body: some View {
         switch flow {
         case .shortcut(let draft):
-            ShortcutSheet(title: draft.title, keys: "") { keys in
+            ShortcutSheet(title: draft.title, keys: "", notice: { shortcutInUse($0, by: nil) }) { keys in
                 var draft = draft
                 draft.detail = keys
-                model.flow = model.drawOrOpen(draft)
+                // One with another's keys is still one of its own, as its window said.
+                model.flow = .draw(draft)
             } cancel: {
                 model.flow = nil
             }
@@ -727,6 +754,16 @@ struct FlowSheet: View {
             }
         case .editor(let draft):
             GestureEditor(draft: draft)
+        case .changeShortcut(let draft):
+            ShortcutSheet(title: draft.title, keys: draft.detail, notice: { shortcutInUse($0, by: draft.id) }) { keys in
+                var draft = draft
+                draft.detail = keys
+                model.redrawn(draft)
+            } cancel: {
+                model.flow = nil
+            }
+        case .wheel(let id, let isNew):
+            WheelSheet(id: id, isNew: isNew)
         }
     }
 }
@@ -753,7 +790,6 @@ struct SidebarView: View {
             }
             // Last, apart from the actions, as on Linux.
             Section {
-                row("Action Wheels", symbol: "circle.circle", count: 0, item: .wheels)
                 row("Settings", symbol: "gearshape", count: 0, item: .settings)
             }
         }
@@ -896,7 +932,9 @@ struct PageView: View {
     /// inside Apps", as on Linux. Any other action makes a gesture.
     private func open(_ option: OptionShown) {
         model.selected = nil
-        if let category = option.category {
+        if option.key == "new-wheel" {
+            model.newWheel()
+        } else if let category = option.category {
             model.open(category: category)
         } else if option.opensPage, let app = option.app {
             if route == nil {
@@ -1017,6 +1055,25 @@ struct PageHeading: View {
 
 // MARK: - Rows
 
+/// The button at the end of a row that changes what its action is, as the row itself changes its
+/// gesture.
+struct RowEditButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "pencil")
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(label)
+        .accessibilityLabel(label)
+        .padding(.trailing, 10)
+    }
+}
+
 /// A gesture, as the Linux app's rows show one: its action's row, as tall as the others, with what
 /// triggers it at the end, where a shortcut's keys would be: the keys to hold, small, then its
 /// drawing, plain, in the text's colour.
@@ -1028,6 +1085,21 @@ struct GestureRow: View {
     @ObservedObject private var model = GesturesWindowModel.shared
 
     var body: some View {
+        HStack(spacing: 0) {
+            row
+            if let wheel = gesture.wheel {
+                RowEditButton(label: "Edit Wheel") { model.flow = .wheel(wheel, isNew: false) }
+            } else if gesture.ownShortcut {
+                RowEditButton(label: "Change Shortcut") { model.changeShortcut(gesture) }
+            }
+        }
+        .background(selected ? Color.accentColor.opacity(0.12) : .clear)
+        .contextMenu {
+            Button("Delete Gesture", role: .destructive) { model.delete(gesture.id) }
+        }
+    }
+
+    private var row: some View {
         Button {
             model.selected = nil
             model.edit(gesture)
@@ -1080,10 +1152,6 @@ struct GestureRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(selected ? Color.accentColor.opacity(0.12) : .clear)
-        .contextMenu {
-            Button("Delete Gesture", role: .destructive) { model.delete(gesture.id) }
-        }
         .accessibilityLabel(gesture.title)
         .accessibilityHint("Edit the gesture")
     }
@@ -1102,6 +1170,15 @@ struct OptionRow: View {
     }
 
     var body: some View {
+        HStack(spacing: 0) {
+            row
+            if let wheel = option.wheel {
+                RowEditButton(label: "Edit Wheel") { GesturesWindowModel.shared.flow = .wheel(wheel, isNew: false) }
+            }
+        }
+    }
+
+    private var row: some View {
         Button(action: open) {
             HStack(spacing: 12) {
                 if let app = option.app {

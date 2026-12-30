@@ -381,7 +381,7 @@ pub fn options() -> Vec<ActionOption> {
     options.push(option(OpenFolder(String::new()), "Other Folder", Folders));
     // Each action wheel, Gestos's and the user's, as on Linux.
     for wheel in crate::action_wheels::current().wheels() {
-        options.push(option(OpenActionWheel(wheel.id), &format!("{} Wheel", wheel.name), Wheels));
+        options.push(option(OpenActionWheel(wheel.id), &crate::action_wheels::wheel_title(&wheel.name), Wheels));
     }
     if let Ok(apps) = APPS.read() {
         for (id, name) in apps.iter() {

@@ -172,15 +172,29 @@ func shortcutLabel(_ keys: String) -> String {
     keys.isEmpty ? "" : (keys.withCString { taken(gestos_shortcut_label($0)) } ?? keys)
 }
 
-/// "Set Shortcut": the next keys typed are the shortcut. Escape cancels.
+private struct RecordedKeys: Encodable {
+    var keys: String
+    var id: String?
+}
+
+/// What to say about keys that something else has already, other than the gesture they're for.
+func shortcutInUse(_ keys: String, by id: String?) -> String? {
+    (try? call(gestos_shortcut_in_use, RecordedKeys(keys: keys, id: id), as: String?.self).get()) ?? nil
+}
+
+/// "Set Shortcut": the next keys typed are the shortcut. Escape cancels. With something to say about
+/// them, they're set once the user has seen it, or others are typed.
 struct ShortcutSheet: View {
     let title: String
     let keys: String
+    var notice: ((String) -> String?)? = nil
     let set: (String) -> Void
     let cancel: () -> Void
 
     @State private var monitor: Any?
     @State private var unknown = false
+    /// The keys typed that there's something to say about, and what.
+    @State private var typed: (keys: String, notice: String)?
 
     var body: some View {
         VStack(spacing: 14) {
@@ -191,8 +205,13 @@ struct ShortcutSheet: View {
                 .font(.system(size: 40))
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 6)
-            if !keys.isEmpty {
-                Text(shortcutLabel(keys)).font(.title3.monospaced())
+            if !(typed?.keys ?? keys).isEmpty {
+                Text(shortcutLabel(typed?.keys ?? keys)).font(.title3.monospaced())
+            }
+            if let typed {
+                Text(typed.notice)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text(unknown ? "Gestos doesn't know that key. Try another one." : "Press Escape to cancel.")
                 .font(.callout)
@@ -200,6 +219,13 @@ struct ShortcutSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
+                if let typed {
+                    Button("Set") {
+                        stop()
+                        set(typed.keys)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             }
         }
         .padding(24)
@@ -218,9 +244,14 @@ struct ShortcutSheet: View {
                 return nil
             }
             let flags = UInt64(event.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue)
-            if let typed = taken(gestos_shortcut_text(event.keyCode, flags)) {
-                stop()
-                set(typed)
+            if let pressed = taken(gestos_shortcut_text(event.keyCode, flags)) {
+                unknown = false
+                if let said = notice?(pressed) {
+                    typed = (pressed, said)
+                } else {
+                    stop()
+                    set(pressed)
+                }
             } else {
                 unknown = true
             }

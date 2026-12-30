@@ -252,6 +252,12 @@ pub extern "C" fn gestos_existing_gesture(json: *const c_char) -> *mut c_char {
     answer(read::<crate::editing::Edited>(json).and_then(|edited| crate::editing::existing(&edited)))
 }
 
+/// What to say about the keys recorded for a shortcut, given as JSON, if something has them already.
+#[no_mangle]
+pub extern "C" fn gestos_shortcut_in_use(json: *const c_char) -> *mut c_char {
+    answer(read::<crate::editing::Recorded>(json).and_then(|recorded| crate::editing::shortcut_in_use(&recorded)))
+}
+
 /// What the editor shows for the gesture as it's being edited.
 #[no_mangle]
 pub extern "C" fn gestos_option_info(json: *const c_char) -> *mut c_char {

@@ -257,6 +257,15 @@ pub fn wheel_name(id: &str) -> Option<String> {
     })
 }
 
+/// What a wheel is called where it isn't clear that it's one: "Media Wheel", but "My Wheel" as it is.
+pub fn wheel_title(name: &str) -> String {
+    if name.to_lowercase().split_whitespace().any(|word| word == "wheel") {
+        name.to_string()
+    } else {
+        format!("{name} Wheel")
+    }
+}
+
 /// Gestos's own wheels, by ID and name, in the order they're shown.
 pub const BUILT_IN: [(&str, &str); 7] = [
     ("window", "Window"),
@@ -746,6 +755,13 @@ mod tests {
         assert_eq!(settings.new_wheel_name(), "My Wheel");
         settings.add_own("My Wheel");
         assert_eq!(settings.new_wheel_name(), "My Wheel 2");
+    }
+
+    #[test]
+    fn a_wheels_title_says_wheel_once() {
+        assert_eq!(wheel_title("Media"), "Media Wheel");
+        assert_eq!(wheel_title("My Wheel 2"), "My Wheel 2");
+        assert_eq!(wheel_title("Wheels of Steel"), "Wheels of Steel Wheel");
     }
 
     #[test]

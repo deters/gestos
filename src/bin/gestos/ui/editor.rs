@@ -412,10 +412,94 @@ pub fn open_gesture_editor_in_apps(
     let on_set: Rc<dyn Fn()> = Rc::new(move || {
         let keys = keys_set.text().to_string();
         if let (Some(state_rc), false) = (state_set.upgrade(), keys.is_empty()) {
-            draw_new_gesture(&state_rc, action.clone(), Some(keys), apps.clone());
+            // One with another's keys is still one of its own, as its window said.
+            draw_gesture(&state_rc, action.clone(), Some(keys), apps.clone());
         }
     });
-    open_shortcut_recorder(&window, "", &keys, on_set);
+    open_shortcut_recorder(&window, "", &keys, Some(shortcut_notice(state_rc, None)), on_set);
+}
+
+/// Whether a gesture presses a shortcut the user recorded, whose keys can be changed, rather than
+/// one Gestos or an app offers.
+pub fn is_own_shortcut(gesture: &Gesture) -> bool {
+    let Some(ActionType::Keypress(keys)) = gesture.actions.first() else { return false };
+    let offered_by_app = || match gesture.apps.as_slice() {
+        [app] => gestos::app_shortcuts::title_for(app, keys).is_some(),
+        _ => false,
+    };
+    crate::actions::standard_shortcut_name(keys).as_deref() != Some(gesture.name.as_str()) && !offered_by_app()
+}
+
+/// Whether a shortcut's name was made from its keys, rather than given by the user.
+fn is_automatic_shortcut_name(name: &str) -> bool {
+    ["Custom Keyboard Shortcut", "Keyboard Shortcut", "Custom Keyboard Action"].iter().any(|made| name.starts_with(made))
+}
+
+/// What to say about keys being recorded that something else has already: another gesture, or a
+/// standard shortcut. They can be used all the same.
+fn shortcut_in_use(gestures: &[Gesture], keys: &str, own_id: Option<&str>) -> Option<String> {
+    let other = gestures.iter().find(|gesture| {
+        !gesture.is_deleted
+            && Some(gesture.id.as_str()) != own_id
+            && matches!(gesture.actions.first(), Some(ActionType::Keypress(its)) if gestos::app_shortcuts::same_keys(its, keys))
+    });
+    other
+        .map(|gesture| gesture.name.clone())
+        .or_else(|| crate::actions::standard_shortcut_name(keys))
+        .map(|name| format!("\u{201c}{name}\u{201d} already uses this shortcut"))
+}
+
+fn shortcut_notice(state_rc: &Rc<RefCell<AppState>>, own_id: Option<String>) -> Rc<dyn Fn(&str) -> Option<String>> {
+    let state_weak = Rc::downgrade(state_rc);
+    Rc::new(move |keys| {
+        let state_rc = state_weak.upgrade()?;
+        let state = state_rc.borrow();
+        shortcut_in_use(&state.config.gestures, keys, own_id.as_deref())
+    })
+}
+
+/// Records other keys for a shortcut of the user's. Its gesture stays, and so does a name the user
+/// gave it.
+pub fn change_shortcut(state_rc: &Rc<RefCell<AppState>>, id: &str) {
+    let (window, name) = {
+        let state = state_rc.borrow();
+        let Some(gesture) = state.config.gestures.iter().find(|g| g.id == id) else { return };
+        (crate::ui::main_window::dialog_parent(&state), gesture.name.clone())
+    };
+    let recorded = gtk::Entry::new();
+    let on_set: Rc<dyn Fn()> = {
+        let (state_weak, recorded, id) = (Rc::downgrade(state_rc), recorded.clone(), id.to_string());
+        Rc::new(move || {
+            let keys = recorded.text().to_string();
+            if let (Some(state_rc), false) = (state_weak.upgrade(), keys.is_empty()) {
+                set_shortcut_keys(&state_rc, &id, &keys);
+            }
+        })
+    };
+    open_shortcut_recorder(&window, &name, &recorded, Some(shortcut_notice(state_rc, Some(id.to_string()))), on_set);
+}
+
+fn set_shortcut_keys(state_rc: &Rc<RefCell<AppState>>, id: &str, keys: &str) {
+    let mut state = state_rc.borrow_mut();
+    let before = state.config.gestures.clone();
+    let custom = state.action_options.iter().find(|option| crate::suggestions::is_custom_shortcut(option)).cloned();
+    let made_name = custom.map(|option| unique_gesture_name(&get_default_gesture_name(&option, keys), &before, Some(id)));
+    let Some(gesture) = state.config.gestures.iter_mut().find(|g| g.id == id) else { return };
+    gesture.actions = vec![ActionType::Keypress(keys.to_string())];
+    if let (true, Some(made_name)) = (is_automatic_shortcut_name(&gesture.name), made_name) {
+        gesture.name = made_name;
+    }
+    let name = gesture.name.clone();
+    let parent = crate::ui::main_window::dialog_parent(&state);
+    if let Err(e) = state.config.save_to_file() {
+        state.config.gestures = before;
+        drop(state);
+        crate::ui::components::show_error_dialog(&parent, &format!("Couldn't save the change: {e}"));
+        return;
+    }
+    reload_daemon(state.dbus_conn.as_ref(), Some(&parent));
+    drop(state);
+    refresh_gesture_list(state_rc, Some(&name));
 }
 
 /// Asks for the folder "Other Folder" opens, then for the gesture that opens it.
@@ -458,8 +542,8 @@ pub fn open_gesture_editor_for_app_shortcut(state_rc: &Rc<RefCell<AppState>>, ap
     }
 }
 
-/// Asks for a new gesture's drawing, then opens its editor with it. Cancelling the drawing adds
-/// nothing.
+/// Asks for a new gesture's drawing, unless its action has a gesture already: that one opens
+/// instead.
 fn draw_new_gesture(
     state_rc: &Rc<RefCell<AppState>>,
     action: EditorActionOption,
@@ -484,6 +568,17 @@ fn draw_new_gesture(
         open_gesture(state_rc, gesture);
         return;
     }
+    draw_gesture(state_rc, action, keys, apps);
+}
+
+/// Asks for a new gesture's drawing, then opens its editor with it. Cancelling the drawing adds
+/// nothing.
+fn draw_gesture(
+    state_rc: &Rc<RefCell<AppState>>,
+    action: EditorActionOption,
+    keys: Option<String>,
+    apps: Vec<String>,
+) {
     let window = crate::ui::main_window::dialog_parent(&state_rc.borrow());
     // Named as the editor will name it: as the app names its shortcut, or after the action.
     let detail = keys.as_deref().unwrap_or_default();
@@ -895,6 +990,7 @@ fn open_editor(
                 &gesture_name
             },
             &entry_click,
+            None,
             Rc::clone(&udn_click) as Rc<dyn Fn()>,
         );
     });
@@ -1503,5 +1599,41 @@ mod tests {
         let gestures = [gesture("a", "Close"), gesture("b", "Back")];
         assert_eq!(unique_gesture_name("Close", &gestures, Some("a")), "Close");
         assert_eq!(unique_gesture_name("Back", &gestures, Some("a")), "Back (2)");
+    }
+
+    fn pressing(id: &str, name: &str, keys: &str) -> Gesture {
+        Gesture {
+            id: id.to_string(),
+            name: name.to_string(),
+            raw_movement: String::new(),
+            points: Vec::new(),
+            actions: vec![ActionType::Keypress(keys.to_string())],
+            is_custom: true,
+            is_modified: false,
+            is_deleted: false,
+            modifiers: Default::default(),
+            apps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_recorded_shortcuts_can_change_their_keys() {
+        let copy = crate::actions::standard_shortcut_name("Control+C").unwrap();
+        assert!(!is_own_shortcut(&pressing("1", &copy, "Control+C")));
+        assert!(is_own_shortcut(&pressing("2", "My Copy", "Control+C")));
+        assert!(is_own_shortcut(&pressing("3", "Custom Keyboard Shortcut (Ctrl+Alt+K)", "Control+Alt+K")));
+        assert!(is_automatic_shortcut_name("Custom Keyboard Shortcut (Ctrl+Alt+K)"));
+        assert!(!is_automatic_shortcut_name("My Copy"));
+    }
+
+    #[test]
+    fn a_shortcut_in_use_is_named() {
+        let gestures = [pressing("1", "Paste Special", "Control+Alt+V")];
+        let used = shortcut_in_use(&gestures, "Alt+Control+V", None);
+        assert_eq!(used.as_deref(), Some("\u{201c}Paste Special\u{201d} already uses this shortcut"));
+        // Its own keys aren't another's.
+        assert_eq!(shortcut_in_use(&gestures, "Control+Alt+V", Some("1")), None);
+        assert!(shortcut_in_use(&gestures, "Control+C", None).unwrap().contains("Copy"));
+        assert_eq!(shortcut_in_use(&gestures, "Control+Alt+Shift+K", None), None);
     }
 }

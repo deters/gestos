@@ -356,7 +356,7 @@ impl ActionType {
             ActionType::ToggleMiddleClickPaste => "Toggle Middle Click Paste".to_string(),
             ActionType::WheelSlider(target) => format!("Wheel Adjusts {}", target.name()),
             ActionType::OpenActionWheel(id) => {
-                format!("Action Wheel \"{}\"", crate::action_wheels::wheel_name(id).unwrap_or_else(|| id.clone()))
+                crate::action_wheels::wheel_title(&crate::action_wheels::wheel_name(id).unwrap_or_else(|| id.clone()))
             }
         }
     }
