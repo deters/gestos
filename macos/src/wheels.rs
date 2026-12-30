@@ -112,6 +112,8 @@ pub struct ActionShown {
 #[derive(Debug, Serialize)]
 pub struct ActionGroup {
     pub name: &'static str,
+    /// The category's symbol, as the sidebar shows it.
+    pub symbol: &'static str,
     /// Whether it's one the wheel's own actions are in, which the list starts with.
     pub own: bool,
     pub actions: Vec<ActionShown>,
@@ -169,6 +171,7 @@ pub fn actions(wheel_id: &str) -> Result<Vec<ActionGroup>, String> {
         .into_iter()
         .map(|category| ActionGroup {
             name: category.name(),
+            symbol: category.symbol(),
             own: own.contains(&category) || category == Category::Wheels,
             actions: options
                 .iter()

@@ -387,6 +387,7 @@ struct WheelAction: Decodable, Hashable {
 
 struct WheelActionGroup: Decodable, Hashable {
     var name: String
+    var symbol: String
     var own: Bool
     var actions: [WheelAction]
 }
@@ -595,10 +596,9 @@ private struct SlotPicker: View {
     let done: (WheelChange?) -> Void
     @State private var groups: [WheelActionGroup] = []
     @State private var search = ""
-    @State private var showAll = false
+    /// The category whose actions show, by name, or none for the list of categories.
+    @State private var opened: String?
     @FocusState private var searching: Bool
-
-    private var hasOwn: Bool { groups.contains { $0.own && !$0.actions.isEmpty } && groups.contains { !$0.own } }
 
     private func matches(_ action: WheelAction) -> Bool {
         let fold = { (text: String) in text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
@@ -606,11 +606,30 @@ private struct SlotPicker: View {
         return fold(search).split(separator: " ").allSatisfy { name.contains($0) }
     }
 
-    private var shownGroups: [WheelActionGroup] {
-        groups
-            .filter { showAll || !hasOwn || $0.own }
-            .map { WheelActionGroup(name: $0.name, own: $0.own, actions: $0.actions.filter(matches)) }
-            .filter { !$0.actions.isEmpty }
+    private var searchingText: Bool { !search.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// While searching, the actions of every category that match, in one list.
+    private var found: [(group: WheelActionGroup, action: WheelAction)] {
+        groups.flatMap { group in group.actions.filter(matches).map { (group: group, action: $0) } }
+    }
+
+    private func pick(_ action: WheelAction) {
+        done(WheelChange(kind: "slot", wheel: wheel.id, slot: slot, action: action.action))
+    }
+
+    private func actionRow(_ action: WheelAction, in group: String? = nil) -> some View {
+        Button { pick(action) } label: {
+            HStack {
+                Label(action.name, systemImage: action.symbol)
+                Spacer()
+                if let group {
+                    Text(group).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     var body: some View {
@@ -635,36 +654,56 @@ private struct SlotPicker: View {
                     .focused($searching)
                     // Return picks the first action that shows, as in a list of commands.
                     .onSubmit {
-                        if let first = shownGroups.first?.actions.first {
-                            done(WheelChange(kind: "slot", wheel: wheel.id, slot: slot, action: first.action))
+                        if let first = found.first {
+                            pick(first.action)
                         }
                     }
                 Button("Empty") { done(WheelChange(kind: "slot", wheel: wheel.id, slot: slot)) }
                     .help("Leave this slot empty")
             }
-            if hasOwn {
-                Toggle("Show all actions", isOn: $showAll)
-            }
-            List {
-                ForEach(shownGroups, id: \.name) { group in
+            // The categories, each with a chevron, as a Mac's menus have, then the actions of the
+            // one opened. A search lists the actions of every category together.
+            if searchingText {
+                List {
+                    ForEach(found, id: \.action.action) { item in
+                        actionRow(item.action, in: item.group.name)
+                    }
+                }
+                .overlay {
+                    if found.isEmpty && !groups.isEmpty {
+                        Text("No actions match.").foregroundStyle(.secondary)
+                    }
+                }
+            } else if let opened, let group = groups.first(where: { $0.name == opened }) {
+                Button {
+                    self.opened = nil
+                } label: {
+                    Label("Categories", systemImage: "chevron.left")
+                }
+                .buttonStyle(.borderless)
+                List {
                     Section(group.name) {
                         ForEach(group.actions, id: \.action) { action in
-                            Button {
-                                done(WheelChange(kind: "slot", wheel: wheel.id, slot: slot, action: action.action))
-                            } label: {
-                                Label(action.name, systemImage: action.symbol)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+                            actionRow(action)
                         }
                     }
                 }
-            }
-            .overlay {
-                if shownGroups.isEmpty && !groups.isEmpty {
-                    Text(hasOwn && !showAll ? "No actions match. Try \u{201c}Show all actions\u{201d}." : "No actions match.")
-                        .foregroundStyle(.secondary)
+            } else {
+                List {
+                    ForEach(groups, id: \.name) { group in
+                        Button { opened = group.name } label: {
+                            HStack {
+                                Label(group.name, systemImage: group.symbol)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
             HStack {
