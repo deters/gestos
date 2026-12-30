@@ -32,6 +32,8 @@ thread_local! {
     static STYLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The wheel shown, by ID, so the page opens on it again after a change.
     static SHOWN: RefCell<String> = RefCell::new("window".to_string());
+    /// Where the page shows the gesture that opens its wheel, by the wheel's ID.
+    static OPENER: RefCell<Option<(glib::WeakRef<gtk::Box>, String)>> = const { RefCell::new(None) };
 }
 
 fn add_style() {
@@ -150,7 +152,10 @@ pub fn wheels_page(state_rc: &Rc<RefCell<AppState>>) -> gtk::ScrolledWindow {
     if let Some(wheel) = shown {
         content.append(&wheel_view(state_rc, &wheel));
         content.append(&wheel_buttons(state_rc, &wheel));
-        content.append(&opened_by(state_rc, &wheel));
+        let opener = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        opener.append(&opened_by(state_rc, &wheel));
+        OPENER.with(|shown| *shown.borrow_mut() = Some((opener.downgrade(), wheel.id.clone())));
+        content.append(&opener);
     }
 
     let clamp = adw::Clamp::new();
@@ -375,48 +380,92 @@ fn wheel_buttons(state_rc: &Rc<RefCell<AppState>>, wheel: &Wheel) -> gtk::Box {
     buttons
 }
 
-/// The gestures that open the wheel, and a button that draws one.
+/// Shows the gesture that opens the wheel again, after one was set, changed, cleared or brought
+/// back, if the page is open.
+pub fn refresh_opener(state_rc: &Rc<RefCell<AppState>>) {
+    let state_weak = Rc::downgrade(state_rc);
+    // Once the button that changed it is done, as it's one of those replaced.
+    glib::idle_add_local_once(move || {
+        let Some(state_rc) = state_weak.upgrade() else { return };
+        let shown = OPENER.with(|shown| shown.borrow().as_ref().and_then(|(opener, id)| Some((opener.upgrade()?, id.clone()))));
+        let Some((opener, id)) = shown else { return };
+        let wheel = state_rc.borrow().config.action_wheels.find(&id);
+        let Some(wheel) = wheel else { return };
+        while let Some(child) = opener.first_child() {
+            opener.remove(&child);
+        }
+        opener.append(&opened_by(&state_rc, &wheel));
+    });
+}
+
+/// The gesture that opens the wheel, which can be set, changed and cleared. A wheel has one. Any
+/// more, made elsewhere, each have a row too, so none is hidden.
 fn opened_by(state_rc: &Rc<RefCell<AppState>>, wheel: &Wheel) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title("Gestures").build();
+    const TITLE: &str = "Gesture";
+    let group = adw::PreferencesGroup::new();
     let opens = ActionType::OpenActionWheel(wheel.id.clone());
-    let state = state_rc.borrow();
-    let gestures: Vec<&gestos::config::Gesture> = state
+    let gestures: Vec<gestos::config::Gesture> = state_rc
+        .borrow()
         .config
         .gestures
         .iter()
         .filter(|gesture| !gesture.is_deleted && gesture.actions.first() == Some(&opens))
+        .cloned()
         .collect();
+    let controls = |row: &adw::ActionRow| {
+        let controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        row.add_suffix(&controls);
+        controls
+    };
     if gestures.is_empty() {
-        group.set_description(Some("No gesture opens this wheel yet."));
+        let row = adw::ActionRow::builder().title(TITLE).subtitle("No gesture opens this wheel").build();
+        let set = gtk::Button::with_mnemonic("_Set Gesture…");
+        set.set_valign(gtk::Align::Center);
+        let option = EditorActionOption {
+            category: 7,
+            action_type: opens,
+            name: format!("{} Wheel", wheel.name),
+            tooltip: String::new(),
+        };
+        let state_weak = Rc::downgrade(state_rc);
+        set.connect_clicked(move |_| {
+            if let Some(state_rc) = state_weak.upgrade() {
+                crate::ui::editor::open_gesture_editor_for_action(&state_rc, option.clone());
+            }
+        });
+        controls(&row).append(&set);
+        group.add(&row);
+        return group;
     }
     for gesture in gestures {
-        let row = adw::ActionRow::builder().title(glib::markup_escape_text(&gesture.name).as_str()).build();
-        row.set_activatable(true);
-        row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-        let (state_weak, gesture) = (Rc::downgrade(state_rc), gesture.clone());
-        row.connect_activated(move |_| {
+        let subtitle = if gesture.apps.is_empty() {
+            "Draw it to open this wheel".to_string()
+        } else {
+            format!("Draw it to open this wheel in {}", crate::ui::app_picker::apps_named(&gesture.apps))
+        };
+        let row = adw::ActionRow::builder().title(TITLE).subtitle(glib::markup_escape_text(&subtitle).as_str()).build();
+        let controls = controls(&row);
+        crate::ui::components::append_trigger(&controls, &gesture);
+        let clear = gtk::Button::with_mnemonic("C_lear");
+        clear.set_valign(gtk::Align::Center);
+        let (state_weak, id) = (Rc::downgrade(state_rc), gesture.id.clone());
+        clear.connect_clicked(move |_| {
+            if let Some(state_rc) = state_weak.upgrade() {
+                crate::ui::editor::delete_gesture(&state_rc, &id);
+            }
+        });
+        let change = gtk::Button::with_mnemonic("_Change…");
+        change.set_valign(gtk::Align::Center);
+        let state_weak = Rc::downgrade(state_rc);
+        change.connect_clicked(move |_| {
             if let Some(state_rc) = state_weak.upgrade() {
                 crate::ui::editor::open_gesture(&state_rc, gesture.clone());
             }
         });
+        controls.append(&change);
+        controls.append(&clear);
         group.add(&row);
     }
-    let draw = gtk::Button::with_mnemonic("_Add Gesture…");
-    draw.set_valign(gtk::Align::Center);
-    draw.set_tooltip_text(Some("Draw a gesture that opens this wheel"));
-    let option = EditorActionOption {
-        category: 7,
-        action_type: opens,
-        name: format!("{} Wheel", wheel.name),
-        tooltip: String::new(),
-    };
-    let state_weak = Rc::downgrade(state_rc);
-    draw.connect_clicked(move |_| {
-        if let Some(state_rc) = state_weak.upgrade() {
-            crate::ui::editor::open_gesture_editor_for_action(&state_rc, option.clone());
-        }
-    });
-    group.set_header_suffix(Some(&draw));
     group
 }
 

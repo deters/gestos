@@ -492,31 +492,27 @@ struct ActionWheelsView: View {
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder
+    /// The gesture that opens the wheel, which can be set, changed and cleared. A wheel has one. Any
+    /// more, made elsewhere, each have a row too, so none is hidden.
     private func gestures(of wheel: WheelPage) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Gestures").font(.headline)
-                Spacer()
-                Button("Add Gesture…") { model.create(from: wheel.opener) }
-                    .help("Draw a gesture that opens this wheel")
-            }
+        Boxed {
             if wheel.gestures.isEmpty {
-                Text("No gesture opens this wheel yet.").foregroundStyle(.secondary)
+                SettingsRow(title: "Gesture", subtitle: "No gesture opens this wheel") {
+                    Button("Set Gesture…") { model.create(from: wheel.opener) }
+                }
             }
             ForEach(wheel.gestures) { gesture in
-                Button {
-                    model.edit(gesture)
-                } label: {
-                    HStack {
-                        Text(gesture.name)
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
+                if gesture.id != wheel.gestures.first?.id {
+                    RowDivider()
                 }
-                .buttonStyle(.plain)
-                .padding(.vertical, 4)
+                SettingsRow(title: "Gesture", subtitle: "Draw it to open this wheel") {
+                    HStack(spacing: 8) {
+                        DrawingThumbnail(points: gesture.points, held: gesture.held, apps: gesture.apps)
+                            .frame(width: 72, height: 44)
+                        Button("Change…") { model.edit(gesture) }
+                        Button("Clear") { model.delete(gesture.id) }
+                    }
+                }
             }
         }
     }

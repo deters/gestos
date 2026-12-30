@@ -1235,6 +1235,7 @@ pub fn refresh_gesture_list(state_rc: &Rc<RefCell<AppState>>, select_name: Optio
     refresh_sidebar(state_rc);
     refresh_category_page(state_rc, select_name);
     refresh_app_page(state_rc, select_name);
+    crate::ui::action_wheels::refresh_opener(state_rc);
 }
 
 /// Shows the gestures that match the search. The one named, such as the one just saved, gets the
