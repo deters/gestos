@@ -1056,20 +1056,25 @@ struct PageHeading: View {
 // MARK: - Rows
 
 /// The button at the end of a row that changes what its action is, as the row itself changes its
-/// gesture.
+/// gesture. A line sets it apart from the gesture's name and drawing, so it doesn't look like the
+/// row's only action.
 struct RowEditButton: View {
     let label: String
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "pencil")
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
+        HStack(spacing: 6) {
+            Divider()
+                .frame(height: 24)
+            Button(action: action) {
+                Image(systemName: "pencil")
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help(label)
+            .accessibilityLabel(label)
         }
-        .buttonStyle(.borderless)
-        .help(label)
-        .accessibilityLabel(label)
         .padding(.trailing, 10)
     }
 }

@@ -674,6 +674,8 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, s
     row
 }
 /// Ends a row with a button that changes what its action is, as the row itself changes its gesture.
+/// A line sets it apart from the gesture's name and drawing, so it doesn't look like the row's only
+/// action.
 fn append_edit_button(
     row_box: &gtk::Box,
     state_rc: &Rc<RefCell<AppState>>,
@@ -691,7 +693,13 @@ fn append_edit_button(
             edit(&state_rc);
         }
     });
-    row_box.append(&button);
+    let divider = gtk::Separator::new(gtk::Orientation::Vertical);
+    divider.set_margin_top(8);
+    divider.set_margin_bottom(8);
+    let end = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    end.append(&divider);
+    end.append(&button);
+    row_box.append(&end);
 }
 
 /// The button that changes an action wheel, at the end of its row.
