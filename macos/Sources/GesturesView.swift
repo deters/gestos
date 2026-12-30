@@ -51,6 +51,8 @@ struct OptionShown: Decodable, Hashable {
     var paused: Bool
     var category: String?
     var opensPage: Bool
+    /// Whether it makes something new, so its row ends in a plus instead of a pencil.
+    var createsNew: Bool
     var apps: [String]
     /// For one of an app's shortcuts, its keys, and how its row shows them.
     var detail: String?
@@ -855,8 +857,8 @@ struct PageView: View {
         ScrollViewReader { scroller in
             ScrollView {
                 // Laid out as the Linux app's pages: one column in the middle, with a heading over
-                // each list.
-                Clamped {
+                // each list. The margins have room for the buttons beside the rows.
+                Clamped(margin: 48) {
                     VStack(alignment: .leading, spacing: 0) {
                         if let content {
                             // The sidebar and the title name a category, so only an app's page has a
@@ -1057,6 +1059,8 @@ struct PageHeading: View {
 
 /// A small button in a row, with a symbol and no border.
 struct RowIconButton: View {
+    static let size: CGFloat = 28
+
     let symbol: String
     let label: String
     let action: () -> Void
@@ -1064,7 +1068,7 @@ struct RowIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .frame(width: 28, height: 28)
+                .frame(width: Self.size, height: Self.size)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -1073,40 +1077,16 @@ struct RowIconButton: View {
     }
 }
 
-/// The end of a row whose action has settings of its own: a line that sets it apart, then a button
-/// that opens them.
-struct RowSettingsButton: View {
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Divider()
-                .frame(height: 24)
-            RowIconButton(symbol: "slider.horizontal.3", label: label, action: action)
-        }
-    }
-}
-
-/// The end of a gesture's row: a pencil that edits the gesture, as the row itself does, then the
-/// action's settings where it has some. Rows without keep that room empty, so the pencils line up.
-struct RowEditButtons: View {
-    let edit: () -> Void
-    var settingsLabel: String = ""
-    var settings: (() -> Void)? = nil
-
-    var body: some View {
-        HStack(spacing: 6) {
-            RowIconButton(symbol: "pencil", label: "Edit Gesture", action: edit)
-            if let settings {
-                RowSettingsButton(label: settingsLabel, action: settings)
-            } else {
-                RowSettingsButton(label: "", action: {})
-                    .hidden()
-                    .accessibilityHidden(true)
+extension View {
+    /// Puts the button that opens the settings of a row's action beside the row, out of its box, in
+    /// the page's margin. The rows are then as wide with it as without, so the pencils line up.
+    func settingsBeside(_ label: String, action: (() -> Void)?) -> some View {
+        overlay(alignment: .trailing) {
+            if let action {
+                RowIconButton(symbol: "slider.horizontal.3", label: label, action: action)
+                    .offset(x: RowIconButton.size + 8)
             }
         }
-        .padding(.trailing, 10)
     }
 }
 
@@ -1123,15 +1103,12 @@ struct GestureRow: View {
     var body: some View {
         HStack(spacing: 0) {
             row
-            if let wheel = gesture.wheel {
-                RowEditButtons(edit: edit, settingsLabel: "Edit Wheel") { model.flow = .wheel(wheel, isNew: false) }
-            } else if gesture.ownShortcut {
-                RowEditButtons(edit: edit, settingsLabel: "Change Shortcut") { model.changeShortcut(gesture) }
-            } else {
-                RowEditButtons(edit: edit)
-            }
+            // Edits the gesture, as the row itself does.
+            RowIconButton(symbol: "pencil", label: "Edit Gesture", action: edit)
+                .padding(.trailing, 10)
         }
         .background(selected ? Color.accentColor.opacity(0.12) : .clear)
+        .settingsBeside(gesture.wheel != nil ? "Edit Wheel" : "Change Shortcut", action: settings)
         .contextMenu {
             Button("Delete Gesture", role: .destructive) { model.delete(gesture.id) }
         }
@@ -1140,6 +1117,15 @@ struct GestureRow: View {
     private func edit() {
         model.selected = nil
         model.edit(gesture)
+    }
+
+    /// Opens the settings of its action, where it has some: an action wheel's, or a custom
+    /// shortcut's keys.
+    private var settings: (() -> Void)? {
+        if let wheel = gesture.wheel {
+            return { model.flow = .wheel(wheel, isNew: false) }
+        }
+        return gesture.ownShortcut ? { model.changeShortcut(gesture) } : nil
     }
 
     private var row: some View {
@@ -1198,7 +1184,8 @@ struct GestureRow: View {
 }
 
 /// An action without a gesture, a category or an app, as the Linux app's rows: its icon and name.
-/// An action ends in an ellipsis, as it opens the editor, which asks for the gesture first. A
+/// An action ends in an ellipsis, as it opens the editor, which asks for the gesture first, and in
+/// a pencil, or a plus where it makes something new. A
 /// category or an app opens a page, so it ends in a chevron, after how many gestures it has.
 struct OptionRow: View {
     let option: OptionShown
@@ -1212,11 +1199,17 @@ struct OptionRow: View {
     var body: some View {
         HStack(spacing: 0) {
             row
-            if let wheel = option.wheel {
-                RowSettingsButton(label: "Edit Wheel") { GesturesWindowModel.shared.flow = .wheel(wheel, isNew: false) }
+            // Does what the row does, as in the gestures' rows. Rows that open a page have a
+            // chevron instead.
+            if !option.opensPage {
+                RowIconButton(symbol: option.createsNew ? "plus" : "pencil",
+                              label: option.createsNew ? "Create New" : "Set Gesture", action: open)
                     .padding(.trailing, 10)
             }
         }
+        .settingsBeside("Edit Wheel", action: option.wheel.map { wheel in
+            { GesturesWindowModel.shared.flow = .wheel(wheel, isNew: false) }
+        })
     }
 
     private var row: some View {

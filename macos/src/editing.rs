@@ -56,6 +56,9 @@ pub struct OptionShown {
     pub category: Option<Category>,
     /// Whether it opens a page, a category's or an app's, rather than the editor.
     pub opens_page: bool,
+    /// Whether it makes something new, like a command, a custom shortcut or a wheel, rather than
+    /// offering an action as it is. Its row ends in a plus instead of a pencil.
+    pub creates_new: bool,
     /// The apps a gesture made from it starts in, as on an app's page.
     pub apps: Vec<String>,
     /// For one of an app's shortcuts, its keys, which a gesture made from it presses, and how
@@ -85,6 +88,7 @@ pub(crate) fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &
         paused: false,
         category: None,
         opens_page: false,
+        creates_new: catalog::is_custom_shortcut(option) || catalog::is_build_your_own(option),
         apps: Vec::new(),
         detail: None,
         keys: None,
@@ -110,6 +114,7 @@ fn category_shown(category: Category, count: usize) -> OptionShown {
         paused: false,
         category: Some(category),
         opens_page: true,
+        creates_new: false,
         apps: Vec::new(),
         detail: None,
         keys: None,
@@ -129,6 +134,7 @@ fn app_shown(app: &str, name: String, gestures: &[Gesture], paused: &[String]) -
         paused: paused.iter().any(|other| other == app),
         category: None,
         opens_page: true,
+        creates_new: false,
         apps: Vec::new(),
         detail: None,
         keys: None,
@@ -592,6 +598,7 @@ fn category_page(category: Category, gestures: &[Gesture], options: &[ActionOpti
         row.name = "New Wheel".to_string();
         row.category = None;
         row.opens_page = false;
+        row.creates_new = true;
         apart_rows.push(Row::option(row));
     }
     page.add(None, apart_rows, true);
@@ -654,6 +661,7 @@ fn app_page_with(app: &str, gestures: &[Gesture], options: &[ActionOption], menu
                         apps: vec![app.to_string()],
                         detail: Some(shortcut.keys.clone()),
                         keys: crate::keycodes::label(&shortcut.keys),
+                        creates_new: false,
                         ..option_shown(custom, gestures, "")
                     }));
                 }
@@ -1119,6 +1127,19 @@ mod tests {
         // Not on its action's category's page.
         let shortcuts = category_page(Category::KeyboardShortcuts, &[inside], &options, &[]);
         assert!(!titles(&shortcuts).iter().any(|title| title.starts_with("gesture")));
+    }
+
+    #[test]
+    fn only_rows_that_make_something_new_say_so() {
+        let options = catalog::options();
+        let new_ones = |page: &Page| -> Vec<String> {
+            let rows = page.sections.iter().flat_map(|section| &section.rows);
+            rows.filter_map(|row| row.option.as_ref()).filter(|o| o.creates_new).map(|o| o.name.clone()).collect()
+        };
+        assert_eq!(new_ones(&category_page(Category::Wheels, &[], &options, &[])), ["New Wheel"]);
+        let shortcuts = category_page(Category::KeyboardShortcuts, &[], &options, &[]);
+        assert_eq!(new_ones(&shortcuts).len(), 1, "{:?}", new_ones(&shortcuts));
+        assert!(new_ones(&category_page(Category::Windows, &[], &options, &[])).is_empty());
     }
 
     #[test]
