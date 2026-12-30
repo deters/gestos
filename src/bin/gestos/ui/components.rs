@@ -682,8 +682,9 @@ fn append_edit_button(
     label: &str,
     edit: impl Fn(&Rc<RefCell<AppState>>) + 'static,
 ) {
-    let button = gtk::Button::from_icon_name("document-edit-symbolic");
-    button.add_css_class("flat");
+    // Three dots in a circle, as a button that shows more of the row's action.
+    let button = gtk::Button::from_icon_name("view-more-horizontal-symbolic");
+    button.add_css_class("circular");
     button.set_valign(gtk::Align::Center);
     button.set_tooltip_text(Some(label));
     button.update_property(&[gtk::accessible::Property::Label(label)]);

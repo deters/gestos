@@ -1067,7 +1067,8 @@ struct RowEditButton: View {
             Divider()
                 .frame(height: 24)
             Button(action: action) {
-                Image(systemName: "pencil")
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 15))
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
