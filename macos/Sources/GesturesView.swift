@@ -70,6 +70,11 @@ struct PageRow: Decodable {
     var option: OptionShown?
     /// The row that reads the app's menus again, on an app's page.
     var readsMenus: Bool
+
+    /// Whether a button beside it opens its action's settings.
+    var hasSettings: Bool {
+        gesture?.wheel != nil || gesture?.ownShortcut == true || option?.wheel != nil
+    }
 }
 
 struct PageSection: Decodable {
@@ -857,7 +862,7 @@ struct PageView: View {
         ScrollViewReader { scroller in
             ScrollView {
                 // Laid out as the Linux app's pages: one column in the middle, with a heading over
-                // each list. The margins have room for the buttons beside the rows.
+                // each list.
                 Clamped(margin: 48) {
                     VStack(alignment: .leading, spacing: 0) {
                         if let content {
@@ -883,6 +888,9 @@ struct PageView: View {
                                         MenusRow(app: app, name: content.title ?? "", read: content.menusRead == true)
                                     }
                                 }
+                                // A box with settings beside a row is narrower, so the button ends
+                                // where the other boxes do.
+                                .padding(.trailing, section.rows.contains(where: \.hasSettings) ? RowIconButton.besideWidth : 0)
                                 .padding(.bottom, section.apart ? 16 : 24)
                             }
                         }
@@ -1060,6 +1068,8 @@ struct PageHeading: View {
 /// A small button in a row, with a symbol and no border.
 struct RowIconButton: View {
     static let size: CGFloat = 28
+    /// The room one takes beside a box, with the space between them.
+    static let besideWidth = size + 8
 
     let symbol: String
     let label: String
@@ -1078,13 +1088,13 @@ struct RowIconButton: View {
 }
 
 extension View {
-    /// Puts the button that opens the settings of a row's action beside the row, out of its box, in
-    /// the page's margin. The rows are then as wide with it as without, so the pencils line up.
+    /// Puts the button that opens the settings of a row's action beside the row, out of its box,
+    /// which leaves it the room.
     func settingsBeside(_ label: String, action: (() -> Void)?) -> some View {
         overlay(alignment: .trailing) {
             if let action {
                 RowIconButton(symbol: "slider.horizontal.3", label: label, action: action)
-                    .offset(x: RowIconButton.size + 8)
+                    .offset(x: RowIconButton.besideWidth)
             }
         }
     }
