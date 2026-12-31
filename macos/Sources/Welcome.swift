@@ -187,8 +187,6 @@ struct WelcomeView: View {
             WelcomeAnimation()
                 .frame(height: 300)
                 .frame(maxWidth: .infinity)
-            Text("Next, you choose the button that draws and make your first gesture.")
-                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
     }
@@ -217,8 +215,6 @@ struct WelcomeView: View {
             if model.settings.trackpadFingers != 0 && !conflicts.isEmpty {
                 TrackpadNote(fingers: model.settings.trackpadFingers, conflicts: conflicts)
             }
-            Text("You can change this later in Settings, in “Mouse Gestures”.")
-                .foregroundStyle(.secondary)
         }
     }
 
