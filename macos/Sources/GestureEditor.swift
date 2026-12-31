@@ -114,7 +114,7 @@ struct NewActionSheet: View {
             Text(info?.detail == "steps" ? "New Advanced Action" : info?.name ?? "")
                 .font(.headline)
                 .lineLimit(1)
-                .padding(.top, 16)
+                .padding(.vertical, 16)
                 .padding(.horizontal)
             ScrollView {
                 Clamped {
@@ -128,7 +128,7 @@ struct NewActionSheet: View {
                             Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red)
                         }
                     }
-                    .padding(.top, 18)
+                    .padding(.top, 2)
                     .padding(.bottom, 24)
                 }
             }
@@ -146,7 +146,8 @@ struct NewActionSheet: View {
             .padding()
         }
         .frame(width: 640)
-        .frame(minHeight: 320, idealHeight: 400)
+        // Steps need room for a few of them under the name.
+        .frame(minHeight: 320, idealHeight: info?.detail == "steps" ? 600 : 400)
         .onAppear(perform: refresh)
         .onChange(of: draft) { _, _ in refresh() }
         .sheet(isPresented: $recordingKeys) {
