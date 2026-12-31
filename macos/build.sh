@@ -6,6 +6,8 @@
 set -e
 
 cd "$(dirname "$0")"
+# Only what's on GitHub is installed, so that no work is left on this Mac alone.
+../build-aux/check-pushed.sh
 # Signed with the certificate releases are signed with, so this build and the releases share
 # Gestos's Accessibility permission.
 name="Gestos Release Signing"

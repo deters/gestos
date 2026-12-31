@@ -560,7 +560,7 @@ pub enum Suggestion {
     App(String),
 }
 
-fn is_build_your_own(option: &ActionOption) -> bool {
+pub fn is_build_your_own(option: &ActionOption) -> bool {
     match &option.action {
         ActionType::Keyboard(steps) => steps.is_empty(),
         ActionType::Execute(command) => command.text.is_empty(),

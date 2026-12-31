@@ -4,7 +4,6 @@
 use crate::action_wheels::{built_in_wheels, slot_label, Wheel, DIRECTION_NAMES};
 use crate::catalog::{self, ActionOption, Category};
 use crate::config::ActionType;
-use crate::editing::OptionShown;
 use serde::{Deserialize, Serialize};
 
 /// A slot as the page shows it.
@@ -32,8 +31,6 @@ pub struct WheelShown {
     pub slots: Vec<SlotShown>,
     /// Its name where it isn't clear that it's a wheel.
     pub title: String,
-    /// What makes a gesture that opens it.
-    pub opener: OptionShown,
 }
 
 #[derive(Debug, Serialize)]
@@ -58,7 +55,6 @@ fn symbol_of(action: &ActionType, options: &[ActionOption]) -> &'static str {
 fn wheel_shown(
     wheel: &Wheel,
     settings: &crate::action_wheels::WheelSettings,
-    gestures: &[crate::config::Gesture],
     options: &[ActionOption],
 ) -> WheelShown {
     let original = built_in_wheels().into_iter().find(|built_in| wheel.built_in && built_in.id == wheel.id);
@@ -82,8 +78,6 @@ fn wheel_shown(
             }
         })
         .collect();
-    let opens = ActionType::OpenActionWheel(wheel.id.clone());
-    let opener = ActionOption { action: opens.clone(), name: crate::action_wheels::wheel_title(&wheel.name), category: Category::Wheels };
     WheelShown {
         id: wheel.id.clone(),
         name: wheel.name.clone(),
@@ -91,7 +85,6 @@ fn wheel_shown(
         changed: wheel.built_in && settings.wheel_is_changed(&wheel.id),
         slots,
         title: crate::action_wheels::wheel_title(&wheel.name),
-        opener: crate::editing::option_shown(&opener, gestures, ""),
     }
 }
 
@@ -103,7 +96,7 @@ pub fn wheels() -> Result<Wheels, String> {
         wheels: settings
             .wheels()
             .iter()
-            .map(|wheel| wheel_shown(wheel, settings, &config.gestures, &options))
+            .map(|wheel| wheel_shown(wheel, settings, &options))
             .collect(),
     })
 }
@@ -119,6 +112,8 @@ pub struct ActionShown {
 #[derive(Debug, Serialize)]
 pub struct ActionGroup {
     pub name: &'static str,
+    /// The category's symbol, as the sidebar shows it.
+    pub symbol: &'static str,
     /// Whether it's one the wheel's own actions are in, which the list starts with.
     pub own: bool,
     pub actions: Vec<ActionShown>,
@@ -176,6 +171,7 @@ pub fn actions(wheel_id: &str) -> Result<Vec<ActionGroup>, String> {
         .into_iter()
         .map(|category| ActionGroup {
             name: category.name(),
+            symbol: category.symbol(),
             own: own.contains(&category) || category == Category::Wheels,
             actions: options
                 .iter()

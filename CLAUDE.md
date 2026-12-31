@@ -12,6 +12,16 @@
 - When running a program really is the best choice, such as a user's own command or a tool that
   has no library, say so while discussing the change's edge cases, so the user decides.
 
+## Installing only what's on GitHub
+
+- Nothing is installed on a computer, a Mac above all, that isn't on GitHub. Work done on a Mac
+  is committed and pushed to a branch before any build of it is installed, and never left on the
+  Mac alone.
+- Before installing a build made from a clone, run `build-aux/check-pushed.sh`. It stops when
+  there are changes that aren't committed, commits that aren't pushed, or a branch that isn't on
+  GitHub. `macos/build.sh` runs it first. A build from GitHub, a release's or a workflow run's,
+  needs no check.
+
 ## Changelog
 
 [CHANGELOG.md](CHANGELOG.md) follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).

@@ -660,6 +660,9 @@ pub struct YamlConfig {
     /// The IDs of the programs turned on, which show with the apps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub programs_on: Vec<String>,
+    /// The shortcuts, commands and advanced actions the user made, offered with a gesture or not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_actions: Vec<OwnAction>,
     /// The user's own programs, imported, by ID, each as its text.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub own_programs: std::collections::BTreeMap<String, String>,
@@ -675,6 +678,21 @@ pub struct YamlConfig {
     /// The user's changes to Gestos's action wheels, and their own wheels.
     #[serde(default, skip_serializing_if = "crate::action_wheels::WheelSettings::is_empty")]
     pub action_wheels: crate::action_wheels::WheelSettings,
+}
+
+/// A shortcut, command or advanced action the user made, offered as an action until it has a
+/// gesture.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OwnAction {
+    /// The action, written as a gesture's is.
+    #[serde(rename = "do")]
+    pub action: String,
+    /// The name the user gave it, if any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// The apps it's for. With none, it's for all of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -748,6 +766,8 @@ pub struct Configuration {
     /// The IDs of the programs turned on, which show with the apps, and that windows are told
     /// apart by. Those that come with Gestos are off until they're here.
     pub programs_on: Vec<String>,
+    /// The shortcuts, commands and advanced actions the user made, offered with a gesture or not.
+    pub own_actions: Vec<OwnAction>,
     /// The user's own programs, imported, by ID, each as its text. They take the place of those
     /// that come with Gestos with the same ID.
     pub own_programs: std::collections::BTreeMap<String, String>,
@@ -1105,23 +1125,23 @@ impl Configuration {
                 }
             }
         }
-        for gesture in self.gestures.iter().filter(|g| !g.is_deleted) {
-            for action in &gesture.actions {
-                let run: Vec<&String> = match action {
-                    ActionType::Execute(command) => vec![&command.text],
-                    ActionType::Keyboard(steps) => steps
-                        .iter()
-                        .filter_map(|step| match step {
-                            crate::key_steps::KeyStep::Run(command) => Some(&command.text),
-                            _ => None,
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                for command in run {
-                    if !command.trim().is_empty() && !commands.contains(command) {
-                        commands.push(command.clone());
-                    }
+        let own: Vec<ActionType> = self.own_actions.iter().filter_map(|own| ActionType::from_string(&own.action)).collect();
+        let in_gestures = self.gestures.iter().filter(|g| !g.is_deleted).flat_map(|g| &g.actions);
+        for action in in_gestures.chain(&own) {
+            let run: Vec<&String> = match action {
+                ActionType::Execute(command) => vec![&command.text],
+                ActionType::Keyboard(steps) => steps
+                    .iter()
+                    .filter_map(|step| match step {
+                        crate::key_steps::KeyStep::Run(command) => Some(&command.text),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for command in run {
+                if !command.trim().is_empty() && !commands.contains(command) {
+                    commands.push(command.clone());
                 }
             }
         }
@@ -1158,6 +1178,7 @@ impl Configuration {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -1199,6 +1220,7 @@ impl Configuration {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -1225,6 +1247,7 @@ impl Configuration {
         self.disabled_templates = parsed.disabled_templates;
         self.action_templates = parsed.action_templates;
         self.programs_on = parsed.programs_on;
+        self.own_actions = parsed.own_actions;
         self.own_programs = parsed.own_programs;
         self.gestures_paused = parsed.gestures_paused;
         self.key_slider = parsed.key_slider.as_deref().and_then(crate::slider::SliderTarget::parse);
@@ -1383,6 +1406,7 @@ impl Configuration {
             disabled_templates: self.disabled_templates.clone(),
             action_templates: self.action_templates.clone(),
             programs_on: self.programs_on.clone(),
+            own_actions: self.own_actions.clone(),
             own_programs: self.own_programs.clone(),
             gestures_paused: self.gestures_paused.clone(),
             key_slider: self.key_slider.map(|target| target.key().to_string()),
@@ -1730,6 +1754,21 @@ mod tests {
     }
 
     #[test]
+    fn actions_made_without_a_gesture_are_kept() {
+        let file = TempConfig::new("made-actions", "");
+        let mut config = Configuration::load_from_file(&file.0).unwrap();
+        assert!(!config.to_yaml().unwrap().contains("own_actions"));
+        config.own_actions = vec![
+            OwnAction { action: "keypress Super+K".into(), ..Default::default() },
+            OwnAction { action: "exec echo a\necho b".into(), name: "Jump".into(), apps: vec!["com.apple.Safari".into()] },
+        ];
+        let read = TempConfig::new("made-actions-read", &config.to_yaml().unwrap());
+        assert_eq!(Configuration::load_from_file(&read.0).unwrap().own_actions, config.own_actions);
+        // Importing a configuration shows the commands they'd run.
+        assert_eq!(config.commands(), ["echo a\necho b"]);
+    }
+
+    #[test]
     fn the_programs_turned_on_and_the_users_own_are_kept() {
         let program = "gestos-app: 1\nid: my-game\nname: My Game\nwindows:\n  classes: [MyGame]\n";
         let file = TempConfig::new("programs", "");
@@ -1883,6 +1922,7 @@ mod tests {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -1909,6 +1949,7 @@ mod tests {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -1939,6 +1980,7 @@ mod tests {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -2044,6 +2086,7 @@ mod tests {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -2163,6 +2206,7 @@ mod tests {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -2190,6 +2234,7 @@ mod tests {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -2252,6 +2297,7 @@ mod tests {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -2286,6 +2332,7 @@ mod tests {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -2316,6 +2363,7 @@ mod tests {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
@@ -2389,6 +2437,7 @@ mod tests {
             disabled_templates: Vec::new(),
             action_templates: Default::default(),
             programs_on: Vec::new(),
+            own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
             key_slider: None,
