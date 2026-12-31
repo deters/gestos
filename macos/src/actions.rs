@@ -682,6 +682,21 @@ fn run_action(action: &ActionType, context: &Context) -> Result<(), String> {
 /// was copied first, so the step after gets what they copy. What a command prints is kept for a
 /// step that shows it or types it. A step that fails stops the rest, which may count on it.
 fn run_steps(steps: &[KeyStep], context: &Context) -> Result<(), String> {
+    // A step can do an action that has steps of its own, which could do the first one again.
+    thread_local!(static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+    if DEPTH.get() >= MAX_NESTED_STEPS {
+        return Err("The steps of this action do the action itself".to_string());
+    }
+    DEPTH.set(DEPTH.get() + 1);
+    let done = run_each_step(steps, context);
+    DEPTH.set(DEPTH.get() - 1);
+    done
+}
+
+/// How deep steps can do actions that have steps of their own.
+const MAX_NESTED_STEPS: u32 = 5;
+
+fn run_each_step(steps: &[KeyStep], context: &Context) -> Result<(), String> {
     let copies = crate::key_steps::copies_for_commands(steps);
     let mut just_copied = CopyWait::Nothing;
     let mut printed: Option<String> = None;
@@ -715,6 +730,13 @@ fn run_steps(steps: &[KeyStep], context: &Context) -> Result<(), String> {
             }
             // Its result is kept as what a command prints, for a step that shows it or types it.
             KeyStep::AppleScript(script) => printed = Some(run_applescript(script)?),
+            KeyStep::Action(text) => match crate::key_steps::step_for_action(text) {
+                Some(KeyStep::Action(text)) => {
+                    let action = ActionType::from_string(&text).ok_or_else(|| format!("\"{text}\" isn't an action"))?;
+                    run_action(&action, context)?;
+                }
+                _ => return Err(format!("\"{text}\" can't be a step")),
+            },
             // A command that printed nothing has nothing to show.
             KeyStep::Show(seconds) => {
                 if let Some(text) = printed.as_deref().and_then(|text| {

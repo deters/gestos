@@ -100,6 +100,8 @@ enum StepFile {
     Show(u32),
     /// An AppleScript, which only Gestos for macOS runs.
     AppleScript(String),
+    /// One of Gestos's own actions, as gestures keep it, like `lock-screen`.
+    Action(String),
 }
 
 #[derive(serde::Deserialize)]
@@ -123,6 +125,8 @@ impl From<StepFile> for KeyStep {
             StepFile::Open(app) => KeyStep::Open(app),
             StepFile::Show(seconds) => KeyStep::Show(seconds.clamp(1, MAX_SHOW_SECONDS)),
             StepFile::AppleScript(script) => KeyStep::AppleScript(script.trim().to_string()),
+            // One that can't be a step is refused when it runs, with what's wrong.
+            StepFile::Action(action) => crate::key_steps::step_for_action(&action).unwrap_or(KeyStep::Action(action)),
         }
     }
 }
@@ -303,6 +307,7 @@ pub fn with_steps(text: &str, steps: &[KeyStep]) -> Result<String, String> {
                 KeyStep::Open(app) => ("open", app.as_str().into()),
                 KeyStep::Show(seconds) => ("show", (*seconds).into()),
                 KeyStep::AppleScript(script) => ("applescript", script.trim().into()),
+                KeyStep::Action(action) => ("action", action.as_str().into()),
             };
             Value::Mapping(Mapping::from_iter([(kind.into(), value)]))
         })

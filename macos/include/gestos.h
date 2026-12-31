@@ -35,6 +35,7 @@ void gestos_set_wheel_panel(void (*show)(const char *json));
 void gestos_wheel_chosen(int32_t slot);
 char *gestos_wheels(void);
 char *gestos_wheel_actions(const char *id);
+char *gestos_step_actions(void);
 char *gestos_change_wheels(const char *json);
 void gestos_read_app_shortcuts(const char *app, bool asked);
 char *gestos_option_info(const char *json);

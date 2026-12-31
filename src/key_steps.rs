@@ -29,6 +29,24 @@ pub enum KeyStep {
     /// An AppleScript, run on macOS, finished before the steps after it. Its result is kept, as
     /// what a command prints, for a step that shows it or types it.
     AppleScript(String),
+    /// One of Gestos's own actions, as its text, like `mac left-half`. Only ever one that
+    /// `step_for_action` gives, so that a command is always a step that says so.
+    Action(String),
+}
+
+/// The step that does an action: a step of its own for keys, a command or an app to open, as those
+/// have, and otherwise one that does it. None for what only a gesture can do, like opening an action
+/// wheel, and for several steps.
+pub fn step_for_action(text: &str) -> Option<KeyStep> {
+    use crate::config::ActionType;
+    match ActionType::from_string(text)? {
+        ActionType::Keypress(keys) if keys.is_empty() => None,
+        ActionType::Keypress(keys) => Some(KeyStep::Press(keys)),
+        ActionType::Execute(command) => Some(KeyStep::Run(command)),
+        ActionType::Keyboard(mut steps) if steps.len() == 1 => steps.pop(),
+        ActionType::Keyboard(_) | ActionType::OpenActionWheel(_) | ActionType::WheelSlider(_) | ActionType::Abort => None,
+        action => Some(KeyStep::Action(action.to_string())),
+    }
 }
 
 /// What a copy step copies for the command after it: the selected files, as a file manager copies
@@ -113,6 +131,7 @@ fn parse_step(step: &str) -> Option<KeyStep> {
             Some(KeyStep::Show(seconds.clamp(1, MAX_SHOW_SECONDS)))
         }
         "applescript" => unquote(rest).map(KeyStep::AppleScript),
+        "action" => unquote(rest).and_then(|text| step_for_action(&text)),
         _ => None,
     }
 }
@@ -165,6 +184,7 @@ pub fn format_steps(steps: &[KeyStep]) -> String {
             KeyStep::Copy(CopyKind::Text) => "copy text".to_string(),
             KeyStep::Show(seconds) => format!("show {seconds}"),
             KeyStep::AppleScript(script) => format!("applescript {}", quote(script)),
+            KeyStep::Action(action) => format!("action {}", quote(action)),
         })
         .collect::<Vec<_>>()
         .join("; ")
@@ -184,6 +204,8 @@ pub fn describe_steps(steps: &[KeyStep]) -> String {
             KeyStep::Copy(CopyKind::Text) => "copy the selected text".to_string(),
             KeyStep::Show(seconds) => format!("show the result for {seconds} s"),
             KeyStep::AppleScript(_) => "run an AppleScript".to_string(),
+            KeyStep::Action(action) => crate::config::ActionType::from_string(action)
+                .map_or_else(|| action.clone(), |action| action.get_description()),
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -315,6 +337,22 @@ pub fn app_name(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_action_is_a_step_and_never_hides_a_command() {
+        let steps = parse_steps(r#"action "lock-screen"; wait 200; action "mac left-half""#);
+        assert_eq!(steps, [KeyStep::Action("lock-screen".into()), KeyStep::Wait(200), KeyStep::Action("mac left-half".into())]);
+        assert_eq!(parse_steps(&format_steps(&steps)), steps);
+        // Those with a step of their own become it, so they're listed wherever commands are.
+        assert_eq!(parse_steps(r#"action "exec rm -r x""#), [KeyStep::Run(ShellCommand::new("rm -r x", false))]);
+        assert_eq!(parse_steps(r#"action "keypress Super+C""#), [KeyStep::Press("Super+C".into())]);
+        assert_eq!(parse_steps(r#"action "keyboard open org.x.App""#), [KeyStep::Open("org.x.App".into())]);
+        assert_eq!(parse_steps(r#"action "keyboard run \"rm x\"""#), [KeyStep::Run(ShellCommand::new("rm x", false))]);
+        // Only a gesture opens a wheel, and several steps aren't one.
+        for text in ["open-action-wheel apps", "abort", "keypress ", "keyboard wait 1; wait 2", "nothing-like-it"] {
+            assert_eq!(step_for_action(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn apps_that_share_a_name_say_which_they_are() {

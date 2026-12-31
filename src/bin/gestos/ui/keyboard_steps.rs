@@ -45,6 +45,7 @@ fn step_name(step: &KeyStep) -> &'static str {
         KeyStep::Copy(_) => "Copy",
         KeyStep::Show(_) => "Result",
         KeyStep::AppleScript(_) => "AppleScript",
+        KeyStep::Action(_) => "Action",
     }
 }
 
@@ -60,6 +61,7 @@ pub fn step_icon(step: &KeyStep) -> &'static str {
         KeyStep::Copy(_) => COPY_ICON,
         KeyStep::Show(_) => SHOW_ICON,
         KeyStep::AppleScript(_) => RUN_ICON,
+        KeyStep::Action(_) => OPEN_ICON,
     }
 }
 
@@ -335,6 +337,15 @@ impl StepsEditor {
             KeyStep::AppleScript(script) => {
                 let first = script.lines().next().unwrap_or_default();
                 let label = gtk::Label::new(Some(&format!("{first} (only on macOS)")));
+                label.set_xalign(0.0);
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                label.add_css_class("dim-label");
+                content.append(&label);
+            }
+            // The same, until Linux runs these too.
+            KeyStep::Action(_) => {
+                let does = gestos::key_steps::describe_steps(std::slice::from_ref(step));
+                let label = gtk::Label::new(Some(&format!("{does} (only on macOS)")));
                 label.set_xalign(0.0);
                 label.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 label.add_css_class("dim-label");

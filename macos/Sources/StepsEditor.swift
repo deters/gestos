@@ -16,6 +16,8 @@ enum Step: Codable, Equatable {
     case copy(String)
     case show(UInt32)
     case appleScript(String)
+    /// One of Gestos's own actions, as its text.
+    case action(String)
 
     private struct Key: CodingKey {
         var stringValue: String
@@ -47,6 +49,7 @@ enum Step: Codable, Equatable {
             self = .run(text: text.text, variables: text.variables)
         case "Copy": self = .copy(try container.decode(String.self, forKey: key))
         case "AppleScript": self = .appleScript(try container.decode(String.self, forKey: key))
+        case "Action": self = .action(try container.decode(String.self, forKey: key))
         default: self = .show(try container.decode(UInt32.self, forKey: key))
         }
     }
@@ -62,6 +65,7 @@ enum Step: Codable, Equatable {
         case .copy(let kind): try container.encode(kind, forKey: Key("Copy"))
         case .show(let seconds): try container.encode(seconds, forKey: Key("Show"))
         case .appleScript(let script): try container.encode(script, forKey: Key("AppleScript"))
+        case .action(let action): try container.encode(action, forKey: Key("Action"))
         }
     }
 
@@ -76,6 +80,7 @@ enum Step: Codable, Equatable {
         case .copy: return "Copy"
         case .show: return "Show the result for"
         case .appleScript: return "Run AppleScript"
+        case .action: return "Do"
         }
     }
 
@@ -113,6 +118,10 @@ struct StepsEditor: View {
     @State private var editingScript: Int?
     /// The step whose app is being picked, -1 for a new one, which is only added once one is.
     @State private var pickingApp: Int?
+    /// The step whose Gestos action is being chosen, -1 for a new one.
+    @State private var choosingAction: Int?
+    /// Gestos's actions a step can do, by category.
+    @State private var actions: [WheelActionGroup] = []
     /// The step under the pointer, which shows how to move and remove it.
     @State private var hovered: Int?
     /// The step being dragged, where it is now.
@@ -151,6 +160,21 @@ struct StepsEditor: View {
                 editingScript = nil
             } cancel: {
                 editingScript = nil
+            }
+        }
+        .onAppear {
+            if case .success(let found) = answer(gestos_step_actions(), as: [WheelActionGroup].self) { actions = found }
+        }
+        .sheet(isPresented: Binding(get: { choosingAction != nil }, set: { if !$0 { choosingAction = nil } })) {
+            StepActionSheet(groups: actions) { action in
+                if let index = choosingAction {
+                    change(Steps.read(text)) { steps in
+                        if steps.indices.contains(index) { steps[index] = .action(action.action) } else { steps.append(.action(action.action)) }
+                    }
+                }
+                choosingAction = nil
+            } cancel: {
+                choosingAction = nil
             }
         }
         .sheet(isPresented: Binding(get: { pickingApp != nil }, set: { if !$0 { pickingApp = nil } })) {
@@ -279,6 +303,7 @@ struct StepsEditor: View {
                 addItem("Press a Shortcut…", "keyboard") { recording = -1 }
                 addItem("Type Text", "character.cursor.ibeam") { add(.type(text: "", variables: false)) }
                 addItem("Copy What Is Selected", "doc.on.doc") { add(.copy("Files")) }
+                addItem("Do a Gestos Action…", "hand.draw") { choosingAction = -1 }
                 addItem("Wait", "hourglass") { add(.wait(200)) }
             }
             Section("Scripts") {
@@ -361,6 +386,13 @@ struct StepsEditor: View {
             }
             .buttonStyle(StepValueStyle())
             .help("Edit Script")
+        case .action(let action):
+            let shown = actions.lazy.flatMap(\.actions).first { $0.action == action }
+            Button { choosingAction = index } label: {
+                Label(shown?.name ?? action, systemImage: shown?.symbol ?? "hand.draw").lineLimit(1)
+            }
+            .buttonStyle(StepValueStyle())
+            .help("Choose Another Action")
         case .show(let seconds):
             Stepper("\(seconds) s", value: Binding(get: { Int(seconds) }, set: { new in change(steps) { $0[index] = .show(UInt32(max(1, min(60, new)))) } }), in: 1...60)
         }
@@ -398,6 +430,27 @@ struct StepsEditor: View {
         change(Steps.read(text)) {
             if $0.indices.contains(index), $0.indices.contains(other) { $0.swapAt(index, other) }
         }
+    }
+}
+
+/// Chooses the Gestos action a step does.
+private struct StepActionSheet: View {
+    let groups: [WheelActionGroup]
+    let pick: (WheelAction) -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Do a Gestos Action").font(.headline)
+            ActionChooser(groups: groups, pick: pick) { EmptyView() }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 460, height: 600)
     }
 }
 

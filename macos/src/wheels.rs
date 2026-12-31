@@ -188,6 +188,34 @@ pub fn actions(wheel_id: &str) -> Result<Vec<ActionGroup>, String> {
         .collect())
 }
 
+/// The actions a step of an advanced action can do, by category, as the wheels list theirs.
+/// Shortcuts and apps are among them, and become steps of their own kind.
+pub fn step_actions() -> Vec<ActionGroup> {
+    let options = catalog::options();
+    let mut categories: Vec<Category> = options.iter().map(|option| option.category).collect();
+    categories.sort();
+    categories.dedup();
+    categories
+        .into_iter()
+        .map(|category| ActionGroup {
+            name: category.name(),
+            symbol: category.symbol(),
+            own: false,
+            actions: options
+                .iter()
+                .filter(|option| option.category == category && fits_in_slot(option))
+                .filter(|option| crate::key_steps::step_for_action(&option.key()).is_some())
+                .map(|option| ActionShown {
+                    action: option.key(),
+                    name: option.name.clone(),
+                    symbol: catalog::action_symbol(&option.action, option.category),
+                })
+                .collect(),
+        })
+        .filter(|group| !group.actions.is_empty())
+        .collect()
+}
+
 /// A change on the page.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

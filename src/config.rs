@@ -108,6 +108,9 @@ impl ActionType {
                     | crate::key_steps::KeyStep::Type(_)
                     | crate::key_steps::KeyStep::Copy(_) => true,
                     crate::key_steps::KeyStep::Run(command) => command.variables,
+                    crate::key_steps::KeyStep::Action(action) => {
+                        ActionType::from_string(action).is_some_and(|action| action.acts_on_active_app())
+                    }
                     _ => false,
                 }),
             // GNOME's shortcuts for the window in use, like "move-to-workspace-left".

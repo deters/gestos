@@ -383,6 +383,10 @@ fn action_summary(action: &ActionType) -> String {
                     KeyStep::Copy(kind) => format!("copy {kind:?}").to_lowercase(),
                     KeyStep::Show(seconds) => format!("show {seconds}"),
                     KeyStep::AppleScript(_) => "applescript (left out)".to_string(),
+                    // Without its own text, which can be a folder's path.
+                    KeyStep::Action(action) => {
+                        format!("action {}", action.split_whitespace().next().unwrap_or_default())
+                    }
                 })
                 .collect();
             format!("keyboard [{}]", steps.join("; "))

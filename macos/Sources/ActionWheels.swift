@@ -595,13 +595,59 @@ private struct WheelEditor: View {
 }
 
 /// Chooses what a slot does: an action from the list, which can be searched, another wheel, or
-/// nothing. It starts with the wheel's own kinds of actions, and "Show All Actions" shows the
+/// nothing. It starts with the wheel's own kinds of actions, before the
 /// rest. A slot of Gestos's wheel that was changed says what Gestos has there, and puts it back.
 private struct SlotPicker: View {
     let wheel: WheelPage
     let slot: Int
     let done: (WheelChange?) -> Void
     @State private var groups: [WheelActionGroup] = []
+
+    var body: some View {
+        let current = wheel.slots[slot]
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(wheel.name) – \(current.direction)").font(.headline)
+            if current.changed {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("You changed this slot")
+                        Text("Gestos has \(current.defaultLabel ?? "nothing") here.").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Restore Default") { done(WheelChange(kind: "restore_slot", wheel: wheel.id, slot: slot)) }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+            }
+            ActionChooser(groups: groups) { action in
+                done(WheelChange(kind: "slot", wheel: wheel.id, slot: slot, action: action.action))
+            } beside: {
+                Button("Empty") { done(WheelChange(kind: "slot", wheel: wheel.id, slot: slot)) }
+                    .help("Leave this slot empty")
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { done(nil) }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 460, height: 600)
+        .onAppear {
+            if case .success(let found) = wheel.id.withCString({ answer(gestos_wheel_actions($0), as: [WheelActionGroup].self) }) {
+                groups = found
+            }
+        }
+    }
+}
+
+/// An action chosen from their categories, or from a search of them all, for an action wheel's slot
+/// or a step.
+struct ActionChooser<Beside: View>: View {
+    let groups: [WheelActionGroup]
+    let pick: (WheelAction) -> Void
+    /// What's beside the search.
+    @ViewBuilder let beside: () -> Beside
     @State private var search = ""
     /// The category whose actions show, by name, or none for the list of categories.
     @State private var opened: String?
@@ -620,10 +666,6 @@ private struct SlotPicker: View {
         groups.flatMap { group in group.actions.filter(matches).map { (group: group, action: $0) } }
     }
 
-    private func pick(_ action: WheelAction) {
-        done(WheelChange(kind: "slot", wheel: wheel.id, slot: slot, action: action.action))
-    }
-
     private func actionRow(_ action: WheelAction, in group: String? = nil) -> some View {
         Button { pick(action) } label: {
             HStack {
@@ -640,21 +682,7 @@ private struct SlotPicker: View {
     }
 
     var body: some View {
-        let current = wheel.slots[slot]
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(wheel.name) – \(current.direction)").font(.headline)
-            if current.changed {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text("You changed this slot")
-                        Text("Gestos has \(current.defaultLabel ?? "nothing") here.").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Restore Default") { done(WheelChange(kind: "restore_slot", wheel: wheel.id, slot: slot)) }
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
-            }
             HStack {
                 TextField("Search actions", text: $search)
                     .textFieldStyle(.roundedBorder)
@@ -665,8 +693,7 @@ private struct SlotPicker: View {
                             pick(first.action)
                         }
                     }
-                Button("Empty") { done(WheelChange(kind: "slot", wheel: wheel.id, slot: slot)) }
-                    .help("Leave this slot empty")
+                beside()
             }
             // The categories, each with a chevron, as a Mac's menus have, then the actions of the
             // one opened. A search lists the actions of every category together.
@@ -713,19 +740,7 @@ private struct SlotPicker: View {
                     }
                 }
             }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { done(nil) }
-                    .keyboardShortcut(.cancelAction)
-            }
         }
-        .padding(16)
-        .frame(width: 460, height: 600)
-        .onAppear {
-            if case .success(let found) = wheel.id.withCString({ answer(gestos_wheel_actions($0), as: [WheelActionGroup].self) }) {
-                groups = found
-            }
-            searching = true
-        }
+        .onAppear { searching = true }
     }
 }

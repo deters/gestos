@@ -233,6 +233,12 @@ pub extern "C" fn gestos_wheel_actions(id: *const c_char) -> *mut c_char {
     answer(given(id).ok_or_else(|| "No wheel was given".to_string()).and_then(|id| crate::wheels::actions(&id)))
 }
 
+/// The actions a step of an advanced action can do, by category.
+#[no_mangle]
+pub extern "C" fn gestos_step_actions() -> *mut c_char {
+    answer(Ok(crate::wheels::step_actions()))
+}
+
 /// Changes the wheels, as given as JSON, and answers with the wheel to show then.
 #[no_mangle]
 pub extern "C" fn gestos_change_wheels(json: *const c_char) -> *mut c_char {
