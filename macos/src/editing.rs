@@ -57,22 +57,21 @@ pub struct OptionShown {
     /// Whether it opens a page, a category's or an app's, rather than the editor.
     pub opens_page: bool,
     /// Whether it makes something new, like a command, a custom shortcut or a wheel, rather than
-    /// offering an action as it is. Its row ends in a plus instead of a pencil.
+    /// offering an action as it is. Its row ends in a plus instead of a chevron.
     pub creates_new: bool,
     /// The apps a gesture made from it starts in, as on an app's page.
     pub apps: Vec<String>,
-    /// For one of an app's shortcuts, its keys, which a gesture made from it presses, and how
-    /// its row shows them.
+    /// For one of an app's shortcuts, its keys, which a gesture made from it presses, and for an
+    /// action the user made, its keys, command or steps.
     pub detail: Option<String>,
-    pub keys: Option<String>,
-    /// For an action wheel's row, the wheel, which a button in it changes.
+    /// For an action wheel's row, the wheel, which its details change.
     pub wheel: Option<String>,
-    /// For an action template's row, its ID, whose steps a button in it customizes.
+    /// For an action template's row, its ID, whose steps its details customize.
     pub template: Option<String>,
     /// Whether the command in `detail` is given what's copied or selected.
     pub variables: bool,
-    /// For an action the user made that has no gesture yet, the action, which a button in its row
-    /// changes or deletes, and what selects its row.
+    /// For an action the user made that has no gesture yet, the action, which its details
+    /// change or delete, and what selects its row.
     pub own: Option<OwnAction>,
     pub own_row: Option<String>,
 }
@@ -99,7 +98,6 @@ pub(crate) fn option_shown(option: &ActionOption, gestures: &[Gesture], query: &
         creates_new: catalog::is_custom_shortcut(option) || catalog::is_build_your_own(option),
         apps: Vec::new(),
         detail: None,
-        keys: None,
         wheel: opened_wheel(&option.action),
         template: run_template(&option.action),
         variables: false,
@@ -137,7 +135,6 @@ fn category_shown(category: Category, count: usize) -> OptionShown {
         creates_new: false,
         apps: Vec::new(),
         detail: None,
-        keys: None,
         wheel: None,
         template: None,
         variables: false,
@@ -161,7 +158,6 @@ fn app_shown(app: &str, name: String, gestures: &[Gesture], paused: &[String]) -
         creates_new: false,
         apps: Vec::new(),
         detail: None,
-        keys: None,
         wheel: None,
         template: None,
         variables: false,
@@ -195,11 +191,11 @@ pub struct Shown {
     pub variables: bool,
     /// Whether the user named it, rather than its action.
     pub named: bool,
-    /// The action wheel it opens, which a button in its row changes.
+    /// The action wheel it opens, which its details change.
     pub wheel: Option<String>,
-    /// The action template it runs, whose steps a button in its row customizes.
+    /// The action template it runs, whose steps its details customize.
     pub template: Option<String>,
-    /// Whether it's a shortcut the user recorded, whose keys a button in its row changes.
+    /// Whether it's a shortcut the user recorded, whose keys its details change.
     pub own_shortcut: bool,
 }
 
@@ -274,7 +270,11 @@ pub(crate) fn shown(gesture: &Gesture, options: &[ActionOption]) -> Shown {
         }
         _ => None,
     };
-    let title = if named { gesture.name.clone() } else { describe(&action, options) };
+    let title = match &action {
+        _ if !named => describe(&action, options),
+        ActionType::Keypress(keys) => with_keys(&gesture.name, keys),
+        _ => gesture.name.clone(),
+    };
     let app = catalog::first_app(&action).map(str::to_string).or_else(|| match (&action, gesture.apps.as_slice()) {
         (ActionType::Keypress(_), [app]) => Some(app.clone()),
         _ => None,
@@ -302,6 +302,14 @@ pub(crate) fn shown(gesture: &Gesture, options: &[ActionOption]) -> Shown {
         template: run_template(&action),
         own_shortcut: is_own_shortcut(gesture),
     }
+}
+
+/// A shortcut's name with its keys after it, as the standard shortcuts have them: "Jump (⇧⌘J)". One
+/// that has them already, or that is only its keys, stays as it is.
+fn with_keys(name: &str, keys: &str) -> String {
+    let labelled = catalog::labelled_shortcut_name(name, keys);
+    let label = &labelled[name.len()..];
+    if name.ends_with(label) || label.trim().trim_matches(['(', ')']) == name { name.to_string() } else { labelled }
 }
 
 /// Whether a gesture presses a shortcut the user recorded, whose keys can be changed, rather than
@@ -388,13 +396,13 @@ fn made_with<'a>(own: &OwnAction, options: &'a [ActionOption]) -> Option<&'a Act
 }
 
 /// An action the user made, as a row that sets its gesture. It's called what its gesture's row
-/// would be, and shows its keys in place of a name, or after one.
+/// would be: a shortcut's keys are in place of a name, or after one.
 fn own_shown(own: &OwnAction, options: &[ActionOption]) -> Option<OptionShown> {
     let (option, action) = (made_with(own, options)?, action_of(own)?);
-    let (detail, variables, label) = match &action {
-        ActionType::Keypress(keys) => (keys.clone(), false, Some(crate::keycodes::label(keys).unwrap_or_else(|| keys.clone()))),
-        ActionType::Keyboard(steps) => (format_steps(steps), false, None),
-        ActionType::Execute(command) => (command.text.clone(), command.variables, None),
+    let (detail, variables) = match &action {
+        ActionType::Keypress(keys) => (keys.clone(), false),
+        ActionType::Keyboard(steps) => (format_steps(steps), false),
+        ActionType::Execute(command) => (command.text.clone(), command.variables),
         _ => return None,
     };
     let in_menus = || match (&action, own.apps.as_slice()) {
@@ -402,14 +410,14 @@ fn own_shown(own: &OwnAction, options: &[ActionOption]) -> Option<OptionShown> {
         _ => None,
     };
     let name = Some(own.name.clone()).filter(|name| !name.is_empty()).or_else(in_menus);
-    let (name, keys) = match (name, label) {
-        (Some(name), label) => (name, label),
-        (None, Some(label)) => (label, None),
-        (None, None) => (describe(&action, options), None),
+    let name = match (name, &action) {
+        (Some(name), ActionType::Keypress(keys)) => with_keys(&name, keys),
+        (Some(name), _) => name,
+        (None, ActionType::Keypress(keys)) => crate::keycodes::label(keys).unwrap_or_else(|| keys.clone()),
+        (None, _) => describe(&action, options),
     };
     Some(OptionShown {
         name,
-        keys,
         apps: own.apps.clone(),
         detail: Some(detail),
         variables,
@@ -428,7 +436,7 @@ fn own_row(own: &OwnAction) -> String {
 #[derive(Debug, Deserialize)]
 pub struct OwnChange {
     #[serde(default)]
-    pub old: Option<OwnAction>,
+    pub old: Option<Edited>,
     #[serde(default)]
     pub new: Option<Edited>,
 }
@@ -438,6 +446,8 @@ pub struct OwnChange {
 pub struct OwnSaved {
     pub row: String,
     pub category: Option<Category>,
+    /// The action as its row now offers it, unless a gesture has it.
+    pub option: Option<OptionShown>,
 }
 
 /// Saves a change to the user's own actions. One that has a gesture in the same apps already is on
@@ -445,14 +455,19 @@ pub struct OwnSaved {
 pub fn change_own(change: OwnChange) -> Result<OwnSaved, String> {
     let options = catalog::options();
     let new = change.new.as_ref().map(|edited| own_from(edited, &options)).transpose()?;
+    let old = change.old.as_ref().map(|edited| own_from(edited, &options)).transpose()?;
     let mut config = load()?;
     let gesture = new.as_ref().and_then(|new| config.gestures.iter().find(|g| is_gesture_of(g, new)));
     let saved = match (gesture, &new) {
-        (Some(gesture), _) => OwnSaved { row: gesture.name.clone(), category: catalog::gesture_category(gesture, &options) },
-        (None, Some(new)) => OwnSaved { row: own_row(new), category: made_with(new, &options).map(|option| option.category) },
+        (Some(gesture), _) => OwnSaved { row: gesture.name.clone(), category: catalog::gesture_category(gesture, &options), option: None },
+        (None, Some(new)) => OwnSaved {
+            row: own_row(new),
+            category: made_with(new, &options).map(|option| option.category),
+            option: own_shown(new, &options),
+        },
         (None, None) => OwnSaved::default(),
     };
-    replace_own(&mut config.own_actions, change.old.as_ref(), new);
+    replace_own(&mut config.own_actions, old.as_ref(), new);
     config.save_to_file().map_err(|e| format!("Couldn't save the action: {e}"))?;
     Ok(saved)
 }
@@ -882,10 +897,9 @@ fn app_page_with(
             if its.is_empty() {
                 if let Some(custom) = custom {
                     rows.push(Row::option(OptionShown {
-                        name: shortcut.title.clone(),
+                        name: with_keys(&shortcut.title, &shortcut.keys),
                         apps: vec![app.to_string()],
                         detail: Some(shortcut.keys.clone()),
-                        keys: crate::keycodes::label(&shortcut.keys),
                         creates_new: false,
                         ..option_shown(custom, gestures, "")
                     }));
@@ -954,7 +968,7 @@ pub fn set_paused(app: &str, paused: bool) -> Result<(), String> {
 }
 
 /// The gesture an action already has in the same apps, which making a new one for it opens
-/// instead, as an action has one gesture.
+/// instead, as an action has one gesture. With an ID, that gesture as it's kept now.
 pub fn existing(edited: &Edited) -> Result<Option<Shown>, String> {
     let options = catalog::options();
     let option = find_option(&edited.option, &options)?;
@@ -962,6 +976,9 @@ pub fn existing(edited: &Edited) -> Result<Option<Shown>, String> {
     let mut apps = edited.apps.clone();
     apps.sort();
     let config = load()?;
+    if let Some(id) = &edited.id {
+        return Ok(config.gestures.iter().find(|g| !g.is_deleted && g.id == *id).map(|g| shown(g, &options)));
+    }
     Ok(config
         .gestures
         .iter()
@@ -1261,10 +1278,8 @@ pub struct OptionInfo {
     pub default_name: String,
     /// What there is to fill in: "keys", "command", "steps", or nothing.
     pub detail: Option<&'static str>,
-    /// Whether this action uses the Edit Gesture dialog ("Run Command in Shell" or "Advanced Action").
+    /// Whether it's "Run Command in Shell" or "Advanced Action", which are filled in first.
     pub uses_editor: bool,
-    /// An app's own action can become an advanced action, to do more once the app is open.
-    pub customizable: bool,
     pub works_here: bool,
     pub missing: Option<&'static str>,
     /// What the action itself still needs, whatever its drawing.
@@ -1285,7 +1300,6 @@ pub fn option_info(edited: &Edited) -> Result<OptionInfo, String> {
         default_name: name_for(&option, &edited.detail, &edited.apps),
         detail,
         uses_editor: matches!(detail, Some("command" | "steps")),
-        customizable: catalog::opened_app(&option.action).is_some(),
         // What it will do once filled in, as one waiting for its keys or steps does nothing yet.
         works_here: action_for(&option, &edited.detail, edited.variables)
             .map_or(true, |action| catalog::works_here(&action)),
@@ -1466,7 +1480,7 @@ mod tests {
         assert_eq!(shortcuts(&[made("K", keys(), &[safari])]).len(), 1);
         let page = app_page_with(safari, &[], &options, None, &all);
         assert_eq!(offered(&page).len(), 1);
-        assert!(titles(&page).contains(&"Jump".to_string()));
+        assert!(titles(&page).contains(&"Jump (⇧⌘J)".to_string()));
 
         // In the list with the others, not with the rows that make them, and in the same place
         // once one has a gesture.
@@ -1541,7 +1555,12 @@ mod tests {
         let plain = shown(&made("Custom Keyboard Shortcut (⌘K)", ActionType::Keypress("Super+K".to_string()), &[]), &options);
         assert!(plain.keys.is_some());
         let named = shown(&made("Clear Log", ActionType::Keypress("Super+K".to_string()), &[]), &options);
-        assert_eq!((named.keys, named.title.as_str()), (None, "Clear Log"));
+        assert_eq!((named.keys, named.title.as_str()), (None, "Clear Log (⌘K)"));
+        // Whether it has a gesture or not, and never twice.
+        let without = own_shown(&own("keypress Super+K", "Clear Log", &[]), &options).unwrap();
+        assert_eq!(without.name, "Clear Log (⌘K)");
+        assert_eq!(with_keys("Clear Log (⌘K)", "Super+K"), "Clear Log (⌘K)");
+        assert_eq!(with_keys("⌘K", "Super+K"), "⌘K");
     }
 
     #[test]
@@ -1572,7 +1591,7 @@ mod tests {
         let file = &page.sections[0];
         assert_eq!((file.heading.as_deref(), file.minor), (Some("File"), true));
         let new_tab = file.rows[0].option.as_ref().unwrap();
-        assert_eq!((new_tab.name.as_str(), new_tab.detail.as_deref()), ("New Tab", Some("Super+T")));
+        assert_eq!((new_tab.name.as_str(), new_tab.detail.as_deref()), ("New Tab (⌘T)", Some("Super+T")));
         assert_eq!(new_tab.apps, ["com.apple.Safari"]);
         // Close Tab's ⌘W is the standard Close, which works in every app, so it isn't offered here.
         assert_eq!(file.rows.len(), 1);

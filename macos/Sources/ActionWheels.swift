@@ -379,6 +379,13 @@ private struct WheelsContent: Decodable {
     var wheels: [WheelPage]
 }
 
+extension WheelPage {
+    static func find(_ id: String) -> WheelPage? {
+        guard case .success(let content) = answer(gestos_wheels(), as: WheelsContent.self) else { return nil }
+        return content.wheels.first { $0.id == id }
+    }
+}
+
 struct WheelAction: Decodable, Hashable {
     var action: String
     var name: String
@@ -408,11 +415,12 @@ private struct SlotPick: Identifiable {
     var id: String { "\(wheel.id)-\(slot)" }
 }
 
-/// Changes a wheel, Gestos's own or one of the user's. A new one goes on to its gesture's drawing once
-/// it's done, as a new keyboard shortcut does, and one left without actions or a name isn't kept.
+/// Changes a wheel's slots, Gestos's own or one of the user's. A new one is then in the list, where
+/// its details set its gesture, and one left without actions or a name isn't kept.
 struct WheelSheet: View {
     let id: String
     let isNew: Bool
+    let close: () -> Void
     @ObservedObject private var model = GesturesWindowModel.shared
     @State private var wheel: WheelPage?
     /// The name a new wheel was made with.
@@ -436,7 +444,8 @@ struct WheelSheet: View {
                         Button("Restore Wheel") { apply(WheelChange(kind: "restore_wheel", wheel: id)) }
                             .disabled(!wheel.changed)
                             .help("Make every slot do what Gestos has there")
-                    } else {
+                    } else if isNew {
+                        // Once made, its details do both.
                         Button("Rename…") {
                             newName = wheel.name
                             renaming = true
@@ -470,16 +479,14 @@ struct WheelSheet: View {
         }
         .confirmationDialog("Delete the wheel \u{201c}\(wheel?.name ?? "")\u{201d}?", isPresented: $removing) {
             Button("Delete", role: .destructive) {
-                if apply(WheelChange(kind: "remove", wheel: id)) { model.flow = nil }
+                if apply(WheelChange(kind: "remove", wheel: id)) { close() }
             }
-        } message: {
-            Text("Gestures that open it no longer do anything. Slots of other wheels that open it become empty.")
         }
     }
 
     private func load() {
-        guard case .success(let content) = answer(gestos_wheels(), as: WheelsContent.self) else { return }
-        wheel = content.wheels.first { $0.id == id }
+        guard let found = WheelPage.find(id) else { return }
+        wheel = found
         if firstName == nil { firstName = wheel?.name }
     }
 
@@ -501,7 +508,7 @@ struct WheelSheet: View {
 
     private func done() {
         guard isNew, let wheel else {
-            model.flow = nil
+            close()
             return
         }
         // Its row, which sets its gesture, is selected. One left as it was made isn't kept.
@@ -512,7 +519,7 @@ struct WheelSheet: View {
             model.selected = OptionShown.wheelRowID(id)
             model.changed()
         }
-        model.flow = nil
+        close()
     }
 }
 

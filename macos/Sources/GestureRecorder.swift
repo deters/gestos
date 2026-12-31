@@ -56,8 +56,6 @@ struct DrawSheet: View {
     var initial: Drawing? = nil
     /// The gesture drawn again, which a drawing isn't compared with.
     var except: String? = nil
-    /// Deletes the gesture drawn again.
-    var delete: (() -> Void)? = nil
     let drawn: (Drawing) -> Void
     let cancel: () -> Void
 
@@ -105,16 +103,6 @@ struct DrawSheet: View {
                 .font(.callout)
             }
             HStack {
-                if let delete {
-                    // "Clear", with the icon of a key that clears, as GNOME's shortcuts have.
-                    Button(role: .destructive) {
-                        stop()
-                        delete()
-                    } label: {
-                        Label("Clear", systemImage: "delete.left")
-                    }
-                    .help("Clear the gesture, which deletes it")
-                }
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
