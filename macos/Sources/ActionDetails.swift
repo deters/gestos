@@ -54,7 +54,7 @@ struct DetailsSheet: View {
 
     /// The window open over it.
     private enum Opened: String, Identifiable {
-        case drawing, keys, command, steps, wheel, template
+        case keys, command, steps, wheel, template
         var id: String { rawValue }
     }
 
@@ -160,7 +160,7 @@ struct DetailsSheet: View {
 
     /// The gesture, large, or room for one. Clicking it draws it.
     private var gestureButton: some View {
-        Button { opened = .drawing } label: {
+        Button(action: draw) {
             VStack(spacing: 6) {
                 if hasGesture {
                     DrawingThumbnail(points: draft.points, held: draft.held, apps: [])
@@ -245,19 +245,18 @@ struct DetailsSheet: View {
         }
     }
 
+    private func draw() {
+        DrawLayer.open(name: title, apps: draft.apps, except: draft.id) { drawing in
+            change {
+                $0.points = drawing.points
+                $0.held = drawing.held
+            }
+        }
+    }
+
     @ViewBuilder private func window(_ which: Opened) -> some View {
         let close = { opened = nil }
         switch which {
-        case .drawing:
-            DrawSheet(name: title, apps: draft.apps, except: draft.id) { drawing in
-                close()
-                change {
-                    $0.points = drawing.points
-                    $0.held = drawing.held
-                }
-            } cancel: {
-                close()
-            }
         case .keys:
             ShortcutSheet(title: title, keys: draft.detail, notice: { keys in
                 keys == draft.detail ? nil : shortcutInUse(keys, by: draft.id)

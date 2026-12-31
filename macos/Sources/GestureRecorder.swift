@@ -45,10 +45,84 @@ struct HeldKeycaps: View {
     }
 }
 
+/// A window without a frame that takes the keyboard, for Escape and the keys held.
+private final class DrawPanel: NSPanel {
+    var cancelled: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { cancelled?() }
+}
+
+/// The layer "Draw Gesture" is in: it darkens every screen, over all windows and under the trail of
+/// the gesture being drawn, so there's no window over the action's details.
+@MainActor enum DrawLayer {
+    private static var panels: [DrawPanel] = []
+    private static var observers: [NSObjectProtocol] = []
+    /// The window that had the keyboard, which gets it back.
+    private static weak var previous: NSWindow?
+
+    /// Opens it, with what it says on the screen of the window it's opened from.
+    static func open(name: String, apps: [String], except: String?, drawn: @escaping (Drawing) -> Void) {
+        close()
+        previous = NSApp.keyWindow
+        let main = previous?.screen ?? NSScreen.main
+        for screen in NSScreen.screens {
+            let panel = DrawPanel(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            panel.level = .popUpMenu
+            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.isReleasedWhenClosed = false
+            panel.appearance = NSAppearance(named: .darkAqua)
+            panel.cancelled = { close() }
+            if screen == main {
+                panel.contentView = NSHostingView(rootView: DrawView(name: name, apps: apps, except: except) { drawing in
+                    close()
+                    drawn(drawing)
+                } cancel: {
+                    close()
+                })
+            } else {
+                panel.contentView = NSHostingView(rootView: DrawView.shade)
+            }
+            panel.setFrame(screen.frame, display: true)
+            panel.alphaValue = 0
+            panels.append(panel)
+            if screen == main { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            for panel in panels { panel.animator().alphaValue = 1 }
+        }
+        // It never stays over another app, or over screens that changed.
+        observers = [NSApplication.didResignActiveNotification, NSApplication.didChangeScreenParametersNotification].map {
+            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { close() }
+            }
+        }
+    }
+
+    static func close() {
+        guard !panels.isEmpty else { return }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        let closing = panels
+        panels = []
+        for panel in closing {
+            panel.orderOut(nil)
+            // Its view goes with it, which stops waiting for a drawing.
+            panel.contentView = nil
+        }
+        if NSApp.isActive { previous?.makeKey() }
+    }
+}
+
 /// "Draw Gesture": the next gesture drawn with the right button, anywhere, is the one kept, with
 /// the keys held while drawing it. Escape leaves the gesture as it was. On the Mac, unlike Linux,
 /// the drawing shows here, and drawing again replaces it, until it's set.
-struct DrawSheet: View {
+struct DrawView: View {
+    static var shade: some View { Color.black.opacity(0.75).ignoresSafeArea() }
+
     let name: String
     let apps: [String]
     /// The gesture drawn again, which a drawing isn't compared with.
@@ -63,19 +137,15 @@ struct DrawSheet: View {
     @State private var drawing: Drawing?
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 20) {
             Text(name.isEmpty ? "Draw a gesture" : "Draw a gesture for “\(name)”")
-                .font(.headline)
+                .font(.title.weight(.semibold))
                 .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
             area
             caption
-                .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
+            HStack(spacing: 12) {
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
                 if let drawing {
@@ -86,42 +156,32 @@ struct DrawSheet: View {
                     .keyboardShortcut(.defaultAction)
                 }
             }
+            .controlSize(.large)
         }
-        .padding(20)
-        .frame(width: 440)
+        .font(.title3)
+        .frame(maxWidth: 640)
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Self.shade)
+        .environment(\.colorScheme, .dark)
         .onAppear(perform: start)
         .onDisappear(perform: stop)
     }
 
     /// The drawing, or until there's one, a mouse that shows how, with the button it's drawn with,
-    /// as gestures aren't drawn here but anywhere, as on Linux. In its corner, the keys held now, or
-    /// else those the drawing was made with.
+    /// as gestures are drawn anywhere on the screen. Over it, the keys held now, or else those the
+    /// drawing was made with.
     private var area: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 12) {
+            HeldKeycaps(held: held != HeldKeys() ? held : drawing?.held ?? held).frame(height: 28)
             if let drawing {
                 GestureShape(points: drawing.points)
             } else {
                 GestureDemo(button: GestosModel.shared.settings.drawButton)
-                Text(drawHint)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(drawHint).multilineTextAlignment(.center)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .frame(height: 200)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 10)
-            if drawing != nil {
-                shape.fill(Color(nsColor: .controlBackgroundColor))
-                shape.strokeBorder(Color(nsColor: .separatorColor))
-            } else {
-                shape.strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            HeldKeycaps(held: held != HeldKeys() ? held : drawing?.held ?? held).padding(10)
-        }
+        .frame(height: 280)
     }
 
     /// The one thing to say under the drawing.
