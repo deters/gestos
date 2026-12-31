@@ -61,8 +61,10 @@ private final class DrawPanel: NSPanel {
     private static weak var previous: NSWindow?
 
     /// Opens it, with what it says on the screen of the window it's opened from.
-    static func open(name: String, apps: [String], except: String?, drawn: @escaping (Drawing) -> Void) {
+    /// It shows the gesture there is until another is drawn, and `clear`, if given, deletes it.
+    static func open(name: String, draft: Draft, clear: (() -> Void)? = nil, drawn: @escaping (Drawing) -> Void) {
         close()
+        let current = draft.id == nil ? nil : Drawing(points: draft.points, held: draft.held)
         previous = NSApp.keyWindow
         let main = previous?.screen ?? NSScreen.main
         for screen in NSScreen.screens {
@@ -76,12 +78,10 @@ private final class DrawPanel: NSPanel {
             panel.appearance = NSAppearance(named: .darkAqua)
             panel.cancelled = { close() }
             if screen == main {
-                panel.contentView = NSHostingView(rootView: DrawView(name: name, apps: apps, except: except) { drawing in
+                panel.contentView = NSHostingView(rootView: DrawView(name: name, apps: draft.apps, except: draft.id, current: current, drawn: { drawing in
                     close()
                     drawn(drawing)
-                } cancel: {
-                    close()
-                })
+                }, cancel: { close() }, clear: clear.map { clear in { close(); clear() } }))
             } else {
                 panel.contentView = NSHostingView(rootView: DrawView.shade)
             }
@@ -127,8 +127,12 @@ struct DrawView: View {
     let apps: [String]
     /// The gesture drawn again, which a drawing isn't compared with.
     var except: String? = nil
+    /// The drawing it has, shown until there's another.
+    var current: Drawing? = nil
     let drawn: (Drawing) -> Void
     let cancel: () -> Void
+    /// Deletes the gesture it has, if that's offered here.
+    var clear: (() -> Void)? = nil
 
     @State private var held = HeldKeys()
     @State private var similar: String?
@@ -138,7 +142,7 @@ struct DrawView: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Text(name.isEmpty ? "Draw a gesture" : "Draw a gesture for “\(name)”")
+            Text(title)
                 .font(.title.weight(.semibold))
                 .multilineTextAlignment(.center)
             area
@@ -148,6 +152,9 @@ struct DrawView: View {
             HStack(spacing: 12) {
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
+                if let clear, current != nil, drawing == nil {
+                    Button("Clear Gesture", action: clear)
+                }
                 if let drawing {
                     Button("Set") {
                         stop()
@@ -168,14 +175,19 @@ struct DrawView: View {
         .onDisappear(perform: stop)
     }
 
+    private var title: String {
+        let what = name.isEmpty ? "Draw a gesture" : "Draw a gesture for “\(name)”"
+        return apps.isEmpty ? what : what + " in " + ListFormatter.localizedString(byJoining: apps.map(appName))
+    }
+
     /// The drawing, or until there's one, a mouse that shows how, with the button it's drawn with,
     /// as gestures are drawn anywhere on the screen. Over it, the keys held now, or else those the
     /// drawing was made with.
     private var area: some View {
         VStack(spacing: 12) {
-            HeldKeycaps(held: held != HeldKeys() ? held : drawing?.held ?? held).frame(height: 28)
-            if let drawing {
-                GestureShape(points: drawing.points)
+            HeldKeycaps(held: held != HeldKeys() ? held : shown?.held ?? held).frame(height: 28)
+            if let shown {
+                GestureShape(points: shown.points)
             } else {
                 GestureDemo(button: GestosModel.shared.settings.drawButton)
                 Text(drawHint).multilineTextAlignment(.center)
@@ -184,11 +196,13 @@ struct DrawView: View {
         .frame(height: 280)
     }
 
+    private var shown: Drawing? { drawing ?? current }
+
     /// The one thing to say under the drawing.
     @ViewBuilder private var caption: some View {
         if let similar {
             Label("Very similar to “\(similar)”", systemImage: "exclamationmark.triangle")
-        } else if drawing != nil {
+        } else if shown != nil {
             Text("Draw again to replace it")
         } else {
             Text("To add keys, hold ⌃ ⌥ ⇧ or ⌘ while you draw")

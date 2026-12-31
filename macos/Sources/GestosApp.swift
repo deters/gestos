@@ -27,6 +27,10 @@ struct GestosApp: App {
             // Gestos has one Gestures window, which the menu bar icon opens.
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .help) {
+                Button("Welcome to Gestos") {
+                    WelcomeModel.shared.startOver()
+                    AppWindow.welcome.show()
+                }
                 Button("Keyboard Shortcuts") { AppWindow.shortcuts.show() }
                     .keyboardShortcut("/", modifiers: [.command, .shift])
             }
@@ -44,15 +48,25 @@ final class AppWindow {
     static let shortcuts = AppWindow(title: "Keyboard Shortcuts", resizable: false) {
         AnyView(ShortcutsView())
     }
+    /// The first window someone new sees. However it's closed, it doesn't open by itself again.
+    static let welcome: AppWindow = AppWindow(title: "Welcome to Gestos", resizable: false, closed: WelcomeModel.seen) {
+        AnyView(WelcomeView { showGestures in
+            // First, so Gestos doesn't stop being an app with a Dock icon in between.
+            if showGestures { AppWindow.gestures.show() }
+            AppWindow.welcome.close()
+        })
+    }
 
     private let title: String
     private let resizable: Bool
+    private let closed: () -> Void
     private let content: () -> AnyView
     private var window: NSWindow?
 
-    init(title: String, resizable: Bool, content: @escaping () -> AnyView) {
+    init(title: String, resizable: Bool, closed: @escaping () -> Void = {}, content: @escaping () -> AnyView) {
         self.title = title
         self.resizable = resizable
+        self.closed = closed
         self.content = content
     }
 
@@ -93,7 +107,8 @@ final class AppWindow {
         if closing == nil, let window {
             closing = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: window, queue: .main
-            ) { _ in
+            ) { [closed] _ in
+                closed()
                 // Once it's closed, which is after this.
                 DispatchQueue.main.async { AppWindow.backToMenuBarIcon() }
             }
@@ -102,15 +117,20 @@ final class AppWindow {
         window?.makeKeyAndOrderFront(nil)
     }
 
+    func close() {
+        window?.close()
+    }
+
+    var isOpen: Bool {
+        window.map { $0.isVisible || $0.isMiniaturized } ?? false
+    }
+
     private var closing: NSObjectProtocol?
 
     /// Goes back to being only the menu bar icon once none of Gestos's windows is open, nor in the
     /// Dock.
     private static func backToMenuBarIcon() {
-        let open = [gestures, shortcuts].contains { app in
-            app.window.map { $0.isVisible || $0.isMiniaturized } ?? false
-        }
-        if !open {
+        if ![gestures, shortcuts, welcome].contains(where: \.isOpen) {
             NSApp.setActivationPolicy(.accessory)
         }
     }
@@ -176,6 +196,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // Opened by the user, it shows its window; opened at login, or restarting after an
+        // update, it stays in the menu bar.
+        let shows = !launchedAtLogin && Self.replacedProcess == nil
+        let welcomes = shows && WelcomeModel.isNeeded
         // Rust says when what's shown changed, like tiling switched on with the shortcut, or an
         // app's shortcuts read from its menus.
         gestos_start({
@@ -188,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let json else { return }
             let text = String(cString: json)
             DispatchQueue.main.async { DrawingInbox.receive(text) }
-        })
+        }, !welcomes)
         // What a gesture did, at the bottom of the screen, and the gestures a drawing is close to,
         // at the pointer, to choose one.
         gestos_set_panels({ json in
@@ -209,17 +233,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GestosModel.shared.refresh()
         // Gestos starts at login while mouse or touchpad gestures are on, as Settings has them.
         GestosModel.shared.followLogin()
-        // Opened by the user, it shows its window; opened at login, or restarting after an
-        // update, it stays in the menu bar.
-        if !launchedAtLogin && Self.replacedProcess == nil {
-            AppWindow.gestures.show()
+        if shows {
+            (welcomes ? AppWindow.welcome : AppWindow.gestures).show()
         }
         AppUpdates.restartWhenReplaced()
     }
 
-    /// Opening Gestos while it runs, as from Finder, shows its gestures.
+    /// Opening Gestos while it runs, as from Finder, shows its gestures, or the welcome window
+    /// that's still open.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        AppWindow.gestures.show()
+        (AppWindow.welcome.isOpen ? AppWindow.welcome : AppWindow.gestures).show()
         return false
     }
 

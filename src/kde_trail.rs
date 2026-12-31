@@ -148,7 +148,7 @@ fn draw_gesture(screen: &mut wayland::Screen, received: &Receiver<Event>) -> Res
         let left = deadline.saturating_duration_since(Instant::now());
         match received.recv_timeout(left) {
             Ok(Event::Pointer(x, y)) => break (x, y),
-            Ok(Event::Fullscreen(true)) => return finish(received),
+            Ok(Event::Fullscreen(true)) if !crate::ipc::editor_is_open() => return finish(received),
             Ok(Event::Ended) => return Ok(()),
             Ok(_) => {}
             Err(RecvTimeoutError::Timeout) => {

@@ -13,18 +13,22 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New action "Open Action Wheel": a gesture opens a wheel of up to eight actions around the pointer. Move the pointer toward an action and click the gesture button to run it.
 - New page "Open Action Wheel", with seven wheels that come with Gestos, such as "Window Wheel" and "Media Wheel". "New Wheel" makes a wheel of your own, and "Edit Wheel" in the details of a wheel changes it. A slot that you change keeps your action when a new version of Gestos changes that wheel.
 - New section "Action Wheels" in Settings. With "Selection Mode" set to "Swipe", an action runs when the pointer moves past the edge of the wheel. The edge has a different color where an action opens another wheel. "Swipe Timeout" sets how long the wheel then stays open. On macOS, the time starts again each time the pointer moves.
-- Clicking an action now opens its details, with its gesture and what you can change, such as its name if you made it, the keys of a custom keyboard shortcut or the slots of an action wheel. Click the gesture to draw it again. Each change is saved immediately. "Clear Gesture" deletes only the gesture, and you can undo it.
+- Clicking an action now opens its details, with its gesture and what you can change, such as its name if you made it, the keys of a custom keyboard shortcut or the slots of an action wheel. If you can change only the gesture, "Draw Gesture" opens instead.
+- New button "Clear Gesture" in the details of an action and in "Draw Gesture": deletes only the gesture, and you can undo it.
 - Each action's row now ends with an arrow, as clicking it opens the details of the action. A row that makes something new, such as "New Wheel", ends with a plus instead. (Linux)
 - In the details of an action that runs a script, such as "Translate", "Customize Steps" changes its steps for every gesture that uses it. "Restore Default" brings back the steps that Gestos has.
 - Experimental: hold a key and move the mouse to change the volume or the screen brightness. The pointer does not move while you hold the key. To turn it on, add "key_slider: volume" or "key_slider: brightness" to gestos.yaml. The key is Caps Lock on Linux and Fn on macOS. To use other keys, add "key_slider_key", such as "key_slider_key: ctrl+alt".
 - Experimental actions "Wheel Adjusts Volume" and "Wheel Adjusts Brightness": after the gesture, the mouse wheel changes the level and does not scroll. The wheel scrolls again 2.5 seconds after you last turn it, or when you click. The click does not reach the app.
 - New step "Paste What Was Copied" in "Advanced Action". It waits until a copy in a step before it is ready.
 - New step "Do a Gestos Action" in "Advanced Action", for actions such as "Lock Screen" or "Left Half".
+- New window "Welcome to Gestos": the first time that Gestos opens, you choose the mouse button that draws, give the Accessibility permission, make a first gesture and try it. Nothing runs while you try it. The Help menu and "Welcome to Gestos" in Settings open the window again. (macOS)
+- When there are no gestures, "Your Gestures" says how to draw one and offers "Close Window", "Back" and "Mission Control" to start with. (macOS)
+- New setting "Devices" in Settings: it shows which mice, touchpads and tablets draw gestures, and turns each one on or off. (Linux)
 
 ### Changed
 
 - The steps of "Advanced Action" are now a numbered list, with one button, "Add Step…", for every kind of step. Click a value to change it, and drag a step to move it.
-- "Draw Gesture" now darkens the whole screen instead of opening another window. It shows one instruction at a time, and shows a key only while you hold it or if the gesture uses it. "Set" appears after you draw. (macOS)
+- "Draw Gesture" now darkens the whole screen instead of opening another window. It shows one instruction at a time, and shows a key only while you hold it or if the gesture uses it. "Set" appears after you draw.
 - The scripts of the actions in "Advanced" are now much shorter, so they are easier to read and to change. Some of their messages are different, such as "Words: 3".
 - "Make Images Half the Size" now puts "Small" at the start of the name, such as "Small Photo.png". (Linux)
 - "Compress PDFs" now says how many PDFs it made smaller. It no longer shows their sizes. (Linux)
@@ -36,6 +40,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Gestures did not work in virtual machines that follow the pointer of the computer, such as those in UTM. (Linux)
 - When a drawing was close to two or more gestures, the gesture that you chose did not run. (Linux, without the GNOME extension)
 - When the window became too narrow for the sidebar, a different page could open. (Linux)
 

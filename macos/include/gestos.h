@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 void gestos_free(char *text);
-void gestos_start(void (*changed)(void), void (*drawn)(const char *json));
+void gestos_start(void (*changed)(void), void (*drawn)(const char *json), bool ask);
 void gestos_stop(void);
 bool gestos_is_trusted(void);
 void gestos_open_accessibility_settings(void);
@@ -43,6 +43,8 @@ char *gestos_save_gesture(const char *json);
 char *gestos_delete_gesture(const char *id);
 char *gestos_restore_gesture(const char *id);
 char *gestos_similar_gesture(const char *json);
+char *gestos_recognized_gesture(const char *json);
+char *gestos_first_actions(void);
 char *gestos_change_own(const char *json);
 char *gestos_template(const char *id);
 char *gestos_save_template(const char *json);

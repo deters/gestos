@@ -72,10 +72,11 @@ const DBUS_NAME_ATTEMPTS: u32 = 15;
 const DBUS_NAME_RETRY_INTERVAL: Duration = Duration::from_millis(200);
 
 
-fn config_is_valid() -> bool {
-    CONFIG_PATH
-        .get()
-        .is_some_and(|path| Configuration::load_trusted(path).is_ok())
+/// The devices the user turned on or off in Settings, as last read.
+static DEVICE_CHOICES: std::sync::Mutex<gestos::mice::Choices> = std::sync::Mutex::new(gestos::mice::Choices::new());
+
+fn valid_config() -> Option<Configuration> {
+    Configuration::load_trusted(CONFIG_PATH.get()?).ok()
 }
 
 struct DaemonDbus;
@@ -83,13 +84,20 @@ struct DaemonDbus;
 #[interface(name = "io.github.deters.Gestos.Daemon")]
 impl DaemonDbus {
     fn reload(&self) -> Result<(), zbus::fdo::Error> {
-        if !config_is_valid() {
+        let Some(config) = valid_config() else {
             return Err(zbus::fdo::Error::Failed(
                 "Invalid configuration file format".to_string(),
             ));
-        }
+        };
         RELOADS.fetch_add(1, Ordering::Relaxed);
         wake_listeners();
+        let mut choices = DEVICE_CHOICES.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = *choices != config.devices;
+        *choices = config.devices;
+        drop(choices);
+        if changed && DEVICES_FOUND.load(Ordering::Relaxed) {
+            check_mice("Devices were turned on or off");
+        }
         Ok(())
     }
 
@@ -150,7 +158,8 @@ static LAST_SURVEY: std::sync::Mutex<Vec<gestos::mice::InputNode>> = std::sync::
 /// or left out for another reason, and why, so the log shows why a mouse is listened to or not.
 /// The first time, every device is logged.
 fn usable_pointer_devices(trigger_code: u16) -> Vec<String> {
-    let survey = gestos::mice::survey_now(trigger_code);
+    let choices = DEVICE_CHOICES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let survey = gestos::mice::survey_now(trigger_code, &choices);
     let mut last = LAST_SURVEY.lock().unwrap_or_else(|e| e.into_inner());
     if last.is_empty() {
         for node in &survey {
@@ -1196,6 +1205,10 @@ fn run_session(
 
     let mut lines = LineBuffer::default();
     let mut points = Vec::new();
+    // A virtual machine's pointer counts as many units across the screen as down it, so what's
+    // drawn is as wide as the screen's shape makes it. The screen may change between gestures.
+    let squeezed = gestos::mice::squeezes_the_screen(&device_name(device_path));
+    let mut stretch = 1.0;
     let mut unfinished = Unfinished { signals, drawing: false, dragging: false };
     let mut templates = prepare_templates(config);
     let mut updates = UpdateThrottle::default();
@@ -1295,9 +1308,13 @@ fn run_session(
                     points.clear();
                     updates = UpdateThrottle::default();
                     unfinished.drawing = true;
-                    let _ = signals.try_send(DaemonSignal::GestureStarted(x, y));
+                    if squeezed {
+                        stretch = gestos::screen::width_to_height().unwrap_or(1.0);
+                    }
+                    let _ = signals.try_send(DaemonSignal::GestureStarted(x * stretch, y));
                 }
                 Some(Event::Updated(x, y)) => {
+                    let x = x * stretch;
                     if let Some((x, y)) = updates.moved((x, y), std::time::Instant::now()) {
                         let _ = signals.try_send(DaemonSignal::GestureUpdated(x, y));
                     }
@@ -1310,7 +1327,7 @@ fn run_session(
                     unfinished.drawing = false;
                     let _ = signals.try_send(DaemonSignal::GestureEnded);
                 }
-                Some(Event::Point(x, y)) => points.push(gestos::protractor::Point2D { x, y }),
+                Some(Event::Point(x, y)) => points.push(gestos::protractor::Point2D { x: x * stretch, y }),
                 Some(Event::Finished(held)) => {
                     println!("Gesture drawing finished. Path points: {}", points.len());
                     // The editor records it instead, from the signals of it being drawn.
@@ -1985,8 +2002,12 @@ fn main() {
     // The button given on the command line comes first, as the device numbers it. The one picked
     // in the app, or the right one, follows the desktop's hand.
     let left_handed = if button.is_some() { None } else { left_handed() };
+    let saved = Configuration::load_from_file(&config_path);
+    if let Some(config) = &saved {
+        *DEVICE_CHOICES.lock().unwrap_or_else(|e| e.into_inner()) = config.devices.clone();
+    }
     let button = button.unwrap_or_else(|| {
-        let picked = Configuration::load_from_file(&config_path)
+        let picked = saved
             .and_then(|config| config.button)
             .unwrap_or(DEFAULT_BUTTON);
         PICKED_BUTTON.store(picked, Ordering::Relaxed);
@@ -2337,6 +2358,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -2483,6 +2505,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -2517,6 +2540,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -2558,6 +2582,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),

@@ -102,6 +102,14 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             Heading("Gestures")
             Boxed {
+                // The welcome's steps again, as the Help menu opens them.
+                SettingsRow(title: "Welcome to Gestos", subtitle: "Choose the button, give the permission, and make and try a gesture") {
+                    Button("Open…") {
+                        WelcomeModel.shared.startOver()
+                        AppWindow.welcome.show()
+                    }
+                }
+                RowDivider()
                 // Gestos starts at login while gestures are on; macOS may ask to allow it first.
                 if model.loginNeedsApproval {
                     SettingsRow(title: "Start When I Log In", subtitle: "Allow Gestos in Login Items in System Settings") {

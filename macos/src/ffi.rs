@@ -21,11 +21,11 @@ pub extern "C" fn gestos_free(text: *mut c_char) {
 }
 
 #[no_mangle]
-pub extern "C" fn gestos_start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const c_char)>) {
+pub extern "C" fn gestos_start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const c_char)>, ask: bool) {
     crate::log_to_file();
     let version = crate::permission::version().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     println!("gestos: Gestos {version} for macOS.");
-    app::start(changed, drawn);
+    app::start(changed, drawn, ask);
 }
 
 #[no_mangle]
@@ -311,6 +311,30 @@ pub extern "C" fn gestos_similar_gesture(json: *const c_char) -> *mut c_char {
         .and_then(|drawn| crate::editing::similar(&drawn.points, drawn.except.as_deref(), drawn.held, &drawn.apps))
         .map(handed_back)
         .unwrap_or(ptr::null_mut())
+}
+
+#[derive(serde::Deserialize)]
+struct Tried {
+    points: Vec<[f64; 2]>,
+    #[serde(default)]
+    held: crate::editing::Held,
+}
+
+/// The name of the gesture a drawing runs, if there's one, without running it, for the welcome's
+/// test.
+#[no_mangle]
+pub extern "C" fn gestos_recognized_gesture(json: *const c_char) -> *mut c_char {
+    read::<Tried>(json)
+        .ok()
+        .and_then(|tried| crate::editing::recognized(&tried.points, tried.held))
+        .map(handed_back)
+        .unwrap_or(ptr::null_mut())
+}
+
+/// The actions the welcome offers for a first gesture, as JSON.
+#[no_mangle]
+pub extern "C" fn gestos_first_actions() -> *mut c_char {
+    answer(crate::editing::first_actions())
 }
 
 /// An action template, by its ID, for the window that customizes it, as JSON.

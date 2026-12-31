@@ -10,7 +10,7 @@ use crate::ui::editor::{
     get_default_gesture_name, is_automatic_name, is_automatic_shortcut_name, is_own_shortcut, name_from_search,
     opens_in_editor, option_for_gesture, raw_movement, shortcut_notice, unique_gesture_name,
 };
-use crate::ui::gesture_recorder::{drawing_corner, open_gesture_recorder, Drawing, ModifierKeys};
+use crate::ui::gesture_recorder::{drawing_corner, open_gesture_recorder, DrawFor, Drawing, ModifierKeys};
 use crate::ui::keyboard_steps::{command_summary, keycaps, StepsEditor};
 use crate::ui::main_window::{dialog_parent, refresh_gesture_list, show_new_gesture};
 use crate::ui::shortcut_recorder::open_shortcut_recorder;
@@ -78,6 +78,33 @@ impl Subject {
 
     fn title(&self) -> String {
         if self.name.is_empty() { self.default_name() } else { self.name.clone() }
+    }
+
+    /// Whether its gesture is all there is to change, so that it's drawn without the details.
+    fn only_draws(&self) -> bool {
+        !self.own
+            && match &self.action {
+                ActionType::OpenActionWheel(_) => false,
+                ActionType::Template(id) => gestos::action_templates::find(id).is_none(),
+                _ => true,
+            }
+    }
+
+    fn draw_for(&self) -> DrawFor {
+        let gesture = self.gesture.as_ref().map(|gesture| {
+            (gesture.id.clone(), Drawing { points: gesture.points.clone(), modifiers: gesture.modifiers })
+        });
+        DrawFor { name: self.title(), apps: self.apps.clone(), gesture }
+    }
+
+    /// What the action needs that isn't there, or that it uses.
+    fn needs(&self, status: &crate::extension::ExtensionStatus) -> Option<&'static str> {
+        // An app's gesture also needs the app in use to be known.
+        crate::ui::main_window::extension_note(&self.action, status).or_else(|| {
+            (!self.apps.is_empty())
+                .then(|| crate::ui::app_picker::apps_note(status, gestos::active_app::can_tell_without_extension()))
+                .flatten()
+        })
     }
 
     fn as_own(&self) -> OwnAction {
@@ -250,7 +277,71 @@ fn say(problem: &gtk::Label, text: Option<&str>) {
     problem.set_visible(text.is_some());
 }
 
+/// Whether the main window's lists of gestures are open, whose search may hide a new one.
+fn on_main_page(state: &AppState) -> bool {
+    state.open_category.is_none() && state.setup_page.is_none() && state.app_page.is_none()
+}
+
 fn open(state_rc: &Rc<RefCell<AppState>>, subject: Subject) {
+    let status = state_rc.borrow().extension_status.clone();
+    // What an action still needs is said in its details.
+    let ready = matches!(status, crate::extension::ExtensionStatus::Running) || subject.needs(&status).is_none();
+    if subject.only_draws() && ready {
+        draw_only(state_rc, subject);
+    } else {
+        open_details(state_rc, subject);
+    }
+}
+
+thread_local! {
+    /// The gesture cleared last without its action's details, and what offers to undo it.
+    static CLEARED: RefCell<Option<(Subject, adw::Toast)>> = const { RefCell::new(None) };
+}
+
+/// Draws the gesture of an action that has nothing else to change, or clears it.
+fn draw_only(state_rc: &Rc<RefCell<AppState>>, subject: Subject) {
+    let parent = dialog_parent(&state_rc.borrow());
+    let made_on_main_page = on_main_page(&state_rc.borrow());
+    let draw_for = subject.draw_for();
+    let on_clear: Option<Rc<dyn Fn()>> = subject.gesture.clone().map(|gesture| {
+        let (state_weak, subject) = (Rc::downgrade(state_rc), subject.clone());
+        Rc::new(move || {
+            let Some(state_rc) = state_weak.upgrade() else { return };
+            if let Some(toast) = crate::ui::editor::delete_gesture(&state_rc, &gesture.id) {
+                CLEARED.set(Some((subject.clone(), toast)));
+            }
+        }) as Rc<dyn Fn()>
+    });
+    let state_weak = Rc::downgrade(state_rc);
+    let on_set: Rc<dyn Fn(Drawing)> = Rc::new(move |drawing| {
+        let Some(state_rc) = state_weak.upgrade() else { return };
+        let mut new = subject.clone();
+        set_drawing(&mut new, drawing);
+        if let Err(why) = save(&state_rc, &subject, &mut new) {
+            crate::ui::components::show_error_dialog(&dialog_parent(&state_rc.borrow()), &why);
+            return;
+        }
+        let name = new.gesture.as_ref().map(|gesture| gesture.name.clone()).unwrap_or_default();
+        let is_new = subject.gesture.is_none();
+        // Undoing what was cleared would make a second gesture for the action.
+        let same = |cleared: &Subject| {
+            own_actions::same_apps(&cleared.apps, &new.apps) && crate::suggestions::same_action(&cleared.action, &new.action)
+        };
+        if is_new && CLEARED.with_borrow(|cleared| cleared.as_ref().is_some_and(|(cleared, _)| same(cleared))) {
+            if let Some((_, toast)) = CLEARED.take() {
+                toast.dismiss();
+            }
+        }
+        if is_new && made_on_main_page {
+            show_new_gesture(&state_rc, &name);
+        } else {
+            refresh_gesture_list(&state_rc, Some(&name));
+        }
+    });
+    open_gesture_recorder(&parent, state_rc, draw_for, on_set, on_clear);
+}
+
+fn open_details(state_rc: &Rc<RefCell<AppState>>, subject: Subject) {
     let parent = dialog_parent(&state_rc.borrow());
     let (window, header, title) = window(&parent, &subject.title(), WIDTH);
     window.set_resizable(false);
@@ -263,10 +354,7 @@ fn open(state_rc: &Rc<RefCell<AppState>>, subject: Subject) {
     let name = gtk::Entry::new();
     name.set_width_chars(26);
     name.set_text(&subject.name);
-    let on_main_page = {
-        let state = state_rc.borrow();
-        state.open_category.is_none() && state.setup_page.is_none() && state.app_page.is_none()
-    };
+    let made_on_main_page = on_main_page(&state_rc.borrow());
     let details = Rc::new(Details {
         state: Rc::downgrade(state_rc),
         window,
@@ -276,7 +364,7 @@ fn open(state_rc: &Rc<RefCell<AppState>>, subject: Subject) {
         problem: problem_label(),
         subject: RefCell::new(subject),
         undo: RefCell::new(None),
-        made_on_main_page: Cell::new(on_main_page),
+        made_on_main_page: Cell::new(made_on_main_page),
     });
     // The name is saved once it's typed: with Enter, on leaving the field, or with Done.
     details.name.connect_activate({
@@ -346,13 +434,7 @@ impl Details {
             self.content.append(&list);
         }
         let status = state_rc.borrow().extension_status.clone();
-        // An app's gesture also needs the app in use to be known.
-        let needs = crate::ui::main_window::extension_note(&subject.action, &status).or_else(|| {
-            (!subject.apps.is_empty())
-                .then(|| crate::ui::app_picker::apps_note(&status, gestos::active_app::can_tell_without_extension()))
-                .flatten()
-        });
-        if let Some(needs) = needs {
+        if let Some(needs) = subject.needs(&status) {
             self.content.append(&note(needs));
         }
         self.content.append(&self.problem);
@@ -381,7 +463,7 @@ impl Details {
                 let overlay = gtk::Overlay::new();
                 overlay.set_child(Some(&drawing));
                 // The keys to hold show on the drawing, as they're part of the gesture.
-                overlay.add_overlay(&drawing_corner(&[], &ModifierKeys::new(gesture.modifiers)));
+                overlay.add_overlay(&drawing_corner(&ModifierKeys::new(gesture.modifiers)));
                 inside.append(&overlay);
                 let again = gtk::Label::new(Some("Click to draw again"));
                 again.add_css_class("dim-label");
@@ -551,14 +633,13 @@ impl Details {
         let Some(state_rc) = self.state.upgrade() else { return };
         self.save_name();
         let subject = self.subject.borrow().clone();
-        let own_id = subject.gesture.as_ref().map(|gesture| gesture.id.clone());
         let details = Rc::downgrade(self);
         let on_set: Rc<dyn Fn(Drawing)> = Rc::new(move |drawing| {
             if let Some(details) = details.upgrade() {
                 details.change_and_show(|subject| set_drawing(subject, drawing));
             }
         });
-        open_gesture_recorder(&self.window, &state_rc, &subject.title(), &subject.apps, own_id, on_set);
+        open_gesture_recorder(&self.window, &state_rc, subject.draw_for(), on_set, None);
     }
 
     fn record_keys(self: &Rc<Self>) {

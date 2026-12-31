@@ -673,6 +673,9 @@ pub struct YamlConfig {
     /// The apps where gestures are paused, by their IDs, as gestures name them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gestures_paused: Vec<String>,
+    /// The input devices the user turned on or off for gestures, by `mice::InputNode::id`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub devices: std::collections::BTreeMap<String, bool>,
     /// Experimental: what moving the mouse adjusts while a key is held, `volume` or `brightness`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_slider: Option<String>,
@@ -779,6 +782,9 @@ pub struct Configuration {
     /// In one, gestures don't run, and the button that draws them works as it would without
     /// Gestos.
     pub gestures_paused: Vec<String>,
+    /// The input devices the user turned on or off for gestures, by `mice::InputNode::id`. Linux
+    /// only: a Mac doesn't tell devices apart.
+    pub devices: std::collections::BTreeMap<String, bool>,
     /// Experimental: what moving the mouse adjusts while the slider key is held. None is off.
     pub key_slider: Option<crate::slider::SliderTarget>,
     /// The keys held for it, as the configuration names them. None is the system's usual one.
@@ -1185,6 +1191,7 @@ impl Configuration {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -1227,6 +1234,7 @@ impl Configuration {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -1254,6 +1262,7 @@ impl Configuration {
         self.own_actions = parsed.own_actions;
         self.own_programs = parsed.own_programs;
         self.gestures_paused = parsed.gestures_paused;
+        self.devices = parsed.devices;
         self.key_slider = parsed.key_slider.as_deref().and_then(crate::slider::SliderTarget::parse);
         self.key_slider_key = parsed.key_slider_key;
         self.action_wheels = parsed.action_wheels;
@@ -1413,6 +1422,7 @@ impl Configuration {
             own_actions: self.own_actions.clone(),
             own_programs: self.own_programs.clone(),
             gestures_paused: self.gestures_paused.clone(),
+            devices: self.devices.clone(),
             key_slider: self.key_slider.map(|target| target.key().to_string()),
             key_slider_key: self.key_slider_key.clone(),
             action_wheels: self.action_wheels.clone(),
@@ -1758,6 +1768,16 @@ mod tests {
     }
 
     #[test]
+    fn the_devices_turned_on_or_off_are_kept() {
+        let file = TempConfig::new("devices", "");
+        let mut config = Configuration::load_from_file(&file.0).unwrap();
+        assert!(!config.to_yaml().unwrap().contains("devices"));
+        config.devices.insert("046d:c52b Logitech: \"M720\"".into(), false);
+        let read = TempConfig::new("devices-read", &config.to_yaml().unwrap());
+        assert_eq!(Configuration::load_from_file(&read.0).unwrap().devices, config.devices);
+    }
+
+    #[test]
     fn actions_made_without_a_gesture_are_kept() {
         let file = TempConfig::new("made-actions", "");
         let mut config = Configuration::load_from_file(&file.0).unwrap();
@@ -1929,6 +1949,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -1956,6 +1977,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -1987,6 +2009,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -2093,6 +2116,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -2213,6 +2237,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -2241,6 +2266,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -2304,6 +2330,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -2339,6 +2366,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -2370,6 +2398,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
@@ -2444,6 +2473,7 @@ mod tests {
             own_actions: Vec::new(),
             own_programs: Default::default(),
             gestures_paused: Vec::new(),
+            devices: Default::default(),
             key_slider: None,
             key_slider_key: None,
             action_wheels: Default::default(),
