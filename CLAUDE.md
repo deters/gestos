@@ -22,6 +22,12 @@
   GitHub. `macos/build.sh` runs it first. A build from GitHub, a release's or a workflow run's,
   needs no check.
 
+## What each system has
+
+- [STATUS.md](STATUS.md) says which features are on macOS and which are on Linux. Read it before
+  you work on a feature, and change it in the commit that merges your work into master: set the
+  other system to "pending" when your work is on one system only. Keep it to one line per feature.
+
 ## Changelog
 
 [CHANGELOG.md](CHANGELOG.md) follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
