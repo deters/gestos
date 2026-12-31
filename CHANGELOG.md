@@ -21,7 +21,8 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Experimental actions "Wheel Adjusts Volume" and "Wheel Adjusts Brightness": after the gesture, the mouse wheel changes the level and does not scroll. The wheel scrolls again 2.5 seconds after you last turn it, or when you click. The click does not reach the app.
 - New step "Paste What Was Copied" in "Advanced Action". It waits until a copy in a step before it is ready.
 - New step "Do a Gestos Action" in "Advanced Action", for actions such as "Lock Screen" or "Left Half".
-- New window "Welcome to Gestos": the first time that Gestos opens, you choose the mouse button that draws, give the Accessibility permission, make a first gesture and try it. Nothing runs while you try it. The Help menu and "Welcome to Gestos" in Settings open the window again. (macOS)
+- New window "Welcome to Gestos": the first time that Gestos opens, it says what Gestos does, then you choose the mouse button that draws, give the Accessibility permission, make a first gesture and try it. Nothing runs while you try it. The Help menu and "Welcome to Gestos" in Settings open the window again. (macOS)
+- "Draw Gesture" shows the action and its example in a card, with the three steps of drawing a gesture under it. The example shows the pointer drawing the shape while the mouse beside it shows the button held. (macOS)
 - When there are no gestures, "Your Gestures" says how to draw one and offers "Close Window", "Back" and "Mission Control" to start with. (macOS)
 - New setting "Devices" in Settings: it shows which mice, touchpads and tablets draw gestures, and turns each one on or off. (Linux)
 

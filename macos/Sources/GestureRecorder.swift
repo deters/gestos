@@ -140,34 +140,27 @@ struct DrawView: View {
     /// The drawing made last, which "Set" keeps.
     @State private var drawing: Drawing?
 
+    /// When the example of how to draw started, which the steps under it follow.
+    @State private var demoStart = Date()
+
     var body: some View {
-        VStack(spacing: 20) {
-            Text(title)
-                .font(.title.weight(.semibold))
-                .multilineTextAlignment(.center)
+        VStack(spacing: 16) {
+            header
             area
+            steps
             caption
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            HStack(spacing: 12) {
-                Button("Cancel", role: .cancel, action: cancel)
-                    .keyboardShortcut(.cancelAction)
-                if let clear, current != nil, drawing == nil {
-                    Button("Clear Gesture", action: clear)
-                }
-                if let drawing {
-                    Button("Set") {
-                        stop()
-                        drawn(drawing)
-                    }
-                    .keyboardShortcut(.defaultAction)
-                }
-            }
-            .controlSize(.large)
+            buttons
         }
         .font(.title3)
-        .frame(maxWidth: 640)
-        .padding(40)
+        .padding(.horizontal, 36)
+        .padding(.top, 28)
+        .padding(.bottom, 22)
+        .frame(width: 640)
+        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.white.opacity(0.1)))
+        .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Self.shade)
         .environment(\.colorScheme, .dark)
@@ -175,47 +168,110 @@ struct DrawView: View {
         .onDisappear(perform: stop)
     }
 
-    private var title: String {
-        let what = name.isEmpty ? "Draw a gesture" : "Draw a gesture for “\(name)”"
-        return apps.isEmpty ? what : what + " in " + ListFormatter.localizedString(byJoining: apps.map(appName))
-    }
-
-    /// The drawing, or until there's one, a mouse that shows how, with the button it's drawn with,
-    /// as gestures are drawn anywhere on the screen. Over it, the keys held now, or else those the
-    /// drawing was made with.
-    private var area: some View {
-        VStack(spacing: 12) {
-            HeldKeycaps(held: held != HeldKeys() ? held : shown?.held ?? held).frame(height: 28)
-            if let shown {
-                GestureShape(points: shown.points)
-            } else {
-                GestureDemo(button: GestosModel.shared.settings.drawButton)
-                Text(drawHint).multilineTextAlignment(.center)
+    /// The action's name, large, under what's asked, and the apps it's for, if it's for some.
+    private var header: some View {
+        VStack(spacing: 4) {
+            Text(name.isEmpty ? "Draw a gesture" : "Draw a gesture for")
+                .font(name.isEmpty ? .title.weight(.semibold) : .callout)
+                .foregroundStyle(name.isEmpty ? HierarchicalShapeStyle.primary : HierarchicalShapeStyle.secondary)
+            if !name.isEmpty {
+                Text(name)
+                    .font(.title.weight(.bold))
+                    .multilineTextAlignment(.center)
+            }
+            if !apps.isEmpty {
+                Text("Only in " + ListFormatter.localizedString(byJoining: apps.map(appName)))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.08), in: Capsule())
             }
         }
-        .frame(height: 280)
+    }
+
+    /// The drawing, or until there's one, a pointer drawing an example with the mouse button held,
+    /// as gestures are drawn anywhere on the screen. In its corner, the keys held now, or else those
+    /// the drawing was made with.
+    private var area: some View {
+        ZStack(alignment: .topTrailing) {
+            DotGrid()
+            if let shown {
+                GestureShape(points: shown.points)
+                    .padding(20)
+            } else {
+                GestureDemo(button: GestosModel.shared.settings.drawButton, start: demoStart)
+            }
+            HeldKeycaps(held: held != HeldKeys() ? held : shown?.held ?? held)
+                .padding(12)
+        }
+        .frame(height: 290)
+        .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
     private var shown: Drawing? { drawing ?? current }
 
+    /// The three moments of drawing: they follow the example until there's a drawing, and are all
+    /// done then.
+    private var steps: some View {
+        TimelineView(.periodic(from: demoStart, by: 0.1)) { timeline in
+            let at = shown != nil ? 3 : GestureDemo.moment(since: demoStart, at: timeline.date)
+            HStack(spacing: 8) {
+                ForEach(Array(stepNames.enumerated()), id: \.offset) { index, step in
+                    StepChip(number: index + 1, text: step, state: index < at ? .done : index == at ? .now : .later)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var stepNames: [String] {
+        let button = drawButtons.first { $0.1 == GestosModel.shared.settings.drawButton }?.0 ?? "Right"
+        return ["Hold the \(button.lowercased()) button", "Draw the shape", "Let go"]
+    }
+
     /// The one thing to say under the drawing.
     @ViewBuilder private var caption: some View {
         if let similar {
-            Label("Very similar to “\(similar)”", systemImage: "exclamationmark.triangle")
+            Label("Very similar to “\(similar)”. Draw again to replace it.", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.yellow)
         } else if shown != nil {
             Text("Draw again to replace it")
         } else {
-            Text("To add keys, hold ⌃ ⌥ ⇧ or ⌘ while you draw")
+            Text(drawHint)
         }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 12) {
+            Button("Cancel", role: .cancel, action: cancel)
+                .keyboardShortcut(.cancelAction)
+            Text("esc")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+            Spacer()
+            if let clear, current != nil, drawing == nil {
+                Button("Clear Gesture", action: clear)
+            }
+            Button("Set") {
+                guard let drawing else { return }
+                stop()
+                drawn(drawing)
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(drawing == nil)
+        }
+        .controlSize(.large)
+        .padding(.top, 4)
     }
 
     /// What a gesture is drawn with, as Linux names the button.
     private var drawHint: String {
         let settings = GestosModel.shared.settings
-        let button = drawButtons.first { $0.1 == settings.drawButton }?.0 ?? "Right"
-        let mouse = "Hold the \(button.lowercased()) button and draw"
-        guard settings.trackpadFingers != 0 else { return mouse }
-        return mouse + ", or use \(settings.trackpadFingers == 3 ? "three" : "four") fingers on the trackpad"
+        let keys = "To add keys, hold ⌃ ⌥ ⇧ or ⌘ while you draw"
+        guard settings.trackpadFingers != 0 else { return keys }
+        return "You can also draw with \(settings.trackpadFingers == 3 ? "three" : "four") fingers on the trackpad. " + keys
     }
 
     private func start() {
@@ -378,5 +434,66 @@ struct CommandSheet: View {
         }
         .padding(20)
         .frame(width: 520)
+    }
+}
+
+/// Dots on the area a gesture is drawn in, as on graph paper.
+struct DotGrid: View {
+    var body: some View {
+        Canvas { context, size in
+            let gap: CGFloat = 22
+            var y = gap / 2
+            while y < size.height {
+                var x = gap / 2
+                while x < size.width {
+                    context.fill(Path(ellipseIn: CGRect(x: x - 1.2, y: y - 1.2, width: 2.4, height: 2.4)), with: .color(.white.opacity(0.1)))
+                    x += gap
+                }
+                y += gap
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// One moment of drawing a gesture, under the area it's drawn in: done, now, or still to come.
+struct StepChip: View {
+    enum Progress { case done, now, later }
+
+    let number: Int
+    let text: String
+    let state: Progress
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Group {
+                if state == .done {
+                    Image(systemName: "checkmark")
+                } else {
+                    Text("\(number)")
+                }
+            }
+            .font(.caption.weight(.bold))
+            .frame(width: 18, height: 18)
+            .background(state == .now ? Color.black.opacity(0.75) : Color.white.opacity(0.12), in: Circle())
+            .foregroundStyle(state == .now ? Color.white : Color.primary)
+            Text(text)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 12)
+        .padding(.vertical, 5)
+        .background(background, in: Capsule())
+        .foregroundStyle(state == .now ? Color.black : state == .done ? Color.accentColor : Color.secondary)
+        .animation(.easeOut(duration: 0.2), value: state)
+    }
+
+    private var background: Color {
+        switch state {
+        case .now: return Color(red: 0.29, green: 0.64, blue: 1)
+        case .done: return Color.accentColor.opacity(0.18)
+        case .later: return Color.white.opacity(0.08)
+        }
     }
 }

@@ -1,5 +1,5 @@
 // The "Welcome to Gestos" window, which opens the first time Gestos does, as the onboarding designs
-// have it: which mouse button draws, the Accessibility permission, an action for a first gesture,
+// have it: a word on what Gestos is, then which mouse button draws, the Accessibility permission, an action for a first gesture,
 // drawing it, and trying it, which runs nothing. "Skip" or closing the window ends it, and the Help
 // menu opens it again. And what "Your Gestures" shows while it's empty.
 
@@ -29,13 +29,13 @@ final class WelcomeModel: ObservableObject {
     static let shared = WelcomeModel()
 
     enum Step {
-        case button, permission, action, draw, test
+        case hello, button, permission, action, draw, test
     }
 
     /// Whether it was finished, skipped or closed.
     private static let seenKey = "welcomed"
 
-    @Published var step = Step.button
+    @Published var step = Step.hello
     /// Whether the steps include the permission's: only when Gestos didn't have it as they began.
     @Published var asksPermission: Bool?
     /// The action picked for a gesture.
@@ -56,23 +56,29 @@ final class WelcomeModel: ObservableObject {
     }
 
     func startOver() {
-        step = .button
+        step = .hello
         asksPermission = nil
         picked = nil
         made = nil
     }
 
-    /// The steps, as the dots at the bottom count them.
+    /// The steps, as the dots at the bottom count them. The welcome before them isn't one.
     var steps: [Step] {
         asksPermission == false ? [.button, .action, .draw, .test] : [.button, .permission, .action, .draw, .test]
     }
 
     func next() {
-        if let at = steps.firstIndex(of: step), at + 1 < steps.count { step = steps[at + 1] }
+        if step == .hello {
+            step = .button
+        } else if let at = steps.firstIndex(of: step), at + 1 < steps.count {
+            step = steps[at + 1]
+        }
     }
 
     func back() {
-        if let at = steps.firstIndex(of: step), at > 0 { step = steps[at - 1] }
+        if let at = steps.firstIndex(of: step) {
+            step = at > 0 ? steps[at - 1] : .hello
+        }
     }
 }
 
@@ -98,6 +104,7 @@ struct WelcomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     switch welcome.step {
+                    case .hello: helloPage
                     case .button: buttonPage
                     case .permission: permissionPage
                     case .action: actionPage
@@ -154,6 +161,27 @@ struct WelcomeView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// What Gestos is, in a sentence, before anything is asked.
+    private var helloPage: some View {
+        VStack(spacing: 18) {
+            Text("Welcome to Gestos")
+                .font(.largeTitle.weight(.bold))
+            Text("Draw a shape with the mouse, and Gestos runs the action that you gave it, such as closing a window or going back a page.")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 500)
+            GestureDemo(button: model.settings.drawButton)
+                .frame(height: 250)
+                .frame(maxWidth: .infinity)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
+            Text("Next, you choose the button that draws and make your first gesture.")
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var buttonPage: some View {
@@ -330,7 +358,7 @@ struct WelcomeView: View {
                     GestureShape(points: shown)
                 } else {
                     VStack(spacing: 8) {
-                        GestureDemo(button: model.settings.drawButton)
+                        GestureDemo(button: model.settings.drawButton, shape: welcome.picked?.shape)
                             .frame(height: 170)
                         if let picked = welcome.picked {
                             HStack(spacing: 6) {
@@ -428,10 +456,13 @@ struct WelcomeView: View {
             if welcome.step != .test {
                 Button("Skip") { finish(true) }
             }
-            if welcome.step != .button && welcome.step != .test {
+            if welcome.step != .hello && welcome.step != .test {
                 Button("Back") { welcome.back() }
             }
             switch welcome.step {
+            case .hello:
+                Button("Get Started") { welcome.next() }
+                    .keyboardShortcut(.defaultAction)
             case .button:
                 Button("Continue") { welcome.next() }
                     .keyboardShortcut(.defaultAction)
@@ -467,18 +498,20 @@ struct WelcomeView: View {
         let steps = welcome.steps
         let at = steps.firstIndex(of: welcome.step) ?? 0
         return HStack(spacing: 6) {
-            ForEach(steps.indices, id: \.self) { index in
-                Capsule()
-                    .fill(index == at ? Color.accentColor : Color.secondary.opacity(0.35))
-                    .frame(width: index == at ? 18 : 7, height: 7)
+            if welcome.step != .hello {
+                ForEach(steps.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(index == at ? Color.accentColor : Color.secondary.opacity(0.35))
+                        .frame(width: index == at ? 18 : 7, height: 7)
+                }
+                Text("Step \(at + 1) of \(steps.count)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
             }
-            Text("Step \(at + 1) of \(steps.count)")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Step \(at + 1) of \(steps.count)")
+        .accessibilityLabel(welcome.step == .hello ? "" : "Step \(at + 1) of \(steps.count)")
     }
 
     // MARK: What it does
