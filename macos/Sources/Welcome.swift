@@ -42,6 +42,8 @@ final class WelcomeModel: ObservableObject {
     @Published var picked: FirstAction?
     /// The gesture made here, as it was saved, which drawing it again changes.
     @Published var made: Draft?
+    /// The category the gesture made here is in, whose page the tour opens.
+    var madeIn: String?
 
     /// Whether Gestos opens it: only once, and only for someone without gestures, so it doesn't open
     /// for someone who updates Gestos. Asked before Gestos starts, which makes the gestures' file.
@@ -60,6 +62,7 @@ final class WelcomeModel: ObservableObject {
         asksPermission = nil
         picked = nil
         made = nil
+        madeIn = nil
     }
 
     /// The steps, as the dots at the bottom count them. The welcome before them isn't one.
@@ -605,9 +608,11 @@ struct WelcomeView: View {
         draft.points = drawing.points
         draft.held = drawing.held
         switch call(gestos_save_gesture, draft, as: SavedAt.self) {
-        case .success:
+        case .success(let at):
             welcome.made = Draft.kept(draft) ?? draft
-            GesturesWindowModel.shared.changed()
+            welcome.madeIn = at.category
+            // Selected on its page, which the tour opens.
+            GesturesWindowModel.shared.saved(at, madeOnMainPage: false)
             self.drawing = nil
             similar = nil
             welcome.next()
