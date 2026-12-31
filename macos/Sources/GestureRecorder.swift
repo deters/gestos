@@ -140,9 +140,6 @@ struct DrawView: View {
     /// The drawing made last, which "Set" keeps.
     @State private var drawing: Drawing?
 
-    /// When the example of how to draw started, which the steps under it follow.
-    @State private var demoStart = Date()
-
     var body: some View {
         VStack(spacing: 16) {
             header
@@ -190,17 +187,14 @@ struct DrawView: View {
         }
     }
 
-    /// The drawing, or until there's one, a pointer drawing an example with the mouse button held,
-    /// as gestures are drawn anywhere on the screen. In its corner, the keys held now, or else those
-    /// the drawing was made with.
+    /// The drawing, or until there's one, an empty area. In its corner, the keys held now, or else
+    /// those the drawing was made with.
     private var area: some View {
         ZStack(alignment: .topTrailing) {
             DotGrid()
             if let shown {
                 GestureShape(points: shown.points)
                     .padding(20)
-            } else {
-                GestureDemo(button: GestosModel.shared.settings.drawButton, start: demoStart)
             }
             HeldKeycaps(held: held != HeldKeys() ? held : shown?.held ?? held)
                 .padding(12)
@@ -212,15 +206,12 @@ struct DrawView: View {
 
     private var shown: Drawing? { drawing ?? current }
 
-    /// The three moments of drawing: they follow the example until there's a drawing, and are all
-    /// done then.
+    /// The three moments of drawing: the first is next until there's a drawing, and all are done then.
     private var steps: some View {
-        TimelineView(.periodic(from: demoStart, by: 0.1)) { timeline in
-            let at = shown != nil ? 3 : GestureDemo.moment(since: demoStart, at: timeline.date)
-            HStack(spacing: 8) {
-                ForEach(Array(stepNames.enumerated()), id: \.offset) { index, step in
-                    StepChip(number: index + 1, text: step, state: index < at ? .done : index == at ? .now : .later)
-                }
+        let at = shown != nil ? 3 : 0
+        return HStack(spacing: 8) {
+            ForEach(Array(stepNames.enumerated()), id: \.offset) { index, step in
+                StepChip(number: index + 1, text: step, state: index < at ? .done : index == at ? .now : .later)
             }
         }
         .accessibilityElement(children: .combine)
