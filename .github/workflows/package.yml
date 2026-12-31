@@ -109,7 +109,9 @@ jobs:
           rpmdev-setuptree
           VERSION=$(grep '^Version:' packaging/gestos.spec | awk '{print $2}')
           tar --exclude-vcs --exclude='.cargo' --exclude='target-fedora' --transform "s,^\.,gestos-$VERSION," -czf ~/rpmbuild/SOURCES/gestos-$VERSION.tar.gz .
-          rpmbuild -ba packaging/gestos.spec
+          # The release leaves out the debug packages, and writing them took over three minutes,
+          # longer than compiling Gestos, so they aren't made.
+          rpmbuild -ba --define 'debug_package %{nil}' packaging/gestos.spec
 
       # Kept for the next build is only what Cargo made of the crates Gestos uses: Gestos's own
       # code and binaries are taken out first, so nothing of this build ends up in the next one,
