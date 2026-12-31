@@ -147,7 +147,7 @@ struct NewActionSheet: View {
         }
         .frame(width: 640)
         // Steps need room for a few of them under the name.
-        .frame(minHeight: 320, idealHeight: info?.detail == "steps" ? 600 : 400)
+        .frame(minHeight: 320, idealHeight: draft.info?.detail == "steps" ? 600 : 400)
         .onAppear(perform: refresh)
         .onChange(of: draft) { _, _ in refresh() }
         .sheet(isPresented: $recordingKeys) {
