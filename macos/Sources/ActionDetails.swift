@@ -79,26 +79,35 @@ struct DetailsSheet: View {
         return draft.option.hasPrefix(standard) ? String(draft.option.dropFirst(standard.count)) : nil
     }
 
-    /// The name of an action the user didn't make, without its keys, which have a row of their own.
-    private var fixedName: String {
-        let name = info?.defaultName ?? ""
-        let label = keys.map { " (\(shortcutLabel($0)))" } ?? ""
-        return !label.isEmpty && name.hasSuffix(label) ? String(name.dropLast(label.count)) : name
+    /// Whether its name can be changed. One that can't is only in the title.
+    private var hasName: Bool { own || ownWheel != nil }
+
+    /// The keys to show in a row: the user's, which can be changed, or others the title doesn't say.
+    private var shownKeys: String? {
+        guard let keys, !keys.isEmpty, own || !title.contains(shortcutLabel(keys)) else { return nil }
+        return keys
+    }
+
+    private var hasSettings: Bool {
+        shownKeys != nil || info?.detail == "command" || info?.detail == "steps" || wheel != nil || template != nil
     }
 
     var body: some View {
         VStack(spacing: 16) {
             Text(title).font(.headline).lineLimit(1).truncationMode(.middle)
             gestureButton
-            Boxed {
-                nameRow
-                settings
-                if !draft.apps.isEmpty {
-                    RowDivider()
-                    SettingsRow(title: "Works in") {
-                        ForEach(draft.apps, id: \.self) { app in
-                            AppIcon(bundleID: app, size: 16)
-                            Text(appName(app)).foregroundStyle(.secondary).lineLimit(1)
+            if hasName || hasSettings || !draft.apps.isEmpty {
+                Boxed {
+                    if hasName { nameRow }
+                    if hasName && hasSettings { RowDivider() }
+                    settings
+                    if !draft.apps.isEmpty {
+                        if hasName || hasSettings { RowDivider() }
+                        SettingsRow(title: "Works in") {
+                            ForEach(draft.apps, id: \.self) { app in
+                                AppIcon(bundleID: app, size: 16)
+                                Text(appName(app)).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
                     }
                 }
@@ -184,10 +193,8 @@ struct DetailsSheet: View {
         SettingsRow(title: "Name") {
             if own {
                 nameField($draft.name, prompt: info?.defaultName ?? "")
-            } else if ownWheel != nil {
-                nameField($wheelName, prompt: "")
             } else {
-                Text(fixedName).foregroundStyle(.secondary).lineLimit(1)
+                nameField($wheelName, prompt: "")
             }
         }
     }
@@ -202,8 +209,7 @@ struct DetailsSheet: View {
     /// What the action has to set, each opened by a button, or only told, for keys that aren't the
     /// user's.
     @ViewBuilder private var settings: some View {
-        if let keys, !keys.isEmpty {
-            RowDivider()
+        if let keys = shownKeys {
             SettingsRow(title: "Shortcut") {
                 if own {
                     Button(shortcutLabel(keys)) { opened = .keys }.help("Set Shortcut")
@@ -213,7 +219,6 @@ struct DetailsSheet: View {
             }
         }
         if info?.detail == "command" {
-            RowDivider()
             SettingsRow(title: "Command") {
                 Text(draft.detail)
                     .font(.body.monospaced())
@@ -224,19 +229,16 @@ struct DetailsSheet: View {
             }
         }
         if info?.detail == "steps" {
-            RowDivider()
             SettingsRow(title: "Steps") {
                 Button("Edit Steps…") { opened = .steps }
             }
         }
         if wheel != nil {
-            RowDivider()
             SettingsRow(title: "Slots") {
                 Button("Edit Wheel…") { opened = .wheel }
             }
         }
         if template != nil {
-            RowDivider()
             SettingsRow(title: "Steps") {
                 Button("Customize Steps…") { opened = .template }
             }
