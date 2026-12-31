@@ -9,16 +9,28 @@ import SwiftUI
 struct WelcomeAnimation: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
+    /// Whether it plays though motion is reduced, after a click on its play button.
+    @State private var playing = false
+
+    private var still: Bool { reduceMotion && !playing }
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
+        TimelineView(.animation(paused: still)) { timeline in
             Canvas { context, size in
-                let seconds = reduceMotion ? Self.cursorIn + Self.drawing : timeline.date.timeIntervalSince(start)
+                let seconds = still ? Self.cursorIn + Self.drawing : timeline.date.timeIntervalSince(start)
                 Self.draw(&context, size: size, seconds: seconds)
             }
         }
         .aspectRatio(16 / 10, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            if still {
+                PlayButton {
+                    start = Date()
+                    playing = true
+                }
+            }
+        }
         .accessibilityLabel("A pointer draws three gestures, and each runs its action: a window closes, a page goes back, and all windows spread out")
     }
 
@@ -40,11 +52,11 @@ struct WelcomeAnimation: View {
         (.back, [(196, -30), (110, -74), (0, -84), (-110, -66), (-196, -24)].map { CGPoint(x: $0.0, y: $0.1) }),
         (.overview, [(178, 118), (170, 50), (172, -20), (186, -78), (204, -112)].map { CGPoint(x: $0.0, y: $0.1) }),
     ]
-    private static let curves: [[CGPoint]] = gestures.map { curve(through: $0.1) }
+    private static let curves: [[CGPoint]] = gestures.map { smoothCurve(through: $0.1) }
 
-    /// A smooth curve through the points, with its points spaced evenly along it, so the timing
-    /// alone gives its speed.
-    private static func curve(through points: [CGPoint]) -> [CGPoint] {
+    /// A smooth curve through the points, as a hand draws, with its points spaced evenly along it,
+    /// so the timing alone gives its speed.
+    static func smoothCurve(through points: [CGPoint]) -> [CGPoint] {
         let p = [points[0]] + points + [points[points.count - 1]]
         var out: [CGPoint] = []
         for i in 1..<(p.count - 2) {
@@ -81,13 +93,13 @@ struct WelcomeAnimation: View {
     }
 
     /// How far along a hand is: slow to start, fast in the middle, slow to stop.
-    private static func hand(_ t: Double) -> Double {
+    static func hand(_ t: Double) -> Double {
         let t = min(max(t, 0), 1)
         return t * t * t * (10 - 15 * t + 6 * t * t)
     }
 
-    private static let violet = Color(red: 0.61, green: 0.42, blue: 1)
-    private static let blue = Color(red: 0.29, green: 0.64, blue: 1)
+    static let violet = Color(red: 0.61, green: 0.42, blue: 1)
+    static let blue = Color(red: 0.29, green: 0.64, blue: 1)
 
     private static func draw(_ context: inout GraphicsContext, size: CGSize, seconds: Double) {
         let (w, h) = (size.width, size.height)
@@ -199,7 +211,7 @@ struct WelcomeAnimation: View {
     }
 
     /// The pointer, as macOS draws it, with its tip at `at`.
-    private static func pointer(_ context: inout GraphicsContext, at tip: CGPoint, scale: Double, alpha: Double) {
+    static func pointer(_ context: inout GraphicsContext, at tip: CGPoint, scale: Double, alpha: Double) {
         guard alpha > 0 else { return }
         let offsets: [(Double, Double)] = [(0, 0), (0, 22), (6, 17), (10, 26), (14, 24), (10, 15), (18, 15)]
         var arrow = Path()
@@ -207,5 +219,22 @@ struct WelcomeAnimation: View {
         arrow.closeSubpath()
         context.fill(arrow, with: .color(.white.opacity(alpha)))
         context.stroke(arrow, with: .color(.black.opacity(alpha)), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+    }
+}
+
+/// The button over an animation that motion settings keep still, which plays it anyway.
+struct PlayButton: View {
+    let play: () -> Void
+
+    var body: some View {
+        Button(action: play) {
+            Image(systemName: "play.fill")
+                .font(.title)
+                .foregroundStyle(.white)
+                .frame(width: 64, height: 64)
+                .background(Color.black.opacity(0.55), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Play the animation")
     }
 }

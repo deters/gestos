@@ -206,7 +206,7 @@ struct DrawView: View {
                 .padding(12)
         }
         .frame(height: 290)
-        .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 16))
+        .background(Color(red: 0.07, green: 0.07, blue: 0.14), in: RoundedRectangle(cornerRadius: 16))
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
