@@ -106,7 +106,8 @@ impl ActionType {
                 .any(|step| match step {
                     crate::key_steps::KeyStep::Press(_)
                     | crate::key_steps::KeyStep::Type(_)
-                    | crate::key_steps::KeyStep::Copy(_) => true,
+                    | crate::key_steps::KeyStep::Copy(_)
+                    | crate::key_steps::KeyStep::Paste => true,
                     crate::key_steps::KeyStep::Run(command) => command.variables,
                     crate::key_steps::KeyStep::Action(action) => {
                         ActionType::from_string(action).is_some_and(|action| action.acts_on_active_app())

@@ -14,6 +14,7 @@ enum Step: Codable, Equatable {
     case open(String)
     case run(text: String, variables: Bool)
     case copy(String)
+    case paste
     case show(UInt32)
     case appleScript(String)
     /// One of Gestos's own actions, as its text.
@@ -33,6 +34,11 @@ enum Step: Codable, Equatable {
     }
 
     init(from decoder: Decoder) throws {
+        // The one without a value is only its name.
+        if (try? decoder.singleValueContainer().decode(String.self)) == "Paste" {
+            self = .paste
+            return
+        }
         let container = try decoder.container(keyedBy: Key.self)
         guard let key = container.allKeys.first else {
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "No step"))
@@ -55,6 +61,11 @@ enum Step: Codable, Equatable {
     }
 
     func encode(to encoder: Encoder) throws {
+        if case .paste = self {
+            var single = encoder.singleValueContainer()
+            try single.encode("Paste")
+            return
+        }
         var container = encoder.container(keyedBy: Key.self)
         switch self {
         case .press(let keys): try container.encode(keys, forKey: Key("Press"))
@@ -63,6 +74,7 @@ enum Step: Codable, Equatable {
         case .open(let app): try container.encode(app, forKey: Key("Open"))
         case .run(let text, let variables): try container.encode(Text(text: text, variables: variables), forKey: Key("Run"))
         case .copy(let kind): try container.encode(kind, forKey: Key("Copy"))
+        case .paste: break
         case .show(let seconds): try container.encode(seconds, forKey: Key("Show"))
         case .appleScript(let script): try container.encode(script, forKey: Key("AppleScript"))
         case .action(let action): try container.encode(action, forKey: Key("Action"))
@@ -78,6 +90,7 @@ enum Step: Codable, Equatable {
         case .wait: return "Wait"
         case .run: return "Run"
         case .copy: return "Copy"
+        case .paste: return "Paste"
         case .show: return "Show the result for"
         case .appleScript: return "Run AppleScript"
         case .action: return "Do"
@@ -303,6 +316,7 @@ struct StepsEditor: View {
                 addItem("Press a Shortcut…", "keyboard") { recording = -1 }
                 addItem("Type Text", "character.cursor.ibeam") { add(.type(text: "", variables: false)) }
                 addItem("Copy What Is Selected", "doc.on.doc") { add(.copy("Files")) }
+                addItem("Paste What Was Copied", "doc.on.clipboard") { add(.paste) }
                 addItem("Do a Gestos Action…", "hand.draw") { choosingAction = -1 }
                 addItem("Wait", "hourglass") { add(.wait(200)) }
             }
@@ -376,6 +390,8 @@ struct StepsEditor: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+        case .paste:
+            Text("what was copied").foregroundStyle(.secondary)
         // Written in a window of its own, as a command is, and shown here on one line.
         case .appleScript(let script):
             Button { editingScript = index } label: {

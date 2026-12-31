@@ -130,6 +130,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A new gesture is now saved as soon as you draw it. Only "Run Command in Shell" and "Advanced Action" open the editor.
 - "Draw Gesture" now shows the drawing, and says when it is very similar to another gesture.
 - The steps of "Advanced Action" are now a numbered list, with one button, "Add Step…", for every kind of step. Click a value to change it, and drag a step to move it. (macOS)
+- New step "Paste What Was Copied" in "Advanced Action". It waits until a copy in a step before it is ready. (macOS)
 - New step "Do a Gestos Action" in "Advanced Action", for actions such as "Lock Screen" or "Left Half". (macOS)
 - "Draw Gesture" now darkens the whole screen instead of opening another window. It shows one instruction at a time, and shows a key only while you hold it or if the gesture uses it. "Set" appears after you draw. (macOS)
 - "Mouse Gestures" now has "Off". It replaces the buttons "Start" and "Stop", and the option "Start When I Log In".

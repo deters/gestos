@@ -220,7 +220,11 @@ impl InputClient {
                     eprintln!("gestos: An AppleScript step only works on macOS.");
                     return;
                 }
-                // Not on Linux yet.
+                // Neither is on Linux yet.
+                KeyStep::Paste => {
+                    eprintln!("gestos: A paste step only works on macOS.");
+                    return;
+                }
                 KeyStep::Action(action) => {
                     eprintln!("gestos: A step that does a Gestos action, like \"{action}\", only works on macOS.");
                     return;

@@ -92,6 +92,7 @@ struct Version {
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 enum StepFile {
     Copy(CopyFile),
+    Paste,
     Run(String),
     Press(String),
     Type(String),
@@ -116,6 +117,7 @@ impl From<StepFile> for KeyStep {
         match step {
             StepFile::Copy(CopyFile::Files) => KeyStep::Copy(CopyKind::Files),
             StepFile::Copy(CopyFile::Text) => KeyStep::Copy(CopyKind::Text),
+            StepFile::Paste => KeyStep::Paste,
             // A template's commands are given what's copied and selected, as that's what they're for.
             StepFile::Run(command) => KeyStep::Run(ShellCommand::new(command.trim(), true)),
             StepFile::Press(keys) => KeyStep::Press(keys),
@@ -298,6 +300,8 @@ pub fn with_steps(text: &str, steps: &[KeyStep]) -> Result<String, String> {
         .iter()
         .map(|step| {
             let (kind, value): (&str, Value) = match step {
+                // Only its name, as it has no value.
+                KeyStep::Paste => return Value::from("paste"),
                 KeyStep::Copy(CopyKind::Files) => ("copy", "files".into()),
                 KeyStep::Copy(CopyKind::Text) => ("copy", "text".into()),
                 KeyStep::Run(command) => ("run", command.text.trim().into()),
@@ -554,6 +558,8 @@ steps:
             KeyStep::Type(TypedText::new("no: \n yes {{Clipboard}}\n", true)),
             KeyStep::Wait(200),
             KeyStep::Copy(CopyKind::Text),
+            KeyStep::Paste,
+            KeyStep::Action("lock-screen".into()),
             KeyStep::Run(ShellCommand::new(script, true)),
             KeyStep::AppleScript("tell application \"Finder\"\n    activate\nend tell".into()),
             KeyStep::Show(5),

@@ -381,6 +381,7 @@ fn action_summary(action: &ActionType) -> String {
                     KeyStep::Open(app) => format!("open {app}"),
                     KeyStep::Run(_) => "run (left out)".to_string(),
                     KeyStep::Copy(kind) => format!("copy {kind:?}").to_lowercase(),
+                    KeyStep::Paste => "paste".to_string(),
                     KeyStep::Show(seconds) => format!("show {seconds}"),
                     KeyStep::AppleScript(_) => "applescript (left out)".to_string(),
                     // Without its own text, which can be a folder's path.

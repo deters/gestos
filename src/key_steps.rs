@@ -23,6 +23,8 @@ pub enum KeyStep {
     /// it. It's never pressed where those keys aren't known, as Control+C stops a terminal's
     /// program.
     Copy(CopyKind),
+    /// What's copied, pasted with the keys that paste, once a copy made before it is there.
+    Paste,
     /// What the command before it printed, shown on the screen for this many seconds. What a
     /// command prints is only shown with this step after it.
     Show(u32),
@@ -122,6 +124,7 @@ fn parse_step(step: &str) -> Option<KeyStep> {
             "text" => Some(KeyStep::Copy(CopyKind::Text)),
             _ => None,
         },
+        "paste" if rest.is_empty() => Some(KeyStep::Paste),
         "wait" => {
             let millis = rest.parse::<u32>().ok()?;
             Some(KeyStep::Wait(millis.min(MAX_WAIT_MILLIS)))
@@ -182,6 +185,7 @@ pub fn format_steps(steps: &[KeyStep]) -> String {
             KeyStep::Run(command) => format!("run {}", quote(command)),
             KeyStep::Copy(CopyKind::Files) => "copy files".to_string(),
             KeyStep::Copy(CopyKind::Text) => "copy text".to_string(),
+            KeyStep::Paste => "paste".to_string(),
             KeyStep::Show(seconds) => format!("show {seconds}"),
             KeyStep::AppleScript(script) => format!("applescript {}", quote(script)),
             KeyStep::Action(action) => format!("action {}", quote(action)),
@@ -202,6 +206,7 @@ pub fn describe_steps(steps: &[KeyStep]) -> String {
             KeyStep::Run(command) => format!("run {}", crate::config::short_command(command)),
             KeyStep::Copy(CopyKind::Files) => "copy the selected files".to_string(),
             KeyStep::Copy(CopyKind::Text) => "copy the selected text".to_string(),
+            KeyStep::Paste => "paste".to_string(),
             KeyStep::Show(seconds) => format!("show the result for {seconds} s"),
             KeyStep::AppleScript(_) => "run an AppleScript".to_string(),
             KeyStep::Action(action) => crate::config::ActionType::from_string(action)
@@ -234,12 +239,13 @@ pub fn is_copy_shortcut(keys: &str) -> bool {
     )
 }
 
-/// Whether a step reads what's copied: a command given the variables, or text to type with the
-/// variables of what's copied in it.
+/// Whether a step reads what's copied: a command given the variables, text to type with the
+/// variables of what's copied in it, or a paste.
 fn reads_copied(step: &KeyStep) -> bool {
     match step {
         KeyStep::Run(command) => command.variables,
         KeyStep::Type(text) => text.reads_copied(),
+        KeyStep::Paste => true,
         _ => false,
     }
 }
@@ -337,6 +343,16 @@ pub fn app_name(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paste_waits_for_the_copy_before_it() {
+        let steps = parse_steps("press Control+C; open org.x.App; paste; wait 5; paste");
+        assert_eq!(steps[2], KeyStep::Paste);
+        assert_eq!(parse_steps(&format_steps(&steps)), steps);
+        assert_eq!(copies_for_commands(&steps), [0]);
+        // Without a copy before it, it pastes what's copied already.
+        assert!(copies_for_commands(&parse_steps("press Control+L; paste")).is_empty());
+    }
 
     #[test]
     fn an_action_is_a_step_and_never_hides_a_command() {

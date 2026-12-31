@@ -43,6 +43,7 @@ fn step_name(step: &KeyStep) -> &'static str {
         KeyStep::Wait(_) => "Pause",
         KeyStep::Run(_) => "Command",
         KeyStep::Copy(_) => "Copy",
+        KeyStep::Paste => "Paste",
         KeyStep::Show(_) => "Result",
         KeyStep::AppleScript(_) => "AppleScript",
         KeyStep::Action(_) => "Action",
@@ -59,6 +60,7 @@ pub fn step_icon(step: &KeyStep) -> &'static str {
         KeyStep::Wait(_) => WAIT_ICON,
         KeyStep::Run(_) => RUN_ICON,
         KeyStep::Copy(_) => COPY_ICON,
+        KeyStep::Paste => "edit-paste-symbolic",
         KeyStep::Show(_) => SHOW_ICON,
         KeyStep::AppleScript(_) => RUN_ICON,
         KeyStep::Action(_) => OPEN_ICON,
@@ -343,7 +345,7 @@ impl StepsEditor {
                 content.append(&label);
             }
             // The same, until Linux runs these too.
-            KeyStep::Action(_) => {
+            KeyStep::Action(_) | KeyStep::Paste => {
                 let does = gestos::key_steps::describe_steps(std::slice::from_ref(step));
                 let label = gtk::Label::new(Some(&format!("{does} (only on macOS)")));
                 label.set_xalign(0.0);

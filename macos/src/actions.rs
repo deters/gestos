@@ -287,6 +287,32 @@ fn clear_copied() {
     pasteboard().clearContents();
 }
 
+/// How long an app gets to read what's copied once it's told to paste, before a step after that can
+/// copy something else.
+const PASTE_TIME: Duration = Duration::from_millis(200);
+
+/// Pastes what's copied, whatever it is. Right after a copy, once something is there.
+fn paste(after_copy: CopyWait) -> Result<(), String> {
+    let missing = match after_copy {
+        CopyWait::Nothing => None,
+        CopyWait::Anything => Some("Nothing was copied"),
+        CopyWait::Kind(CopyKind::Files) => Some("No files were selected"),
+        CopyWait::Kind(CopyKind::Text) => Some("No text was selected"),
+    };
+    if let Some(missing) = missing {
+        let deadline = std::time::Instant::now() + COPY_TIMEOUT;
+        while pasteboard().pasteboardItems().map_or(true, |items| items.is_empty()) {
+            if std::time::Instant::now() >= deadline {
+                return Err(missing.to_string());
+            }
+            std::thread::sleep(COPY_POLL);
+        }
+    }
+    press("Super+V")?;
+    std::thread::sleep(PASTE_TIME);
+    Ok(())
+}
+
 /// What's copied, for a command that uses it, or why it can't be had. Right after a copy, it's
 /// what that copy put there, once it's there.
 fn copied_for(after_copy: CopyWait) -> Result<Copied, String> {
@@ -714,6 +740,7 @@ fn run_each_step(steps: &[KeyStep], context: &Context) -> Result<(), String> {
                 press("Super+C")?;
                 just_copied = CopyWait::Kind(*kind);
             }
+            KeyStep::Paste => paste(std::mem::replace(&mut just_copied, CopyWait::Nothing))?,
             KeyStep::Type(text) if text.variables => {
                 let after_copy = std::mem::replace(&mut just_copied, CopyWait::Nothing);
                 type_text(&filled_text(text, context, after_copy, printed.as_deref().unwrap_or_default())?);
