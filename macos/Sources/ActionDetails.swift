@@ -432,10 +432,8 @@ struct StepsSheet: View {
             Text("Edit Steps").font(.headline).padding(.top, 16)
             ScrollView {
                 Clamped {
-                    Boxed {
-                        StepsEditor(text: $steps)
-                    }
-                    .padding(.vertical, 18)
+                    StepsEditor(text: $steps)
+                        .padding(.vertical, 18)
                 }
             }
             Divider()

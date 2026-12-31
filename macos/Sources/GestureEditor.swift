@@ -111,7 +111,7 @@ struct NewActionSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(info?.name ?? "")
+            Text(info?.detail == "steps" ? "New Advanced Action" : info?.name ?? "")
                 .font(.headline)
                 .lineLimit(1)
                 .padding(.top, 16)
@@ -174,7 +174,6 @@ struct NewActionSheet: View {
     /// names the whole gesture, then its keys, command or steps.
     @ViewBuilder private var details: some View {
         if let info, info.ownName || info.detail != nil {
-            Heading("Action Details")
             if info.ownName {
                 Boxed {
                     SettingsRow(title: "Name") {
@@ -205,9 +204,7 @@ struct NewActionSheet: View {
                     }
                 }
             case "steps":
-                Boxed {
-                    StepsEditor(text: $draft.detail)
-                }
+                StepsEditor(text: $draft.detail)
             default:
                 EmptyView()
             }
@@ -257,9 +254,7 @@ struct TemplateSheet: View {
             ScrollView {
                 Clamped {
                     VStack(alignment: .leading, spacing: 12) {
-                        Boxed {
-                            StepsEditor(text: $steps)
-                        }
+                        StepsEditor(text: $steps)
                         Text("Changes apply to every gesture that uses this action.")
                             .font(.callout)
                             .foregroundStyle(.secondary)

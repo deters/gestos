@@ -1,6 +1,7 @@
-// An advanced action's steps, as the Linux app's keyboard_steps.rs lists them: each with what it
-// does, moved up or down, or removed, and buttons to add more. The steps are kept as their text,
-// which Rust reads and writes.
+// An advanced action's steps, read as a recipe: numbered, each a short sentence whose value is
+// clicked to change it, dragged to another place, or removed, and "Add Step…" at the end. The Linux
+// app's keyboard_steps.rs has a button for each kind instead. The steps are kept as their text, which
+// Rust reads and writes.
 
 import SwiftUI
 import UniformTypeIdentifiers
@@ -64,30 +65,25 @@ enum Step: Codable, Equatable {
         }
     }
 
-    /// The step's name, as the Linux app labels it.
-    var kind: String {
+    /// What it does, before its value.
+    var verb: String {
         switch self {
-        case .open: return "Open App"
-        case .press: return "Shortcut"
+        case .open: return "Open"
+        case .press: return "Press"
         case .type: return "Type"
-        case .wait: return "Pause"
-        case .run: return "Command"
+        case .wait: return "Wait"
+        case .run: return "Run"
         case .copy: return "Copy"
-        case .show: return "Result"
-        case .appleScript: return "AppleScript"
+        case .show: return "Show the result for"
+        case .appleScript: return "Run AppleScript"
         }
     }
 
-    var symbol: String {
+    /// Whether it gives a result, for "Show the Command's Result" to show.
+    var hasResult: Bool {
         switch self {
-        case .open: return "app"
-        case .press: return "keyboard"
-        case .type: return "character.cursor.ibeam"
-        case .wait: return "hourglass"
-        case .run: return "terminal"
-        case .copy: return "doc.on.doc"
-        case .show: return "text.bubble"
-        case .appleScript: return "applescript"
+        case .run, .appleScript: return true
+        default: return false
         }
     }
 }
@@ -117,52 +113,29 @@ struct StepsEditor: View {
     @State private var editingScript: Int?
     /// The step whose app is being picked, -1 for a new one, which is only added once one is.
     @State private var pickingApp: Int?
+    /// The step under the pointer, which shows how to move and remove it.
+    @State private var hovered: Int?
+    /// The step being dragged, where it is now.
+    @State private var dragged: Int?
+    /// Where each step is, for the one dragged to change places with.
+    @State private var frames: [Int: CGRect] = [:]
 
     var body: some View {
         let steps = Steps.read(text)
-        // "Steps", and a button for each kind of step, as on Linux: a "+" and a word, so it's
-        // clear they add a step, and which. Those that open a window say so with "…" in their
-        // help. An app comes first, so that the steps after it go to it. The buttons and the steps
-        // are in one stack, which the sheets hang on: on the list of steps, they'd hang on each
-        // step, and with none there'd be none to open.
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Steps")
-                WrappingRow(spacing: 10) {
-                addButton("App", help: "Open an App…") { pickingApp = -1 }
-                // A new shortcut is recorded first, and added once it's set.
-                addButton("Shortcut", help: "Press a Shortcut…") { recording = -1 }
-                addButton("Type", help: "Type a Text") { change(steps) { $0.append(.type(text: "", variables: false)) } }
-                addButton("Command", help: "Run a Command") { editingCommand = -1 }
-                addButton("Copy", help: "Copy the Selection") { change(steps) { $0.append(.copy("Files")) } }
-                addButton("Pause", help: "Add a Pause") { change(steps) { $0.append(.wait(200)) } }
-                addButton("Result", help: "Show the Result of the Command") { change(steps) { $0.append(.show(5)) } }
-                // Only on macOS, where AppleScript is, so last.
-                addButton("AppleScript", help: "Run an AppleScript") { editingScript = -1 }
+        // The sheets hang on this stack: on the list of steps, they'd hang on each step, and with
+        // none there'd be none to open.
+        VStack(alignment: .leading, spacing: 8) {
+            Text("When you draw the gesture, Gestos does this in order:")
+                .foregroundStyle(.secondary)
+            Boxed {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    row(step, at: index, in: steps)
+                    RowDivider()
                 }
+                addMenu(steps)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(minHeight: 44)
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                RowDivider()
-                HStack(spacing: 10) {
-                    Image(systemName: step.symbol).frame(width: 18).foregroundStyle(.secondary)
-                    Text(step.kind).foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
-                    value(of: step, at: index, in: steps)
-                    Spacer(minLength: 4)
-                    Button { move(steps, index, by: -1) } label: { Image(systemName: "chevron.up") }
-                        .buttonStyle(.borderless).disabled(index == 0).help("Move up")
-                    Button { move(steps, index, by: 1) } label: { Image(systemName: "chevron.down") }
-                        .buttonStyle(.borderless).disabled(index + 1 == steps.count).help("Move down")
-                    Button { change(steps) { $0.remove(at: index) } } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless).help("Remove")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(minHeight: 44)
-            }
+            .coordinateSpace(name: Self.list)
+            .onPreferenceChange(StepFrames.self) { frames = $0 }
         }
         .sheet(isPresented: Binding(get: { editingScript != nil }, set: { if !$0 { editingScript = nil } })) {
             let steps = Steps.read(text)
@@ -232,16 +205,116 @@ struct StepsEditor: View {
         }
     }
 
+    private static let list = "steps"
+
+    private func row(_ step: Step, at index: Int, in steps: [Step]) -> some View {
+        let active = dragged.map { $0 == index } ?? (hovered == index)
+        return HStack(spacing: 10) {
+            Text("\(index + 1)")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 16, alignment: .trailing)
+            Text(step.verb).fixedSize()
+            value(of: step, at: index, in: steps)
+            Spacer(minLength: 4)
+            Group {
+                Button { remove(index) } label: { Image(systemName: "trash") }
+                    .buttonStyle(.borderless)
+                    .help("Remove")
+                Image(systemName: "line.3.horizontal")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 24)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.list))
+                        .onChanged { drag(from: index, to: $0.location.y) }
+                        .onEnded { _ in dragged = nil })
+                    .help("Drag to reorder")
+            }
+            .opacity(active ? 1 : 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
+        .background(dragged == index ? Color.accentColor.opacity(0.12) : .clear)
+        .background(GeometryReader { geometry in
+            Color.clear.preference(key: StepFrames.self, value: [index: geometry.frame(in: .named(Self.list))])
+        })
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { hovered = index } else if hovered == index { hovered = nil }
+        }
+        // The same without the pointer over it: from the keyboard, VoiceOver or a right click.
+        .contextMenu { moves(index, of: steps.count) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Step \(index + 1)")
+        .accessibilityActions { moves(index, of: steps.count) }
+    }
+
+    @ViewBuilder private func moves(_ index: Int, of count: Int) -> some View {
+        if index > 0 { Button("Move Up") { move(index, to: index - 1) } }
+        if index + 1 < count { Button("Move Down") { move(index, to: index + 1) } }
+        Button("Remove") { remove(index) }
+    }
+
+    /// The step dragged changes places with the next one once it's past its middle, so that steps
+    /// of different heights don't go back and forth.
+    private func drag(from index: Int, to y: CGFloat) {
+        let current = dragged ?? index
+        dragged = current
+        if let next = frames[current + 1], y > next.midY {
+            move(current, to: current + 1)
+            dragged = current + 1
+        } else if let previous = frames[current - 1], y < previous.midY {
+            move(current, to: current - 1)
+            dragged = current - 1
+        }
+    }
+
+    /// Every kind of step, in one menu where the next step goes. Those with "…" open a window, and
+    /// are added once they're set.
+    private func addMenu(_ steps: [Step]) -> some View {
+        Menu {
+            Section("Common") {
+                addItem("Open an App…", "macwindow") { pickingApp = -1 }
+                addItem("Press a Shortcut…", "keyboard") { recording = -1 }
+                addItem("Type Text", "character.cursor.ibeam") { add(.type(text: "", variables: false)) }
+                addItem("Copy What Is Selected", "doc.on.doc") { add(.copy("Files")) }
+                addItem("Wait", "hourglass") { add(.wait(200)) }
+            }
+            Section("Scripts") {
+                addItem("Run a Shell Command…", "terminal") { editingCommand = -1 }
+                addItem("Run an AppleScript…", "applescript") { editingScript = -1 }
+                // Without one of those before it, there's no result to show.
+                if steps.contains(where: \.hasResult) {
+                    addItem("Show the Command’s Result", "text.bubble") { add(.show(5)) }
+                }
+            }
+        } label: {
+            Label("Add Step…", systemImage: "plus")
+                .foregroundStyle(Color.accentColor)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private func addItem(_ name: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(name, systemImage: symbol) }
+            .labelStyle(.titleAndIcon)
+    }
+
     @ViewBuilder
     private func value(of step: Step, at index: Int, in steps: [Step]) -> some View {
         switch step {
         case .press(let keys):
-            HStack(spacing: 6) {
-                Keycaps(keys: keys)
-                Button { recording = index } label: { Image(systemName: "record.circle") }
-                    .buttonStyle(.borderless)
-                    .help("Record keys")
-            }
+            Button { recording = index } label: { Keycaps(keys: keys).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .help("Set Shortcut")
+                .accessibilityLabel(shortcutLabel(keys))
         // Several lines, for text like a signature, each line break typed as Return, with what
         // fills in variables under it, as on Linux.
         case .type(let typed, let variables):
@@ -249,22 +322,26 @@ struct StepsEditor: View {
                 text: Binding(get: { typed }, set: { new in change(Steps.read(text)) { $0[index] = .type(text: new, variables: variables) } }),
                 variables: Binding(get: { variables }, set: { new in change(Steps.read(text)) { $0[index] = .type(text: typed, variables: new) } }))
         case .wait(let millis):
-            Stepper("\(millis) ms", value: Binding(get: { Int(millis) }, set: { new in change(steps) { $0[index] = .wait(UInt32(max(0, min(60000, new)))) } }), in: 0...60000, step: 50)
+            Stepper("\((Double(millis) / 1000).formatted(.number.precision(.fractionLength(0...3)))) s", value: Binding(get: { Int(millis) }, set: { new in change(steps) { $0[index] = .wait(UInt32(max(0, min(60000, new)))) } }), in: 0...60000, step: 50)
         case .open(let app):
-            HStack(spacing: 6) {
-                AppIcon(bundleID: app, size: 16)
-                Text(appName(app)).lineLimit(1)
+            Button { pickingApp = index } label: {
+                HStack(spacing: 6) {
+                    AppIcon(bundleID: app, size: 16)
+                    Text(appName(app)).lineLimit(1)
+                }
             }
+            .buttonStyle(StepValueStyle())
+            .help("Choose Another App")
         // Written in the command window, as on Linux, and shown here on one line.
         case .run(let command, _):
-            HStack(spacing: 6) {
+            Button { editingCommand = index } label: {
                 Text(command.components(separatedBy: .newlines).first ?? "")
                     .font(.body.monospaced())
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Button("Edit Command…") { editingCommand = index }
-                    .buttonStyle(.borderless)
             }
+            .buttonStyle(StepValueStyle())
+            .help("Edit Command")
         // The selected files or text, for the command after it.
         case .copy(let kind):
             Picker("Copy", selection: Binding(get: { kind }, set: { new in change(steps) { $0[index] = .copy(new) } })) {
@@ -276,14 +353,14 @@ struct StepsEditor: View {
             .fixedSize()
         // Written in a window of its own, as a command is, and shown here on one line.
         case .appleScript(let script):
-            HStack(spacing: 6) {
+            Button { editingScript = index } label: {
                 Text(script.components(separatedBy: .newlines).first ?? "")
                     .font(.body.monospaced())
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Button("Edit Script…") { editingScript = index }
-                    .buttonStyle(.borderless)
             }
+            .buttonStyle(StepValueStyle())
+            .help("Edit Script")
         case .show(let seconds):
             Stepper("\(seconds) s", value: Binding(get: { Int(seconds) }, set: { new in change(steps) { $0[index] = .show(UInt32(max(1, min(60, new)))) } }), in: 1...60)
         }
@@ -296,23 +373,43 @@ struct StepsEditor: View {
         return ""
     }
 
-    private func addButton(_ word: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(word, systemImage: "plus")
-        }
-        .buttonStyle(.borderless)
-        .help(help)
-        .accessibilityLabel(help)
-    }
-
     private func change(_ steps: [Step], _ edit: (inout [Step]) -> Void) {
         var steps = steps
         edit(&steps)
         text = Steps.write(steps)
     }
 
-    private func move(_ steps: [Step], _ index: Int, by offset: Int) {
-        change(steps) { $0.swapAt(index, index + offset) }
+    private func add(_ step: Step) {
+        change(Steps.read(text)) { $0.append(step) }
+    }
+
+    private func remove(_ index: Int) {
+        change(Steps.read(text)) { if $0.indices.contains(index) { $0.remove(at: index) } }
+    }
+
+    private func move(_ index: Int, to other: Int) {
+        change(Steps.read(text)) {
+            if $0.indices.contains(index), $0.indices.contains(other) { $0.swapAt(index, other) }
+        }
+    }
+}
+
+private struct StepFrames: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// A step's value, in a thin frame, as it's clicked to change it.
+private struct StepValueStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.secondary.opacity(configuration.isPressed ? 0.2 : 0.06), in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: .separatorColor)))
+            .contentShape(Rectangle())
     }
 }
 
@@ -336,60 +433,6 @@ func chooseFolder() -> String? {
     panel.prompt = "Choose"
     guard panel.runModal() == .OK, let url = panel.url else { return nil }
     return url.path
-}
-
-/// Views in a row, going on to the next line when there's no more room, as the buttons that add a
-/// step do in the narrow column.
-struct WrappingRow: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(subviews, width: proposal.width ?? .infinity)
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-        for (i, row) in rows.enumerated() {
-            var rowWidth: CGFloat = 0
-            var rowHeight: CGFloat = 0
-            for size in row {
-                rowWidth += size.width
-                rowHeight = max(rowHeight, size.height)
-            }
-            rowWidth += spacing * CGFloat(max(row.count - 1, 0))
-            width = max(width, rowWidth)
-            height += rowHeight + (i > 0 ? spacing / 2 : 0)
-        }
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        var index = 0
-        for row in arrange(subviews, width: bounds.width) {
-            var x = bounds.minX
-            let height = row.map(\.height).max() ?? 0
-            for size in row {
-                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-                x += size.width + spacing
-                index += 1
-            }
-            y += height + spacing / 2
-        }
-    }
-
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> [[CGSize]] {
-        var rows: [[CGSize]] = [[]]
-        var used: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if !rows[rows.count - 1].isEmpty && used + spacing + size.width > width {
-                rows.append([])
-                used = 0
-            }
-            used += (rows[rows.count - 1].isEmpty ? 0 : spacing) + size.width
-            rows[rows.count - 1].append(size)
-        }
-        return rows
-    }
 }
 
 /// "Edit AppleScript": the script an AppleScript step runs. Its result goes to the steps after it,
