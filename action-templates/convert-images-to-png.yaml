@@ -10,23 +10,14 @@ needs:
 steps:
   - copy: files
   - run: |
-      #!/bin/sh
-      fail() { printf '%s\n' "$*" >&2; exit 1; }
-      show() { printf '%s\n' "$*"; }
-
       converted=0
-      for input_image in "$@"; do
-          folder=$(dirname "$input_image")
-          name=$(basename "$input_image")
-          without_extension="${name%.*}"
+      for image in "$@"; do
+          name=$(basename "$image")
+          new="$(dirname "$image")/${name%.*}.png"
           case $name in *.png|*.PNG) continue ;; esac
-
-          output_png="$folder/$without_extension.png"
-          [ -e "$output_png" ] && continue
-          convert "$input_image" "$output_png" || fail "Couldn't convert $name"
+          [ -e "$new" ] && continue
+          convert "$image" "$new" || exit
           converted=$((converted + 1))
       done
-
-      [ "$converted" -gt 0 ] || fail "The selected images are PNGs already"
-      show "Converted $converted images"
+      echo "Images converted: $converted"
   - show: 3

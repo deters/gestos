@@ -9,16 +9,8 @@ needs:
 steps:
   - copy: text
   - run: |
-      #!/bin/sh
-      fail() { printf '%s\n' "$*" >&2; exit 1; }
-      show() { printf '%s\n' "$*"; }
-
-      input_text="$GESTOS_CLIPBOARD"
-      [ -n "$input_text" ] || fail "Select some text first"
-
-      case "$input_text" in
-          http://*|https://*) output_link="$input_text" ;;
-          www.*) output_link="https://$input_text" ;;
-          *) fail "The selected text isn't a link" ;;
+      case "$GESTOS_CLIPBOARD" in
+          http://*|https://*) xdg-open "$GESTOS_CLIPBOARD" ;;
+          www.*) xdg-open "https://$GESTOS_CLIPBOARD" ;;
+          *) echo "The selected text isn't a link" >&2; exit 1 ;;
       esac
-      xdg-open "$output_link"

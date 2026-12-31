@@ -10,21 +10,11 @@ needs:
 steps:
   - copy: files
   - run: |
-      #!/bin/sh
-      fail() { printf '%s\n' "$*" >&2; exit 1; }
-      show() { printf '%s\n' "$*"; }
-
-      for input_zip in "$@"; do
-          name=$(basename "$input_zip")
-          case $name in *.zip|*.ZIP) ;; *) fail "$name isn't a ZIP file" ;; esac
+      for zip in "$@"; do
+          case $zip in
+              *.zip|*.ZIP) unzip -qn "$zip" -d "${zip%.*}" || exit ;;
+              *) echo "$(basename "$zip") isn't a ZIP file" >&2; exit 1 ;;
+          esac
       done
-
-      for input_zip in "$@"; do
-          folder=$(dirname "$input_zip")
-          name=$(basename "$input_zip")
-          without_extension="${name%.*}"
-          output_folder="$folder/$without_extension"
-          unzip -qn "$input_zip" -d "$output_folder" || fail "Couldn't extract $name"
-      done
-      show "Extracted $# files"
+      echo "Files extracted: $#"
   - show: 3

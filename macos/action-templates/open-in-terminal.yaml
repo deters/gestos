@@ -7,13 +7,8 @@ apps: [com.apple.finder]
 steps:
   - copy: files
   - run: |
-      #!/bin/sh
-      fail() { printf '%s\n' "$*" >&2; exit 1; }
-
-      # "$1": the first of the selected files and folders.
       if [ -d "$1" ]; then
-          folder="$1"
+          open -a Terminal "$1"
       else
-          folder=$(dirname "$1")
+          open -a Terminal "$(dirname "$1")"
       fi
-      open -a Terminal "$folder" || fail "Terminal didn't open"

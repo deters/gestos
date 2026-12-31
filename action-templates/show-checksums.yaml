@@ -7,20 +7,8 @@ apps: [FileManager]
 steps:
   - copy: files
   - run: |
-      #!/bin/sh
-      fail() { printf '%s\n' "$*" >&2; exit 1; }
-      show() { printf '%s\n' "$*"; }
-
-      for input_file in "$@"; do
-          name=$(basename "$input_file")
-          [ -f "$input_file" ] || fail "$name is a folder, and only files have a checksum"
-      done
-
-      for input_file in "$@"; do
-          name=$(basename "$input_file")
-          # The checksum, then a - for what it read.
-          checksum_line=$(sha256sum < "$input_file") || fail "Couldn't read $name"
-          checksum=$(printf '%s\n' "$checksum_line" | cut -d ' ' -f 1)
-          show "$checksum  $name"
+      cd "$(dirname "$1")" || exit
+      for file in "$@"; do
+          sha256sum -- "$(basename "$file")" || exit
       done
   - show: 10

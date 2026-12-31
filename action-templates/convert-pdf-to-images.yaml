@@ -10,32 +10,11 @@ needs:
 steps:
   - copy: files
   - run: |
-      #!/bin/sh
-      fail() { printf '%s\n' "$*" >&2; exit 1; }
-      show() { printf '%s\n' "$*"; }
-
-      for input_pdf in "$@"; do
-          name=$(basename "$input_pdf")
-          case $name in *.pdf|*.PDF) ;; *) fail "$name isn't a PDF" ;; esac
+      for pdf in "$@"; do
+          name=$(basename "$pdf")
+          folder="$(dirname "$pdf")/${name%.*} (images)"
+          mkdir "$folder" || exit
+          pdftoppm -png -r 150 "$pdf" "$folder/${name%.*} page" || { rmdir "$folder"; exit 1; }
       done
-
-      for input_pdf in "$@"; do
-          folder=$(dirname "$input_pdf")
-          name=$(basename "$input_pdf")
-          without_extension="${name%.*}"
-          output_folder_name="$without_extension (images)"
-          output_folder="$folder/$output_folder_name"
-          [ -e "$output_folder" ] && fail "$output_folder_name is there already"
-          mkdir "$output_folder" || fail "Couldn't make $output_folder_name"
-          # pdftoppm adds -1.png, -2.png and so on to this.
-          images_start="$output_folder/$without_extension page"
-          pdftoppm -png -r 150 "$input_pdf" "$images_start" || fail "Couldn't convert $name"
-      done
-
-      if [ $# -eq 1 ]; then
-          images=$(ls "$output_folder" | wc -l)
-          show "Saved $images images in $output_folder_name"
-      else
-          show "Converted $# PDFs"
-      fi
+      echo "PDFs converted: $#"
   - show: 3

@@ -10,23 +10,18 @@ needs:
 steps:
   - copy: files
   - run: |
-      #!/bin/sh
-      fail() { printf '%s\n' "$*" >&2; exit 1; }
-      show() { printf '%s\n' "$*"; }
-
       converted=0
-      for input_document in "$@"; do
-          folder=$(dirname "$input_document")
-          name=$(basename "$input_document")
-          without_extension="${name%.*}"
+      for file in "$@"; do
+          name=$(basename "$file")
+          folder=$(dirname "$file")
           case $name in *.pdf|*.PDF) continue ;; esac
-
-          output_pdf="$folder/$without_extension.pdf"
-          libreoffice --headless --convert-to pdf --outdir "$folder" "$input_document" >/dev/null
-          [ -e "$output_pdf" ] || fail "Couldn't convert $name"
+          libreoffice --headless --convert-to pdf --outdir "$folder" "$file" >/dev/null
+          # LibreOffice doesn't always say when it fails.
+          if [ ! -e "$folder/${name%.*}.pdf" ]; then
+              echo "Couldn't convert $name" >&2
+              exit 1
+          fi
           converted=$((converted + 1))
       done
-
-      [ "$converted" -gt 0 ] || fail "The selected files are PDFs already"
-      show "Converted $converted files"
+      echo "Files converted: $converted"
   - show: 3

@@ -22,6 +22,10 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The scripts of the actions in "Advanced" are now much shorter, so they are easier to read and to change. Some of their messages are different, such as "Words: 3".
+- "Make a Dated Copy" now puts the date and time at the start of the name, such as "2026-12-31 14-30-05 Report.txt".
+- "Make Images Half the Size" now puts "Small" at the start of the name, such as "Small Photo.png". (Linux)
+- "Compress PDFs" now says how many PDFs it made smaller. It no longer shows their sizes. (Linux)
 - "Run Command in Shell" can now have a name. (macOS)
 - In the window that sets a gesture, "Delete Gesture" is now "Clear", with the icon that GNOME uses to clear a shortcut. It still deletes the gesture, which you can undo. (Linux)
 - "Custom Keyboard Shortcut", "Run Command in Shell" and "Advanced Action" no longer ask for a drawing. They add the new action to the list, and you can set its gesture there. (macOS)

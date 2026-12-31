@@ -9,14 +9,6 @@ needs:
 steps:
   - copy: text
   - run: |
-      #!/bin/sh
-      fail() { printf '%s\n' "$*" >&2; exit 1; }
-      show() { printf '%s\n' "$*"; }
-
-      input_text="$GESTOS_CLIPBOARD"
-      [ -n "$input_text" ] || fail "Select some text first"
-
       # The text as a web address has it: a & b? → a%20%26%20b%3F
-      encoded_text=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$input_text")
-      output_address="https://duckduckgo.com/?q=$encoded_text"
-      xdg-open "$output_address"
+      text=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$GESTOS_CLIPBOARD")
+      xdg-open "https://duckduckgo.com/?q=$text"
