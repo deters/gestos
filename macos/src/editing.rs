@@ -5,7 +5,7 @@ use crate::catalog::{self, ActionOption, Category, Suggestion};
 use crate::config::{ActionType, Configuration, Gesture, OwnAction};
 use crate::key_steps::{format_steps, parse_steps, KeyStep};
 use crate::modifiers::Modifiers;
-use crate::protractor::{confused_with, simplify_points, Point2D};
+use crate::protractor::{confused_with, match_gesture, simplify_points, Point2D};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 
@@ -1267,6 +1267,55 @@ pub fn similar(points: &[[f64; 2]], except: Option<&str>, held: Held, apps: &[St
         .map(|g| (g.name.clone(), g.points.clone()))
         .collect();
     confused_with(&points_of(points), &templates)
+}
+
+/// The gesture a drawing runs, by its name, as gestures are found when they're drawn: of those
+/// that work in every app, with the keys held. The welcome's test says it, and runs nothing.
+pub fn recognized(points: &[[f64; 2]], held: Held) -> Option<String> {
+    if points.len() < 2 {
+        return None;
+    }
+    let config = load().ok()?;
+    let modifiers: Modifiers = held.into();
+    let templates: Vec<(String, Vec<Point2D>)> = config
+        .gestures
+        .iter()
+        .filter(|g| !g.is_deleted && g.modifiers == modifiers && g.apps.is_empty())
+        .map(|g| (g.name.clone(), g.points.clone()))
+        .collect();
+    match_gesture(&points_of(points), &templates)
+}
+
+/// An action the welcome offers for a first gesture: the action as a row offers it, its
+/// category's name, and a shape that suits it, from the top left, as a gesture's points are.
+#[derive(Debug, Clone, Serialize)]
+pub struct FirstAction {
+    pub option: OptionShown,
+    pub category: String,
+    pub shape: Vec<[f64; 2]>,
+}
+
+/// The actions the welcome offers for a first gesture, the ones most used: "Close Window", "Back"
+/// and "Mission Control", each with a shape that's easy to draw.
+pub fn first_actions() -> Result<Vec<FirstAction>, String> {
+    let options = catalog::options();
+    let config = load()?;
+    let wanted: [(fn(&ActionType) -> bool, Vec<[f64; 2]>); 3] = [
+        (|a| matches!(a, ActionType::Kill), vec![[0.0, 0.0], [0.0, 100.0], [100.0, 100.0]]),
+        (|a| matches!(a, ActionType::Keypress(keys) if keys == "Super+bracketleft"), vec![[100.0, 0.0], [0.0, 0.0]]),
+        (|a| matches!(a, ActionType::ShowOverview), vec![[0.0, 100.0], [0.0, 0.0]]),
+    ];
+    Ok(wanted
+        .into_iter()
+        .filter_map(|(is, shape)| {
+            let option = options.iter().find(|o| is(&o.action))?;
+            Some(FirstAction {
+                option: option_shown(option, &config.gestures, ""),
+                category: option.category.name().to_string(),
+                shape,
+            })
+        })
+        .collect())
 }
 
 /// What the editor shows for an option: its name, whether it has a name of its own, and the name

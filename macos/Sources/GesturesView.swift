@@ -939,7 +939,13 @@ struct PageView: View {
             }
             .overlay {
                 if let empty = content?.empty, let title = empty.first ?? nil {
-                    ContentUnavailableView(title, systemImage: "hand.draw", description: (empty.last ?? nil).map { Text($0) })
+                    // "Your Gestures" with none says how to draw one, and offers the actions most
+                    // used to start with.
+                    if route == nil && model.search.isEmpty {
+                        NoGesturesView()
+                    } else {
+                        ContentUnavailableView(title, systemImage: "hand.draw", description: (empty.last ?? nil).map { Text($0) })
+                    }
                 }
             }
             .onChange(of: model.revision) { _, _ in load(scroller) }
