@@ -27,10 +27,7 @@ struct GestosApp: App {
             // Gestos has one Gestures window, which the menu bar icon opens.
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .help) {
-                Button("Welcome to Gestos") {
-                    WelcomeModel.shared.startOver()
-                    AppWindow.welcome.show()
-                }
+                Button("Welcome to Gestos") { WelcomeModel.shared.open() }
                 Button("Keyboard Shortcuts") { AppWindow.shortcuts.show() }
                     .keyboardShortcut("/", modifiers: [.command, .shift])
             }
@@ -48,8 +45,12 @@ final class AppWindow {
     static let shortcuts = AppWindow(title: "Keyboard Shortcuts", resizable: false) {
         AnyView(ShortcutsView())
     }
-    /// The first window someone new sees. However it's closed, it doesn't open by itself again.
-    static let welcome: AppWindow = AppWindow(title: "Welcome to Gestos", resizable: false, closed: WelcomeModel.seen) {
+    /// The first window someone new sees, alone: the Gestures window shows once it's finished,
+    /// skipped or closed. However it's closed, it doesn't open by itself again.
+    static let welcome: AppWindow = AppWindow(title: "Welcome to Gestos", resizable: false, closed: {
+        WelcomeModel.seen()
+        AppWindow.gestures.show()
+    }) {
         AnyView(WelcomeView { showGestures in
             // First, so Gestos doesn't stop being an app with a Dock icon in between.
             if showGestures { AppWindow.gestures.show() }
@@ -119,6 +120,11 @@ final class AppWindow {
 
     func close() {
         window?.close()
+    }
+
+    /// Takes it off the screen without closing it, as while the welcome shows.
+    func hide() {
+        window?.orderOut(nil)
     }
 
     var isOpen: Bool {
