@@ -184,10 +184,9 @@ struct WelcomeView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 500)
-            GestureDemo(button: model.settings.drawButton)
-                .frame(height: 250)
+            WelcomeAnimation()
+                .frame(height: 300)
                 .frame(maxWidth: .infinity)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
             Text("Next, you choose the button that draws and make your first gesture.")
                 .foregroundStyle(.secondary)
         }
