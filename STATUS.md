@@ -25,3 +25,16 @@ decided yet).
 | Drawing example: the pointer draws, a mouse beside it shows the button held | done | pending | `macos/Sources/GestureDemo.swift`; Linux has `ui/gesture_demo.rs`. |
 | Wordless animation for the welcome | pending | pending | Four styles drawn; waiting for a choice before it goes in the app. |
 | "Devices" in Settings: which mice, touchpads and tablets draw | decide | done | macOS has "Touchpad Gestures" only. |
+
+## Pending work
+
+Work that is open, and where it stands. Remove a line when it's done.
+
+| Work | Where | State |
+|---|---|---|
+| The menu bar doesn't show while the Gestos window is open | macOS | Set aside. The likely cause is in `AppWindow.show()` in `macos/Sources/GestosApp.swift`, where Gestos changes from a menu bar icon to a regular app. A fix was proposed (activate the Dock for a moment, then Gestos again) and isn't made. |
+| Onboarding, tour, new "Draw Gesture" and drawing example | Linux | Pending. See the table above. |
+| Wordless animation for the welcome | both | Four styles drawn, waiting for a choice. Not in the app. |
+| Usability review with new screenshots | both | Not started. The screenshots in `docs` are from 10.1.1. |
+| Signing Mac builds made on a Mac with "Gestos Release Signing" | macOS | Decide. Mac builds are signed only by the GitHub workflow. The fix for importing the certificate with OpenSSL 3 is in master; it isn't checked whether a build on the Mac now signs with it. |
+| Installing the latest beta in the "Alpine GNOME" virtual machine | Linux | Waiting for the owner's yes to restart the machine. |
