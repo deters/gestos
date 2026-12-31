@@ -34,7 +34,8 @@ Work that is open, and where it stands. Remove a line when it's done.
 | Work | Where | State |
 |---|---|---|
 | The menu bar doesn't show while the Gestos window is open | macOS | Set aside. The likely cause is in `AppWindow.show()` in `macos/Sources/GestosApp.swift`, where Gestos changes from a menu bar icon to a regular app. A fix was proposed (activate the Dock for a moment, then Gestos again) and isn't made. |
-| Onboarding, tour, new "Draw Gesture" and drawing example | Linux | Pending. See the table above. |
+| Port to Linux the Mac work of Dec 31: welcome with its animation, tour, new "Draw Gesture" (empty area), empty "Your Gestures" with three pencil arrows | Linux | Next, planned for Jan 1. See the table above. |
+| Redesign the Action Wheel screen: clicking the wheel's action row opens one window with everything, a name field when the wheel is a custom one, its items, and drawing its gesture | both | Not started. Draw the designs first, then build. |
 | Usability review with new screenshots | both | Not started. The screenshots in `docs` are from 10.1.1. |
 | Signing Mac builds made on a Mac with "Gestos Release Signing" | macOS | Decide. Mac builds are signed only by the GitHub workflow. The fix for importing the certificate with OpenSSL 3 is in master; it isn't checked whether a build on the Mac now signs with it. |
 | Installing the latest beta in the "Alpine GNOME" virtual machine | Linux | Waiting for the owner's yes to restart the machine. |
