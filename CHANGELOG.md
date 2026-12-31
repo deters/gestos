@@ -129,6 +129,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Apps" is now called "Open App". Actions inside an app are now in "Actions inside Apps".
 - A new gesture is now saved as soon as you draw it. Only "Run Command in Shell" and "Advanced Action" open the editor.
 - "Draw Gesture" now shows the drawing, and says when it is very similar to another gesture.
+- "Draw Gesture" is now simpler. It shows one instruction at a time, and shows a key only while you hold it or if the gesture uses it. "Set" appears after you draw. (macOS)
 - "Mouse Gestures" now has "Off". It replaces the buttons "Start" and "Stop", and the option "Start When I Log In".
 - "Show Gesture Path" is now "Gesture Path", with "Off", "Line", "Fire" and "Magic Powder". (GNOME)
 - "Debugging Information" now copies the report, to paste in an issue.

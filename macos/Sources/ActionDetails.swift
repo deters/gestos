@@ -247,8 +247,7 @@ struct DetailsSheet: View {
         let close = { opened = nil }
         switch which {
         case .drawing:
-            DrawSheet(name: title, apps: draft.apps,
-                      initial: hasGesture ? Drawing(points: draft.points, held: draft.held) : nil, except: draft.id) { drawing in
+            DrawSheet(name: title, apps: draft.apps, except: draft.id) { drawing in
                 close()
                 change {
                     $0.points = drawing.points

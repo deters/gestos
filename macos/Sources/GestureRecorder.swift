@@ -22,27 +22,26 @@ enum DrawingInbox {
     }
 }
 
-/// Modifier keys as keycaps, lit when they're held, in the order macOS writes them.
-struct ModifierKeycaps: View {
+/// The modifier keys held, as small keycaps, in the order macOS writes them.
+struct HeldKeycaps: View {
     let held: HeldKeys
 
     var body: some View {
-        HStack(spacing: 6) {
-            keycap("⌃ Control", held.control)
-            keycap("⌥ Option", held.option)
-            keycap("⇧ Shift", held.shift)
-            keycap("⌘ Command", held.command)
+        HStack(spacing: 4) {
+            if held.control { keycap("⌃", "Control") }
+            if held.option { keycap("⌥", "Option") }
+            if held.shift { keycap("⇧", "Shift") }
+            if held.command { keycap("⌘", "Command") }
         }
     }
 
-    private func keycap(_ name: String, _ lit: Bool) -> some View {
-        Text(name)
-            .font(.callout)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(lit ? Color.accentColor : Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
-            .foregroundStyle(lit ? Color.white : Color.secondary)
-            .accessibilityLabel(lit ? "\(name), held" : name)
+    private func keycap(_ symbol: String, _ name: String) -> some View {
+        Text(symbol)
+            .frame(minWidth: 14)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+            .accessibilityLabel(name)
     }
 }
 
@@ -52,15 +51,12 @@ struct ModifierKeycaps: View {
 struct DrawSheet: View {
     let name: String
     let apps: [String]
-    /// The drawing a gesture has, drawn again.
-    var initial: Drawing? = nil
     /// The gesture drawn again, which a drawing isn't compared with.
     var except: String? = nil
     let drawn: (Drawing) -> Void
     let cancel: () -> Void
 
     @State private var held = HeldKeys()
-    @State private var drawnHere = false
     @State private var similar: String?
     @State private var monitor: Any?
     /// The drawing made last, which "Set" keeps.
@@ -68,75 +64,90 @@ struct DrawSheet: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Text("Draw Gesture").font(.headline)
-            if !name.isEmpty {
-                Text(name).foregroundStyle(.secondary)
-            }
-            // A mouse shows how, with the button it's drawn with, as gestures aren't drawn here
-            // but anywhere, as on Linux.
-            Group {
-                if let drawing {
-                    GestureShape(points: drawing.points)
-                } else {
-                    GestureDemo(button: GestosModel.shared.settings.drawButton)
-                }
-            }
-            .frame(height: 150)
-            Text(drawing == nil ? drawHint : "Draw again to replace it.")
-            if let similar {
-                Label("Very similar to “\(similar)”", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary)
-            }
-            // The keys held now, or else those the drawing was made with.
-            ModifierKeycaps(held: held != HeldKeys() ? held : drawing?.held ?? held)
-            Text("Hold the keys the gesture needs while you draw it.")
+            Text(name.isEmpty ? "Draw a gesture" : "Draw a gesture for “\(name)”")
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            area
+            caption
                 .font(.callout)
                 .foregroundStyle(.secondary)
-            if !apps.isEmpty {
-                HStack(spacing: 4) {
-                    Text("Works in").foregroundStyle(.secondary)
-                    ForEach(apps, id: \.self) { app in
-                        AppIcon(bundleID: app, size: 16)
-                        Text(appName(app))
-                    }
-                }
-                .font(.callout)
-            }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
-                Button("Set") {
-                    guard let drawing else { return }
-                    stop()
-                    drawn(drawing)
+                if let drawing {
+                    Button("Set") {
+                        stop()
+                        drawn(drawing)
+                    }
+                    .keyboardShortcut(.defaultAction)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(drawing == nil || !drawnHere)
             }
-            .padding(.top, 6)
         }
-        .padding(24)
-        .frame(width: 420)
+        .padding(20)
+        .frame(width: 440)
         .onAppear(perform: start)
         .onDisappear(perform: stop)
     }
 
+    /// The drawing, or until there's one, a mouse that shows how, with the button it's drawn with,
+    /// as gestures aren't drawn here but anywhere, as on Linux. In its corner, the keys held now, or
+    /// else those the drawing was made with.
+    private var area: some View {
+        VStack(spacing: 6) {
+            if let drawing {
+                GestureShape(points: drawing.points)
+            } else {
+                GestureDemo(button: GestosModel.shared.settings.drawButton)
+                Text(drawHint)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity)
+        .frame(height: 200)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 10)
+            if drawing != nil {
+                shape.fill(Color(nsColor: .controlBackgroundColor))
+                shape.strokeBorder(Color(nsColor: .separatorColor))
+            } else {
+                shape.strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            HeldKeycaps(held: held != HeldKeys() ? held : drawing?.held ?? held).padding(10)
+        }
+    }
+
+    /// The one thing to say under the drawing.
+    @ViewBuilder private var caption: some View {
+        if let similar {
+            Label("Very similar to “\(similar)”", systemImage: "exclamationmark.triangle")
+        } else if drawing != nil {
+            Text("Draw again to replace it")
+        } else {
+            Text("To add keys, hold ⌃ ⌥ ⇧ or ⌘ while you draw")
+        }
+    }
+
     /// What a gesture is drawn with, as Linux names the button.
     private var drawHint: String {
-        let button = GestosModel.shared.settings.drawButton
-        let name = drawButtons.first { $0.1 == button }?.0 ?? "right"
-        let fingers = GestosModel.shared.settings.trackpadFingers
-        let mouse = "Use the \(name.lowercased()) button of the mouse"
-        return fingers == 0 ? mouse + "." : mouse + ", or \(fingers == 3 ? "three" : "four") fingers on the trackpad."
+        let settings = GestosModel.shared.settings
+        let button = drawButtons.first { $0.1 == settings.drawButton }?.0 ?? "Right"
+        let mouse = "Hold the \(button.lowercased()) button and draw"
+        guard settings.trackpadFingers != 0 else { return mouse }
+        return mouse + ", or use \(settings.trackpadFingers == 3 ? "three" : "four") fingers on the trackpad"
     }
 
     private func start() {
         // Each drawing replaces the one before, and the next is waited for.
-        if drawing == nil { drawing = initial }
         DrawingInbox.handler = { drawn in
             drawing = drawn
-            drawnHere = true
             let compared = Similar(points: drawn.points, except: except, held: drawn.held, apps: apps)
             similar = encoded(compared).withCString { taken(gestos_similar_gesture($0)) }
             gestos_record_drawing(true)
