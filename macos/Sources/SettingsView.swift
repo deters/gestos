@@ -110,6 +110,10 @@ struct SettingsView: View {
                     }
                 }
                 RowDivider()
+                SettingsRow(title: "Tour of the Window", subtitle: "What's in the sidebar, one place at a time") {
+                    Button("Show Tour") { TourModel.shared.start() }
+                }
+                RowDivider()
                 // Gestos starts at login while gestures are on; macOS may ask to allow it first.
                 if model.loginNeedsApproval {
                     SettingsRow(title: "Start When I Log In", subtitle: "Allow Gestos in Login Items in System Settings") {

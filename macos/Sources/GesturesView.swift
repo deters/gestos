@@ -644,6 +644,8 @@ struct GesturesView: View {
                 }
             }
         }
+        // The tour of the sidebar, over everything in the window.
+        .overlay { TourOverlay() }
         .safeAreaInset(edge: .bottom) {
             if let deleted = model.deleted {
                 UndoBar(name: deleted.name) { model.undo() }
@@ -828,16 +830,16 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: asPage ? nil : $model.selection) {
-            row("Your Gestures", symbol: "hand.draw", count: content?.all ?? 0, item: .gestures)
+            row("Your Gestures", symbol: "hand.draw", count: content?.all ?? 0, item: .gestures, tour: ("gestures", .gestures))
             Section("Actions") {
                 ForEach(content?.categories ?? [], id: \.self) { category in
                     row(category.name, symbol: category.symbol, count: category.count,
-                        item: .category(category.category))
+                        item: .category(category.category), tour: ("category " + category.category, .actions))
                 }
             }
             // Last, apart from the actions, as on Linux.
             Section {
-                row("Settings", symbol: "gearshape", count: 0, item: .settings)
+                row("Settings", symbol: "gearshape", count: 0, item: .settings, tour: ("settings", .settings))
             }
         }
         .onChange(of: model.revision) { _, _ in load() }
@@ -845,7 +847,7 @@ struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func row(_ name: String, symbol: String, count: Int, item: SidebarItem) -> some View {
+    private func row(_ name: String, symbol: String, count: Int, item: SidebarItem, tour: (String, TourSpot)) -> some View {
         if asPage {
             Button {
                 model.selection = item
@@ -863,9 +865,11 @@ struct SidebarView: View {
             }
             .buttonStyle(.plain)
             .padding(.vertical, 4)
+            .tourRow(tour.0, spot: tour.1)
         } else {
             Label(name, systemImage: symbol)
                 .badge(count)
+                .tourRow(tour.0, spot: tour.1)
                 .tag(item)
         }
     }
