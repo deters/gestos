@@ -459,6 +459,28 @@ pub fn set_gestures_paused(state_rc: &Rc<RefCell<AppState>>, app: &str, paused: 
     refresh_gesture_list(state_rc, None);
 }
 
+/// Turns gestures on or off with an input device, or with `None` leaves that to Gestos, and has the
+/// daemon follow. Whether it was saved; if not, it's said why, and nothing changes.
+pub fn set_device_choice(state_rc: &Rc<RefCell<AppState>>, device: &str, choice: Option<bool>) -> bool {
+    let Ok(mut state) = state_rc.try_borrow_mut() else { return false };
+    let before = state.config.devices.clone();
+    match choice {
+        Some(on) => state.config.devices.insert(device.to_string(), on),
+        None => state.config.devices.remove(device),
+    };
+    let parent = dialog_parent(&state);
+    if let Err(e) = state.config.save_to_file() {
+        state.config.devices = before;
+        drop(state);
+        crate::ui::components::show_error_dialog(&parent, &format!("Couldn't save the change: {e}"));
+        return false;
+    }
+    let conn = state.dbus_conn.clone();
+    drop(state);
+    crate::daemon::reload_daemon(conn.as_ref(), Some(&parent));
+    true
+}
+
 /// One of an app's shortcuts: its name, and its keys as shortcuts' names write them.
 fn app_shortcut_row(shortcut: &gestos::app_shortcuts::AppShortcut) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();

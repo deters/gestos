@@ -20,6 +20,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Experimental actions "Wheel Adjusts Volume" and "Wheel Adjusts Brightness": after the gesture, the mouse wheel changes the level and does not scroll. The wheel scrolls again 2.5 seconds after you last turn it, or when you click. The click does not reach the app.
 - New step "Paste What Was Copied" in "Advanced Action". It waits until a copy in a step before it is ready.
 - New step "Do a Gestos Action" in "Advanced Action", for actions such as "Lock Screen" or "Left Half".
+- New setting "Devices" in Settings: it shows which mice, touchpads and tablets draw gestures, and turns each one on or off. (Linux)
 
 ### Changed
 
@@ -36,6 +37,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Gestures did not work in virtual machines that follow the pointer of the computer, such as those in UTM. (Linux)
 - When a drawing was close to two or more gestures, the gesture that you chose did not run. (Linux, without the GNOME extension)
 - When the window became too narrow for the sidebar, a different page could open. (Linux)
 

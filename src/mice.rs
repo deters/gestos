@@ -2,6 +2,7 @@
 //! sysfs says of them. Both the daemon, which listens to the mice, and the debugging information,
 //! which explains the choice, look here.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,13 +19,50 @@ pub fn has_capability(bitmap: &str, bit: usize) -> bool {
         .is_some_and(|word| word & (1 << (bit % word_bits)) != 0)
 }
 
-/// What kind of pointer an input device is, from its capabilities in sysfs.
+/// Which devices the user turned on or off in Settings, by `InputNode::id`. The others are used or
+/// left out as Gestos sees fit.
+pub type Choices = BTreeMap<String, bool>;
+
+/// What kind of pointer an input device is, from its capabilities and name in sysfs.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Pointer {
+pub enum Pointer {
     /// A mouse, trackball or trackpoint, which moves by relative steps.
-    Relative,
-    /// A touchpad or tablet, which reports where it's touched.
-    Absolute,
+    Mouse,
+    /// It reports where fingers touch it.
+    Touchpad,
+    /// A drawing tablet or touchscreen, which reports where it's touched.
+    Tablet,
+    /// The pointer of the computer a virtual machine runs on, which says where it is on the
+    /// screen. It looks like a tablet, but is the virtual machine's mouse.
+    VirtualMachine,
+}
+
+const BTN_TOOL_FINGER: usize = 0x145;
+const KEY_A: usize = 30;
+
+/// How the names of virtual machines' pointers start, in QEMU, SPICE, VirtualBox, VMware, Hyper-V
+/// and Xen. Only looked at for devices that say where they are, like a tablet: the mice these also
+/// have are used as any other.
+const VIRTUAL_MACHINE_POINTERS: [&str; 7] = [
+    "QEMU ",
+    SPICE_POINTER,
+    "VirtualBox ",
+    "VirtualPS/2 VMware ",
+    "VMware ",
+    "Microsoft Vmbus ",
+    "Xen Virtual Pointer",
+];
+/// The pointer SPICE's agent makes in the virtual machine, through uinput as Gestos makes its own.
+const SPICE_POINTER: &str = "spice vdagent tablet";
+
+fn is_virtual_machine_pointer(name: &str) -> bool {
+    VIRTUAL_MACHINE_POINTERS.iter().any(|start| name.starts_with(start))
+}
+
+/// Whether a device covers the screen with as many units across as down, whatever its shape, so
+/// that what's drawn with it is squeezed. SPICE's counts pixels.
+pub fn squeezes_the_screen(name: &str) -> bool {
+    is_virtual_machine_pointer(name) && name != SPICE_POINTER
 }
 
 /// Whether Gestos draws gestures with an input device, and if not, why not.
@@ -40,6 +78,8 @@ pub enum Verdict {
     NoButton(u16),
     /// It's a touchpad or tablet, which is only used when there's no mouse.
     TouchpadBesideMouse,
+    /// The user turned it off in Settings.
+    TurnedOff,
     /// Its device node isn't ready to be opened yet.
     NotReady,
     /// X11 has turned it off or detached it from the pointer.
@@ -56,6 +96,7 @@ impl fmt::Display for Verdict {
                 write!(f, "left out, as it has no button {}", crate::uinput::button_number(*code))
             }
             Verdict::TouchpadBesideMouse => write!(f, "left out, as touchpads are only used when there's no mouse"),
+            Verdict::TurnedOff => write!(f, "left out, as it's turned off in Settings"),
             Verdict::NotReady => write!(f, "left out until it's ready to be opened"),
             Verdict::OffInX11 => write!(f, "left out, as X11 turned it off or detached it"),
         }
@@ -68,6 +109,11 @@ pub struct InputNode {
     /// The `N` of `/dev/input/eventN`.
     pub number: u32,
     pub name: String,
+    /// What tells it from other devices wherever it's plugged in, for the user's choices: its
+    /// vendor, product and name. Two of the same model have the same one.
+    pub id: String,
+    /// What it is, if it can draw gestures.
+    pub pointer: Option<Pointer>,
     pub verdict: Verdict,
 }
 
@@ -85,45 +131,62 @@ impl fmt::Display for InputNode {
 
 /// What a device in sysfs is, before the others are known: whether it's one of Gestos's own,
 /// which kind of pointer, and whether it has the button that draws.
-fn kind(device: &Path, trigger_code: u16) -> Result<Pointer, Verdict> {
+fn kind(device: &Path, name: &str, trigger_code: u16) -> Result<Pointer, Verdict> {
     let resolved = fs::canonicalize(device).map_err(|_| Verdict::NotAPointer)?;
-    // Gestos's own virtual devices forward a grabbed mouse, and one would grab what it forwards.
-    // Bluetooth LE mice are virtual too, but under uhid, and count.
-    if resolved.to_string_lossy().contains("/devices/virtual/input/") {
-        return Err(Verdict::Gestos);
-    }
     let capability = |name: &str| {
         fs::read_to_string(device.join("device/capabilities").join(name)).unwrap_or_default()
     };
+    let keys = capability("key");
+    // Gestos's own virtual devices forward a grabbed mouse, and one would grab what it forwards.
+    // They have the name of the one they forward, but also a keyboard's keys, which SPICE's
+    // doesn't. Bluetooth LE mice are virtual too, but under uhid, and count.
+    let is_spice = name == SPICE_POINTER && !has_capability(&keys, KEY_A);
+    if resolved.to_string_lossy().contains("/devices/virtual/input/") && !is_spice {
+        return Err(Verdict::Gestos);
+    }
     // X and Y are the first two axes, of either kind.
     let has_axes = |bitmap: String| has_capability(&bitmap, 0) && has_capability(&bitmap, 1);
     let pointer = if has_axes(capability("rel")) {
-        Some(Pointer::Relative)
-    } else if has_axes(capability("abs")) {
-        Some(Pointer::Absolute)
+        Pointer::Mouse
+    } else if !has_axes(capability("abs")) {
+        return Err(Verdict::NotAPointer);
+    } else if has_capability(&keys, BTN_TOOL_FINGER) {
+        Pointer::Touchpad
+    } else if is_virtual_machine_pointer(name) {
+        Pointer::VirtualMachine
     } else {
-        None
+        Pointer::Tablet
     };
-    let has_button = has_capability(&capability("key"), trigger_code as usize);
-    match pointer {
-        Some(pointer) if has_button => Ok(pointer),
-        Some(_) => Err(Verdict::NoButton(trigger_code)),
-        None => Err(Verdict::NotAPointer),
+    if has_capability(&keys, trigger_code as usize) {
+        Ok(pointer)
+    } else {
+        Err(Verdict::NoButton(trigger_code))
     }
+}
+
+/// A device's `InputNode::id`, from sysfs.
+fn device_id(device: &Path, name: &str) -> String {
+    let number = |file: &str| {
+        fs::read_to_string(device.join("device/id").join(file))
+            .map(|number| number.trim().to_string())
+            .unwrap_or_else(|_| "0000".to_string())
+    };
+    format!("{}:{} {name}", number("vendor"), number("product"))
 }
 
 /// Every input device in a sysfs tree like /sys/class/input, by number, and whether it's used:
 /// every mouse with the trigger button, as a laptop's touchpad or a second mouse can come first.
 /// Touchpads are only used when there's no mouse, as forwarding one leaves out what makes it a
-/// touchpad, like multitouch. Of those, one whose node isn't ready yet, or that X11 left out, isn't
-/// used for now.
+/// touchpad, like multitouch. What the user chose for a device comes before both. Of those, one
+/// whose node isn't ready yet, or that X11 left out, isn't used for now.
 pub fn survey(
     sys_input: &Path,
     trigger_code: u16,
     is_ready: impl Fn(&Path) -> bool,
     left_out: &[PathBuf],
+    choices: &Choices,
 ) -> Vec<InputNode> {
-    let mut found: Vec<(u32, String, Result<Pointer, Verdict>)> = fs::read_dir(sys_input)
+    let mut found: Vec<(u32, String, String, Result<Pointer, Verdict>)> = fs::read_dir(sys_input)
         .into_iter()
         .flatten()
         .flatten()
@@ -133,30 +196,37 @@ pub fn survey(
             let device_name = fs::read_to_string(entry.path().join("device/name"))
                 .map(|name| name.trim().to_string())
                 .unwrap_or_default();
-            Some((number, device_name, kind(&entry.path(), trigger_code)))
+            let id = device_id(&entry.path(), &device_name);
+            let kind = kind(&entry.path(), &device_name, trigger_code);
+            Some((number, device_name, id, kind))
         })
         .collect();
     found.sort_by_key(|(number, ..)| *number);
-    let any_mouse = found.iter().any(|(.., kind)| *kind == Ok(Pointer::Relative));
+    let any_mouse = found.iter().any(|(.., kind)| matches!(kind, Ok(Pointer::Mouse | Pointer::VirtualMachine)));
     found
         .into_iter()
-        .map(|(number, name, kind)| {
+        .map(|(number, name, id, kind)| {
             let node = PathBuf::from(format!("/dev/input/event{number}"));
+            let pointer = kind.as_ref().ok().copied();
+            let chosen = choices.get(&id).copied();
             let verdict = match kind {
                 Err(verdict) => verdict,
-                Ok(Pointer::Absolute) if any_mouse => Verdict::TouchpadBesideMouse,
+                Ok(_) if chosen == Some(false) => Verdict::TurnedOff,
+                Ok(Pointer::Touchpad | Pointer::Tablet) if any_mouse && chosen.is_none() => {
+                    Verdict::TouchpadBesideMouse
+                }
                 Ok(_) if !is_ready(&node) => Verdict::NotReady,
                 Ok(_) if is_left_out(&node, left_out) => Verdict::OffInX11,
                 Ok(_) => Verdict::Used,
             };
-            InputNode { number, name, verdict }
+            InputNode { number, name, id, pointer, verdict }
         })
         .collect()
 }
 
 /// The devices in a sysfs tree to draw gestures with, whatever their nodes or X11 say.
 pub fn find_pointer_devices(sys_input: &Path, trigger_code: u16) -> Vec<String> {
-    survey(sys_input, trigger_code, |_| true, &[])
+    survey(sys_input, trigger_code, |_| true, &[], &Choices::new())
         .into_iter()
         .filter(|node| node.verdict == Verdict::Used)
         .map(|node| node.path())
@@ -178,22 +248,12 @@ fn is_left_out(node: &Path, left_out: &[PathBuf]) -> bool {
 }
 
 /// Every input device this computer has now, and whether it's used to draw gestures.
-pub fn survey_now(trigger_code: u16) -> Vec<InputNode> {
+pub fn survey_now(trigger_code: u16, choices: &Choices) -> Vec<InputNode> {
     #[cfg(target_os = "linux")]
     let left_out = crate::x11_inputs::left_out_by_x11();
     #[cfg(not(target_os = "linux"))]
     let left_out = Vec::new();
-    survey(Path::new("/sys/class/input"), trigger_code, is_set_up, &left_out)
-}
-
-/// The devices to draw gestures with that can be opened now, leaving out those X11 was told to
-/// leave alone, which Gestos's own virtual mouse would bring back.
-pub fn usable_pointer_devices(trigger_code: u16) -> Vec<String> {
-    survey_now(trigger_code)
-        .into_iter()
-        .filter(|node| node.verdict == Verdict::Used)
-        .map(|node| node.path())
-        .collect()
+    survey(Path::new("/sys/class/input"), trigger_code, is_set_up, &left_out, choices)
 }
 
 /// What changed between two surveys, as lines for the log: devices that came, went, or are now
@@ -297,6 +357,12 @@ mod tests {
             self.0.join("class")
         }
 
+        fn add_named(&self, event: u32, under: &str, name: &str, key: &str, rel: &str, abs: &str) {
+            self.add(event, under, key, rel, abs);
+            let device = self.0.join(under).join(format!("input{event}/event{event}/device"));
+            fs::write(device.join("name"), format!("{name}\n")).unwrap();
+        }
+
         fn add(&self, event: u32, under: &str, key: &str, rel: &str, abs: &str) {
             let node = self.0.join(under).join(format!("input{event}/event{event}"));
             let capabilities = node.join("device/capabilities");
@@ -342,6 +408,60 @@ mod tests {
         assert_eq!(find_pointer_devices(&sysfs.class(), 0x111), ["/dev/input/event9"]);
     }
 
+    /// A UTM virtual machine, as its Linux sees it: QEMU's mouse and tablet, and SPICE's agent's.
+    fn add_virtual_machine(sysfs: &FakeSysfs) {
+        sysfs.add_named(1, "devices/pci/usb1", "QEMU QEMU USB Tablet", "70000 0 0 0 0", "900", XY);
+        sysfs.add_named(2, "devices/pci/usb2", "QEMU QEMU USB Mouse", MOUSE_KEYS, "903", "0");
+        sysfs.add_named(4, "devices/virtual/input", SPICE_POINTER, MOUSE_KEYS, "100", XY);
+    }
+
+    #[test]
+    fn a_virtual_machines_pointers_are_used_beside_its_mouse() {
+        let sysfs = FakeSysfs::new("virtual-machine");
+        add_virtual_machine(&sysfs);
+        // What Gestos forwards SPICE's pointer with, which has its name and a keyboard's keys.
+        let forwarder = "1f0000 7fffffffffffffff ffffffffffffffff ffffffffffffffff fffffffffffffffe";
+        sysfs.add_named(5, "devices/virtual/input", SPICE_POINTER, forwarder, "100", XY);
+        assert_eq!(
+            find_pointer_devices(&sysfs.class(), 0x111),
+            ["/dev/input/event1", "/dev/input/event2", "/dev/input/event4"]
+        );
+    }
+
+    #[test]
+    fn a_drawing_tablet_is_left_out_beside_a_mouse() {
+        let sysfs = FakeSysfs::new("tablet");
+        sysfs.add(3, "devices/pci/usb1", MOUSE_KEYS, MOUSE_AXES, "0");
+        sysfs.add_named(6, "devices/pci/usb2", "Wacom Intuos S Pen", "1c03 70000 0 0 0 0", "0", XY);
+        assert_eq!(find_pointer_devices(&sysfs.class(), 0x111), ["/dev/input/event3"]);
+    }
+
+    #[test]
+    fn the_users_choice_for_a_device_comes_first() {
+        let sysfs = FakeSysfs::new("choices");
+        sysfs.add_named(3, "devices/pci/usb1", "Mouse", MOUSE_KEYS, MOUSE_AXES, "0");
+        sysfs.add_named(5, "devices/platform/i8042", "Touchpad", "420 30000 0 0 0 0", "0", XY);
+        let used = |choices: &[(&str, bool)]| -> Vec<u32> {
+            let choices = choices.iter().map(|(id, on)| (id.to_string(), *on)).collect();
+            survey(&sysfs.class(), 0x111, |_| true, &[], &choices)
+                .into_iter()
+                .filter(|node| node.verdict == Verdict::Used)
+                .map(|node| node.number)
+                .collect()
+        };
+        assert_eq!(used(&[]), [3]);
+        assert_eq!(used(&[("0000:0000 Touchpad", true)]), [3, 5]);
+        // A mouse that's off is still there, so the touchpad doesn't start drawing by itself.
+        assert_eq!(used(&[("0000:0000 Mouse", false)]), [] as [u32; 0]);
+    }
+
+    #[test]
+    fn only_pointers_with_square_units_squeeze_the_screen() {
+        assert!(squeezes_the_screen("QEMU QEMU USB Tablet"));
+        assert!(!squeezes_the_screen(SPICE_POINTER));
+        assert!(!squeezes_the_screen("Wacom Intuos S Pen"));
+    }
+
     #[test]
     fn a_mouse_without_the_trigger_button_is_left_out() {
         let sysfs = FakeSysfs::new("buttons");
@@ -373,7 +493,7 @@ mod tests {
         sysfs.add(8, "devices/pci/usb4", MOUSE_KEYS, MOUSE_AXES, "0");
         sysfs.add(20, "devices/virtual/input", MOUSE_KEYS, MOUSE_AXES, "0");
         let ready = |node: &Path| !node.ends_with("event7");
-        let verdicts: Vec<_> = survey(&sysfs.class(), 0x111, ready, &[PathBuf::from("/dev/input/event8")])
+        let verdicts: Vec<_> = survey(&sysfs.class(), 0x111, ready, &[PathBuf::from("/dev/input/event8")], &Choices::new())
             .into_iter()
             .map(|node| (node.number, node.verdict))
             .collect();
@@ -393,7 +513,13 @@ mod tests {
 
     #[test]
     fn a_device_is_logged_when_it_comes_goes_or_is_used_otherwise() {
-        let node = |number, name: &str, verdict| InputNode { number, name: name.to_string(), verdict };
+        let node = |number, name: &str, verdict| InputNode {
+            number,
+            name: name.to_string(),
+            id: String::new(),
+            pointer: None,
+            verdict,
+        };
         let before = [node(3, "Mouse", Verdict::Used), node(4, "Keyboard", Verdict::NotAPointer)];
         let after = [node(3, "Mouse", Verdict::OffInX11), node(9, "Trackball", Verdict::Used)];
         assert_eq!(

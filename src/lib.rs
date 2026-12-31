@@ -24,6 +24,8 @@ pub mod keymap;
 pub mod keys;
 pub mod lookup;
 pub mod mice;
+#[cfg(target_os = "linux")]
+pub mod screen;
 pub mod modifiers;
 pub mod panel;
 #[cfg(target_os = "linux")]

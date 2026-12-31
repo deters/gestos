@@ -622,6 +622,128 @@ fn apps_row(
     expander
 }
 
+/// An input device that can draw gestures, as its row shows it.
+#[derive(Clone, PartialEq)]
+struct ListedDevice {
+    id: String,
+    name: String,
+    pointer: gestos::mice::Pointer,
+    on: bool,
+    /// X11 was told to leave it alone, so it can't be turned on here.
+    off_in_x11: bool,
+}
+
+/// The input devices that can draw gestures with the button picked. Two of the same model are
+/// one, as they're turned on and off together.
+fn listed_devices(config: &Configuration, choices: &gestos::mice::Choices) -> Vec<ListedDevice> {
+    use gestos::mice::Verdict;
+    let button = config.button.and_then(gestos::uinput::trigger_button_code);
+    let button = button.or(gestos::uinput::trigger_button_code(3)).unwrap_or_default();
+    let mut devices: Vec<ListedDevice> = Vec::new();
+    for node in gestos::mice::survey_now(button, choices) {
+        let Some(pointer) = node.pointer else { continue };
+        let off_in_x11 = node.verdict == Verdict::OffInX11;
+        // One that isn't ready yet is about to be used.
+        let on = matches!(node.verdict, Verdict::Used | Verdict::NotReady);
+        match devices.iter_mut().find(|device| device.id == node.id) {
+            Some(device) => {
+                device.on |= on;
+                device.off_in_x11 &= off_in_x11;
+            }
+            None => devices.push(ListedDevice { id: node.id, name: node.name, pointer, on, off_in_x11 }),
+        }
+    }
+    devices
+}
+
+/// What a device is, and what to know before turning it on.
+fn device_subtitle(device: &ListedDevice) -> &'static str {
+    use gestos::mice::Pointer;
+    match device.pointer {
+        _ if device.off_in_x11 => "Disabled in X11",
+        Pointer::Mouse => "Mouse",
+        Pointer::Touchpad => "Touchpad. Its multitouch does not work while this is on",
+        Pointer::Tablet => "Tablet",
+        Pointer::VirtualMachine => "Virtual machine pointer",
+    }
+}
+
+/// The devices that draw gestures, each with a switch. Follows devices as they come and go.
+fn devices_row(state_rc: &Rc<RefCell<AppState>>) -> adw::ExpanderRow {
+    let expander = adw::ExpanderRow::builder().title("Devices").build();
+    let shown: Rc<RefCell<Vec<ListedDevice>>> = Rc::default();
+    let rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
+    let subtitle = |devices: &[ListedDevice]| {
+        let on: Vec<&str> = devices.iter().filter(|device| device.on).map(|device| device.name.as_str()).collect();
+        glib::markup_escape_text(&if on.is_empty() { "None".to_string() } else { on.join(", ") })
+    };
+    let fill: Rc<dyn Fn()> = {
+        let (expander, state_rc) = (expander.downgrade(), Rc::downgrade(state_rc));
+        Rc::new(move || {
+            let (Some(expander), Some(state_rc)) = (expander.upgrade(), state_rc.upgrade()) else { return };
+            // Busy only while something else is saved. The next change to the devices fills it.
+            let Ok(state) = state_rc.try_borrow() else { return };
+            let devices = listed_devices(&state.config, &state.config.devices);
+            drop(state);
+            if *shown.borrow() == devices && !rows.borrow().is_empty() {
+                return;
+            }
+            for row in rows.borrow_mut().drain(..) {
+                expander.remove(&row);
+            }
+            expander.set_subtitle(&subtitle(&devices));
+            for device in &devices {
+                let row = adw::ActionRow::builder()
+                    .title(glib::markup_escape_text(&device.name).as_str())
+                    .subtitle(device_subtitle(device))
+                    .sensitive(!device.off_in_x11)
+                    .build();
+                let switch = settings_switch(&device.name);
+                switch.set_active(device.on);
+                let (id, state_rc) = (device.id.clone(), Rc::downgrade(&state_rc));
+                let (shown, expander_switch) = (Rc::clone(&shown), expander.downgrade());
+                switch.connect_state_set(move |_, on| {
+                    let Some(state_rc) = state_rc.upgrade() else { return glib::Propagation::Proceed };
+                    // Only a choice other than what Gestos would do by itself is kept.
+                    let by_itself = {
+                        let config = &state_rc.borrow().config;
+                        let mut others = config.devices.clone();
+                        others.remove(&id);
+                        listed_devices(config, &others).iter().any(|device| device.id == id && device.on)
+                    };
+                    let choice = (on != by_itself).then_some(on);
+                    if !crate::ui::main_window::set_device_choice(&state_rc, &id, choice) {
+                        return glib::Propagation::Stop;
+                    }
+                    let mut shown = shown.borrow_mut();
+                    if let Some(device) = shown.iter_mut().find(|device| device.id == id) {
+                        device.on = on;
+                    }
+                    if let Some(expander) = expander_switch.upgrade() {
+                        expander.set_subtitle(&subtitle(&shown));
+                    }
+                    glib::Propagation::Proceed
+                });
+                row.add_suffix(&switch);
+                row.set_activatable_widget(Some(&switch));
+                expander.add_row(&row);
+                rows.borrow_mut().push(row);
+            }
+            *shown.borrow_mut() = devices;
+        })
+    };
+    fill();
+    let inputs = gio::File::for_path("/dev/input");
+    if let Ok(monitor) = inputs.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+        monitor.connect_changed(move |_, _, _, _| fill());
+        // It's watched for as long as the row is there.
+        expander.connect_destroy(move |_| {
+            monitor.cancel();
+        });
+    }
+    expander
+}
+
 /// The apps where gestures are disabled while they're in focus.
 fn paused_apps_row(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> adw::ExpanderRow {
     let state_apps = Rc::downgrade(state_rc);
@@ -1186,6 +1308,7 @@ pub fn general_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> a
         gestures_list.add(&row);
         needs_extension.push(row.upcast());
     }
+    gestures_list.add(&devices_row(state_rc));
     gestures_list.add(&paused_apps_row(state_rc, dialog));
 
     // --- Action Wheels ---

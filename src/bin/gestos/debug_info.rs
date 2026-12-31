@@ -104,7 +104,10 @@ pub fn report() -> String {
     // Every pointing device and whether gestures are drawn with it, and if so, by which thread.
     let button = listening.as_ref().map_or_else(configured_button, |listening| listening.button);
     let code = gestos::uinput::trigger_button_code(button).unwrap_or_default();
-    for node in gestos::mice::survey_now(code) {
+    let choices = Configuration::load_from_file(&gestos::config::get_default_config_path())
+        .map(|config| config.devices)
+        .unwrap_or_default();
+    for node in gestos::mice::survey_now(code, &choices) {
         if node.verdict == gestos::mice::Verdict::NotAPointer {
             continue;
         }
