@@ -168,7 +168,7 @@ struct DetailsSheet: View {
                     Text("Click to draw again").font(.callout).foregroundStyle(.secondary)
                 } else {
                     Image(systemName: "hand.draw").font(.system(size: 28)).foregroundStyle(Color.accentColor)
-                    Text("Draw Gesture…")
+                    Text("Click to draw a gesture")
                 }
             }
             .padding(12)
