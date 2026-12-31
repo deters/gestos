@@ -595,8 +595,7 @@ private struct WheelEditor: View {
 }
 
 /// Chooses what a slot does: an action from the list, which can be searched, another wheel, or
-/// nothing. It starts with the wheel's own kinds of actions, before the
-/// rest. A slot of Gestos's wheel that was changed says what Gestos has there, and puts it back.
+/// nothing. The list starts with the wheel's own kinds of actions. A slot of Gestos's wheel that was changed says what Gestos has there, and puts it back.
 private struct SlotPicker: View {
     let wheel: WheelPage
     let slot: Int
