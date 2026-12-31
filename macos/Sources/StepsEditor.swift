@@ -335,7 +335,7 @@ struct StepsEditor: View {
         // Written in the command window, as on Linux, and shown here on one line.
         case .run(let command, _):
             Button { editingCommand = index } label: {
-                Text(command.components(separatedBy: .newlines).first ?? "")
+                Text(summary(command))
                     .font(.body.monospaced())
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -354,7 +354,7 @@ struct StepsEditor: View {
         // Written in a window of its own, as a command is, and shown here on one line.
         case .appleScript(let script):
             Button { editingScript = index } label: {
-                Text(script.components(separatedBy: .newlines).first ?? "")
+                Text(summary(script))
                     .font(.body.monospaced())
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -377,6 +377,13 @@ struct StepsEditor: View {
         var steps = steps
         edit(&steps)
         text = Steps.write(steps)
+    }
+
+    /// A command as it's shown on one line: itself, or for a longer script, which its first line
+    /// says little about, how many lines it has.
+    private func summary(_ script: String) -> String {
+        let lines = script.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return lines.count > 1 ? "a script of \(lines.count) lines" : lines.first ?? ""
     }
 
     private func add(_ step: Step) {
