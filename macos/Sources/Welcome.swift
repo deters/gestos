@@ -487,7 +487,11 @@ struct WelcomeView: View {
                 }
             case .test:
                 Button("Make Another Gesture") { another() }
-                Button("Done") { finish(false) }
+                Button("Done") {
+                    // The tour of the Gestures window follows.
+                    TourModel.shared.start()
+                    finish(true)
+                }
                     .keyboardShortcut(.defaultAction)
             }
         }
