@@ -45,6 +45,7 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Gestures did not work in virtual machines that follow the pointer of the computer, such as those in UTM. (Linux)
 - When a drawing was close to two or more gestures, the gesture that you chose did not run. (Linux, without the GNOME extension)
 - When the window became too narrow for the sidebar, a different page could open. (Linux)
+- When the menu bar hides by itself, it often did not show at the top of the screen while a window of Gestos was open. (macOS)
 
 ## [10.1.2] - 2026-12-17
 

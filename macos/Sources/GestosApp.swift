@@ -102,7 +102,8 @@ final class AppWindow {
         }
         // While one of its windows is open, Gestos is an app like others, with a Dock icon, its
         // own menu bar and a place in ⌘Tab. Otherwise it's only its menu bar icon.
-        if NSApp.activationPolicy() != .regular {
+        let wasMenuBarIcon = NSApp.activationPolicy() != .regular
+        if wasMenuBarIcon {
             NSApp.setActivationPolicy(.regular)
         }
         if closing == nil, let window {
@@ -116,6 +117,25 @@ final class AppWindow {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        if wasMenuBarIcon {
+            takeMenuBar()
+        }
+    }
+
+    /// macOS often doesn't give the menu bar to an app that stops being only a menu bar icon while
+    /// it runs: the menu bar keeps the menus of the app before, and when it hides by itself, it
+    /// doesn't show when the pointer reaches the top of the screen. Making the Dock the app in
+    /// front for a moment, and then Gestos again, makes Gestos take the menu bar.
+    private func takeMenuBar() {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first,
+              dock.activate() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            NSApp.activate(ignoringOtherApps: true)
+            // Unless it was closed or hidden meanwhile, as the welcome hides the Gestures window.
+            if let window = self?.window, window.isVisible {
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 
     func close() {
