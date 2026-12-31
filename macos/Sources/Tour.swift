@@ -1,6 +1,8 @@
 // The tour of the Gestures window, as the onboarding designs' "Holofote" has it: the window dims,
 // and one place in its sidebar at a time stays lit, with a note beside it: "Your Gestures", the
-// actions' categories, then Settings. It follows the welcome's "Done", and Settings opens it again.
+// actions' categories, then Settings. Each step opens its page too: the actions' is the category of
+// the gesture just made in the welcome, or the first one with a gesture. It ends back on "Your
+// Gestures". It follows the welcome's "Done", and Settings opens it again.
 
 import SwiftUI
 
@@ -38,17 +40,45 @@ final class TourModel: ObservableObject {
     func start() {
         step = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            self.step = .gestures
+            self.show(.gestures)
         }
     }
 
     func next() {
         guard let step else { return }
-        self.step = TourSpot(rawValue: step.rawValue + 1)
+        if let next = TourSpot(rawValue: step.rawValue + 1) {
+            show(next)
+        } else {
+            end()
+        }
     }
 
+    /// Ends it, back on "Your Gestures".
     func end() {
         step = nil
+        let window = GesturesWindowModel.shared
+        window.path = []
+        window.selection = .gestures
+    }
+
+    /// Lights a place, and opens its page.
+    private func show(_ spot: TourSpot) {
+        step = spot
+        let window = GesturesWindowModel.shared
+        window.path = []
+        switch spot {
+        case .gestures: window.selection = .gestures
+        case .actions: if let category = actionsShown { window.selection = .category(category) }
+        case .settings: window.selection = .settings
+        }
+    }
+
+    /// The category the tour opens for the actions: the one of the gesture made in the welcome, or
+    /// else the first with a gesture, or else the first.
+    private var actionsShown: String? {
+        if let made = WelcomeModel.shared.madeIn { return made }
+        guard case .success(let sidebar) = answer(gestos_sidebar(), as: SidebarContent.self) else { return nil }
+        return (sidebar.categories.first { $0.count > 0 } ?? sidebar.categories.first)?.category
     }
 
     func report(_ id: String, spot: TourSpot, frame: CGRect) {
