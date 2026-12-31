@@ -159,7 +159,7 @@ struct WelcomeAnimation: View {
     }
 
     /// A menu bar at the top and a Dock at the bottom, so the scene reads as the whole screen.
-    private static func desk(_ context: inout GraphicsContext, size: CGSize, k: Double) {
+    private static func desk(_ context: inout GraphicsContext, size: CGSize, k: CGFloat) {
         let faint = GraphicsContext.Shading.color(.white.opacity(0.06))
         context.fill(Path(CGRect(x: 0, y: 0, width: size.width, height: 14 * k)), with: faint)
         let dock = CGRect(x: (size.width - 150 * k) / 2, y: size.height - 34 * k, width: 150 * k, height: 26 * k)
@@ -167,7 +167,7 @@ struct WelcomeAnimation: View {
         let icons = [Color(red: 0.44, green: 0.55, blue: 1), Color(red: 0.61, green: 0.42, blue: 1), Color(red: 0.24, green: 0.78, blue: 0.65),
                      Color(red: 1, green: 0.54, blue: 0.4), Color(red: 1, green: 0.85, blue: 0.3)]
         for (i, icon) in icons.enumerated() {
-            context.fill(Path(roundedRect: CGRect(x: dock.minX + 12 * k + Double(i) * 27 * k, y: dock.minY + 5 * k, width: 16 * k, height: 16 * k),
+            context.fill(Path(roundedRect: CGRect(x: dock.minX + 12 * k + CGFloat(i) * 27 * k, y: dock.minY + 5 * k, width: 16 * k, height: 16 * k),
                               cornerRadius: 4 * k), with: .color(icon.opacity(0.8)))
         }
     }
