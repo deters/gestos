@@ -57,6 +57,13 @@ final class WelcomeModel: ObservableObject {
         UserDefaults.standard.set(true, forKey: seenKey)
     }
 
+    /// Opens it again, from the start, alone: the Gestures window shows again once it's finished.
+    func open() {
+        startOver()
+        AppWindow.welcome.show()
+        AppWindow.gestures.hide()
+    }
+
     func startOver() {
         step = .hello
         asksPermission = nil
@@ -714,10 +721,7 @@ struct NoGesturesView: View {
             }
             HStack(spacing: 16) {
                 Button("Change the Button…") { model.showSettings() }
-                Button("Show the Welcome Again") {
-                    WelcomeModel.shared.startOver()
-                    AppWindow.welcome.show()
-                }
+                Button("Show the Welcome Again") { WelcomeModel.shared.open() }
             }
             .buttonStyle(.link)
             .padding(.top, 4)

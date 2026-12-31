@@ -104,10 +104,7 @@ struct SettingsView: View {
             Boxed {
                 // The welcome's steps again, as the Help menu opens them.
                 SettingsRow(title: "Welcome to Gestos", subtitle: "Choose the button, give the permission, and make and try a gesture") {
-                    Button("Open…") {
-                        WelcomeModel.shared.startOver()
-                        AppWindow.welcome.show()
-                    }
+                    Button("Open…") { WelcomeModel.shared.open() }
                 }
                 RowDivider()
                 SettingsRow(title: "Tour of the Window", subtitle: "What's in the sidebar, one place at a time") {
