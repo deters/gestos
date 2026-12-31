@@ -2038,8 +2038,6 @@ pub fn build_ui(app: &gtk::Application) {
          .settings-row { padding: 8px; }\n\
          .section-header { font-weight: bold; margin-top: 8px; margin-bottom: 4px; }\n\
          .status-label { font-weight: bold; }\n\
-         .warning-box { padding: 8px; background-color: alpha(@warning_color, 0.15); border: 1px solid alpha(@warning_color, 0.3); border-radius: 6px; }\n\
-         .warning-label { color: @warning_color; font-size: 0.95em; }\n\
          .extension-banner { padding: 6px 12px; min-height: 36px; background-color: alpha(@warning_color, 0.15); }\n\
          .keycap-small { padding: 0 4px; background-color: alpha(currentColor, 0.08); border: 1px solid alpha(currentColor, 0.15); border-radius: 4px; font-weight: bold; font-size: 0.7em; }\n\
          .keycap-row { padding: 0 6px; background-color: alpha(currentColor, 0.08); border: 1px solid alpha(currentColor, 0.15); border-radius: 4px; font-weight: bold; font-size: 0.85em; }\n\
@@ -2048,6 +2046,11 @@ pub fn build_ui(app: &gtk::Application) {
          .gesture-missing { border: 2px dashed alpha(@accent_color, 0.5); background: alpha(@accent_bg_color, 0.06); }\n\
          .gesture-drawn { background: alpha(currentColor, 0.04); }\n\
          togglebutton.key-held, button.key-held { box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.6); }\n\
+         window.draw-layer { background: rgba(0, 0, 0, 0.88); color: white; animation: draw-layer-in 150ms; }\n\
+         window.draw-layer label { color: white; }\n\
+         window.draw-layer button:not(.suggested-action) { background-color: rgba(255, 255, 255, 0.15); }\n\
+         window.draw-layer button:not(.suggested-action):hover { background-color: rgba(255, 255, 255, 0.25); }\n\
+         @keyframes draw-layer-in { from { opacity: 0; } to { opacity: 1; } }\n\
          .dialog-content scrolledwindow > undershoot.bottom { box-shadow: inset 0 -12px 12px -12px alpha(black, 0.25); }\n\
          .dialog-content scrolledwindow > undershoot.top { box-shadow: inset 0 12px 12px -12px alpha(black, 0.25); }\n"
     );

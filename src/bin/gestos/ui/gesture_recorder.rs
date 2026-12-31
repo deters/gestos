@@ -1,7 +1,6 @@
-//! The window a gesture is drawn in, as GNOME Settings has one to type a shortcut in: for a new
-//! gesture, from the editor to draw it again, and to draw again a gesture that's only a drawing.
-//! Each drawing shows in place of the one before, and "Set" keeps the one shown. Escape and
-//! "Cancel" leave the gesture as it was.
+//! The layer a gesture is drawn in, which darkens the whole screen, under the path being drawn. Each
+//! drawing shows in place of the one before, and "Set" keeps the one shown. Escape and "Cancel"
+//! leave the gesture as it was.
 
 use gtk::prelude::*;
 use gtk::glib;
@@ -11,6 +10,8 @@ use gtk4 as gtk;
 use std::rc::Rc;
 use std::cell::{Cell, RefCell};
 use crate::state::AppState;
+
+const CANVAS_WIDTH: i32 = 500;
 
 /// A gesture as it's drawn: its shape, and the modifier keys held while drawing it.
 #[derive(Clone, Default)]
@@ -34,8 +35,6 @@ impl ModifierKeys {
         // In the drawing's corner, as they're part of the gesture drawn there. Without any, the
         // corner is empty.
         let keys = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        keys.set_halign(gtk::Align::Start);
-        keys.set_valign(gtk::Align::Start);
         keys.set_can_target(false);
         let modifier_keys = ModifierKeys {
             recorded: Rc::new(Cell::new(initial)),
@@ -153,9 +152,15 @@ fn held_modifiers(state: gtk::gdk::ModifierType) -> Modifiers {
 /// What a gesture is drawn with, under the mouse that shows how: the button as Settings names it.
 fn draw_hint(button: i32) -> String {
     match crate::ui::settings::DRAW_BUTTONS.iter().find(|(_, number)| *number == button) {
-        Some((name, _)) => format!("Use the {} button of the mouse.", name.to_lowercase()),
-        None => format!("Use button {button} of the mouse."),
+        Some((name, _)) => format!("Hold the {} button and draw", name.to_lowercase()),
+        None => format!("Hold button {button} and draw"),
     }
+}
+
+/// How to have a gesture need keys, by the names on the user's keyboard.
+fn keys_hint() -> String {
+    let names = gestos::keyboards::modifier_names();
+    format!("To add keys, hold {}, {}, {} or {} while you draw", names.ctrl, names.alt, names.shift, names.super_key)
 }
 
 /// Whether there's a gesture drawn, rather than a click.
@@ -163,23 +168,15 @@ pub fn has_drawing(points: &[Point2D]) -> bool {
     points.len() >= 2
 }
 
-/// The app icons and modifier keys in a drawing's corner: the apps the gesture is for, which it
-/// was made in and stays in, and the keys to hold, as they're one gesture with its shape. A
-/// gesture for every app, without keys, shows none.
-pub fn drawing_corner(apps: &[String], keys: &ModifierKeys) -> gtk::Box {
+/// The modifier keys in a drawing's corner, as they're one gesture with its shape. A gesture
+/// without keys shows none.
+pub fn drawing_corner(keys: &ModifierKeys) -> gtk::Box {
     let corner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     corner.set_halign(gtk::Align::Start);
     corner.set_valign(gtk::Align::Start);
     corner.set_margin_start(12);
     corner.set_margin_top(12);
     corner.set_can_target(false);
-    for app in apps {
-        let icon = crate::ui::app_picker::app_icon(app, 24);
-        let name = crate::ui::app_picker::app_name(app);
-        icon.set_tooltip_text(Some(&name));
-        icon.update_property(&[gtk::accessible::Property::Label(&name)]);
-        corner.append(&icon);
-    }
     corner.append(&keys.keys);
     corner
 }
@@ -211,83 +208,84 @@ pub fn similar_gesture(
     confused_with(&drawing.points, &templates)
 }
 
-/// A warning under a drawing, hidden until there's one to give, and the label it's written in.
-pub fn warning_box() -> (gtk::Box, gtk::Label) {
-    let warning = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    warning.add_css_class("warning-box");
-    warning.set_visible(false);
-    let icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
-    icon.set_icon_size(gtk::IconSize::Normal);
-    warning.append(&icon);
-    let label = gtk::Label::new(None);
-    label.set_xalign(0.0);
-    label.set_hexpand(true);
-    label.add_css_class("warning-label");
-    label.set_wrap(true);
-    // Wrapped to the box's width, rather than asking for room for all of it on one line.
-    label.set_max_width_chars(1);
-    warning.append(&label);
-    (warning, label)
+/// What a gesture is drawn for.
+pub struct DrawFor {
+    /// The action's name, and the apps it's for.
+    pub name: String,
+    pub apps: Vec<String>,
+    /// The gesture it has, if it has one: its ID, which a drawing isn't compared with, and its
+    /// drawing, shown until there's another.
+    pub gesture: Option<(String, Drawing)>,
 }
 
-/// Opens the window to draw a gesture in, over `parent`, as GNOME Settings opens one to type a
-/// shortcut in. `name` is what the gesture is for, and `apps` the apps it's for. `own_id` is the
-/// gesture drawn again, if it is, which a drawing isn't compared with.
+/// Opens the layer to draw a gesture in, over `parent` and everything else on its screen.
+/// `on_clear` deletes the gesture there is, for when nothing else offers to.
 pub fn open_gesture_recorder(
     parent: &gtk::Window,
     state_rc: &Rc<RefCell<AppState>>,
-    name: &str,
-    apps: &[String],
-    own_id: Option<String>,
+    draw_for: DrawFor,
     on_set: Rc<dyn Fn(Drawing)>,
+    on_clear: Option<Rc<dyn Fn()>>,
 ) {
+    let DrawFor { name, apps, gesture } = draw_for;
+    let (own_id, current) = gesture.unzip();
+    // Not modal, as GNOME ties a modal window to its parent, and doesn't let it cover the screen.
+    // Nothing under it can be clicked anyway.
     let dialog = gtk::Window::new();
     dialog.set_transient_for(Some(parent));
-    dialog.set_modal(true);
     dialog.set_destroy_with_parent(true);
-    dialog.set_resizable(false);
-    dialog.set_default_size(480, -1);
+    dialog.set_decorated(false);
     dialog.set_title(Some("Draw Gesture"));
+    dialog.add_css_class("draw-layer");
     crate::ui::components::close_with_keys(&dialog);
 
-    let header = gtk::HeaderBar::new();
-    header.set_show_title_buttons(false);
-    let title_label = gtk::Label::new(Some("Draw Gesture"));
-    title_label.add_css_class("title");
-    header.set_title_widget(Some(&title_label));
-    dialog.set_titlebar(Some(&header));
     let cancel_btn = gtk::Button::with_mnemonic("_Cancel");
     {
         let dialog = dialog.clone();
         cancel_btn.connect_clicked(move |_| dialog.destroy());
     }
-    header.pack_start(&cancel_btn);
+    let clear_btn = gtk::Button::with_mnemonic("C_lear Gesture");
+    clear_btn.set_visible(current.is_some() && on_clear.is_some());
+    if let Some(on_clear) = on_clear {
+        let dialog = dialog.clone();
+        clear_btn.connect_clicked(move |_| {
+            dialog.destroy();
+            on_clear();
+        });
+    }
+    // Only there once there's a drawing to keep.
     let set_btn = gtk::Button::with_mnemonic("_Set");
     set_btn.add_css_class("suggested-action");
-    set_btn.set_sensitive(false);
-    header.pack_end(&set_btn);
-    dialog.set_default_widget(Some(&set_btn));
+    set_btn.set_visible(false);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    buttons.set_halign(gtk::Align::Center);
+    for button in [&cancel_btn, &clear_btn, &set_btn] {
+        button.add_css_class("pill");
+        buttons.append(button);
+    }
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 18);
-    content.add_css_class("dialog-content");
+    content.set_halign(gtk::Align::Center);
+    content.set_valign(gtk::Align::Center);
     content.set_margin_start(24);
     content.set_margin_end(24);
-    content.set_margin_top(18);
-    content.set_margin_bottom(24);
     dialog.set_child(Some(&content));
 
-    let prompt = gtk::Label::new(None);
-    prompt.set_markup(&format!(
-        "Draw the new gesture for <b>\u{201c}{}\u{201d}</b>",
-        glib::markup_escape_text(name)
-    ));
+    let mut title = format!("Draw a gesture for \u{201c}{name}\u{201d}");
+    if !apps.is_empty() {
+        title += &format!(" in {}", crate::ui::app_picker::apps_named(&apps));
+    }
+    let prompt = gtk::Label::new(Some(&title));
+    prompt.add_css_class("title-1");
     prompt.set_wrap(true);
+    prompt.set_max_width_chars(40);
     prompt.set_justify(gtk::Justification::Center);
     content.append(&prompt);
 
     let canvas = crate::ui::gesture_canvas::GestureCanvas::new();
-    // The drawing shown, which Set keeps.
-    let chosen: Rc<RefCell<Option<Drawing>>> = Rc::new(RefCell::new(None));
+    // The drawing shown: the one the gesture has, until there's another, which Set keeps.
+    let current_keys = current.as_ref().map(|drawing| drawing.modifiers).unwrap_or_default();
+    let chosen: Rc<RefCell<Option<Drawing>>> = Rc::new(RefCell::new(current));
     let points: Rc<RefCell<Vec<Point2D>>> = Rc::default();
     let is_recording = Rc::new(Cell::new(false));
     // Drawn with Gestos's own button, anywhere on screen, rather than in the drawing area.
@@ -328,17 +326,18 @@ pub fn open_gesture_recorder(
     // Under the mouse while it shows how, as gestures aren't drawn in the window but anywhere.
     let hint = gtk::Label::new(Some(&draw_hint(draw_button)));
     hint.set_justify(gtk::Justification::Center);
-    hint.add_css_class("dim-label");
-    hint.set_valign(gtk::Align::End);
-    hint.set_margin_bottom(16);
-    hint.set_can_target(false);
+    let caption = gtk::Label::new(None);
+    caption.add_css_class("dim-label");
+    caption.set_wrap(true);
+    caption.set_justify(gtk::Justification::Center);
     {
         let is_recording = Rc::clone(&is_recording);
         let chosen = Rc::clone(&chosen);
         let hint = hint.clone();
         canvas.add_tick_callback(move |canvas, clock| {
             let showing_how = !is_recording.get() && chosen.borrow().is_none();
-            hint.set_visible(showing_how);
+            // Its room stays, so nothing moves as it goes.
+            hint.set_opacity(if showing_how { 1.0 } else { 0.0 });
             if showing_how {
                 let now = clock.frame_time();
                 let started = demo_started.get().unwrap_or(now);
@@ -353,31 +352,29 @@ pub fn open_gesture_recorder(
         });
     }
 
-    let modifier_keys = ModifierKeys::new(Modifiers::default());
+    let modifier_keys = ModifierKeys::new(current_keys);
     modifier_keys.light_up_held_keys(&dialog);
 
-    // A drawing close to another gesture's, which could run instead of it.
-    let (similar_box, similar_label) = warning_box();
-    let show_similar: Rc<dyn Fn()> = {
+    // The one thing to say under the drawing: that it's close to another gesture's, which could run
+    // instead of it, how to change it, or how to add keys.
+    let show_caption: Rc<dyn Fn()> = {
         let state_rc = Rc::clone(state_rc);
         let chosen = Rc::clone(&chosen);
-        let apps = apps.to_vec();
-        let similar_box = similar_box.clone();
+        let caption = caption.clone();
+        let keys_hint = keys_hint();
         Rc::new(move || {
-            let similar = chosen
-                .borrow()
-                .as_ref()
-                .and_then(|drawing| similar_gesture(&state_rc.borrow(), drawing, &apps, own_id.as_deref()));
-            if let Some(name) = &similar {
-                similar_label.set_text(&format!("Very similar to \u{201c}{}\u{201d}", name));
+            let chosen = chosen.borrow();
+            let Some(drawing) = chosen.as_ref() else {
+                caption.set_text(&keys_hint);
+                return;
+            };
+            match similar_gesture(&state_rc.borrow(), drawing, &apps, own_id.as_deref()) {
+                Some(name) => caption.set_text(&format!("\u{26a0} Very similar to \u{201c}{name}\u{201d}")),
+                None => caption.set_text("Draw again to replace it"),
             }
-            similar_box.set_visible(similar.is_some());
         })
     };
-    // Under the drawing once there's one: how to change it.
-    let again_note = gtk::Label::new(Some("Draw again to replace it."));
-    again_note.add_css_class("dim-label");
-    again_note.set_visible(false);
+    show_caption();
 
     // The keys held as it's drawn are the ones it needs.
     let start_drawing = {
@@ -403,16 +400,20 @@ pub fn open_gesture_recorder(
         let keys = modifier_keys.clone();
         let canvas = canvas.clone();
         let set_btn = set_btn.clone();
-        let again_note = again_note.clone();
-        let show_similar = Rc::clone(&show_similar);
+        let clear_btn = clear_btn.clone();
+        let dialog = dialog.downgrade();
         Rc::new(move || {
             is_recording.set(false);
             let drawn = std::mem::take(&mut *points.borrow_mut());
             if has_drawing(&drawn) {
                 *chosen.borrow_mut() = Some(Drawing { points: drawn, modifiers: keys.get() });
-                set_btn.set_sensitive(true);
-                again_note.set_visible(true);
-                show_similar();
+                clear_btn.set_visible(false);
+                set_btn.set_visible(true);
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.set_default_widget(Some(&set_btn));
+                }
+                set_btn.grab_focus();
+                show_caption();
             } else {
                 keys.set(chosen.borrow().as_ref().map(|d| d.modifiers).unwrap_or_default());
             }
@@ -470,7 +471,8 @@ pub fn open_gesture_recorder(
             }
         });
     }
-    canvas.add_controller(drag);
+    // Anywhere on the screen, as gestures are drawn.
+    dialog.add_controller(drag);
 
     // While Gestos runs, the button it draws with doesn't reach any window: the gesture is drawn
     // on screen, and its path comes from the daemon as it's drawn. This window holds the editor
@@ -567,24 +569,29 @@ pub fn open_gesture_recorder(
         }
     });
 
-    let gesture_list = gtk::ListBox::new();
-    gesture_list.add_css_class("boxed-list");
-    gesture_list.set_selection_mode(gtk::SelectionMode::None);
-    let canvas_row = gtk::ListBoxRow::new();
-    canvas_row.set_activatable(false);
-    let canvas_overlay = gtk::Overlay::new();
-    canvas_overlay.set_child(Some(&canvas));
-    canvas_overlay.add_overlay(&hint);
-    canvas_overlay.add_overlay(&drawing_corner(apps, &modifier_keys));
-    canvas_row.set_child(Some(&canvas_overlay));
-    gesture_list.append(&canvas_row);
-    content.append(&gesture_list);
+    // The keys keep their room while there are none, so nothing moves as they're held.
+    modifier_keys.keys.set_halign(gtk::Align::Center);
+    modifier_keys.keys.set_size_request(-1, 36);
+    content.append(&modifier_keys.keys);
+    canvas.set_size_request(CANVAS_WIDTH, -1);
+    content.append(&canvas);
+    content.append(&hint);
+    content.append(&caption);
+    content.append(&buttons);
 
-    content.append(&again_note);
-    content.append(&similar_box);
-    show_similar();
-
+    if gestos::config::get_environment_suffix() == Some("gnome") {
+        // GNOME shows black behind a fullscreen window, however see-through, so there it's
+        // maximized, which only leaves the top bar as it is.
+        dialog.maximize();
+    } else {
+        // On the screen of the window it's opened from.
+        match parent.surface().and_then(|surface| surface.display().monitor_at_surface(&surface)) {
+            Some(monitor) => dialog.fullscreen_on_monitor(&monitor),
+            None => dialog.fullscreen(),
+        }
+    }
     dialog.present();
+    cancel_btn.grab_focus();
 }
 
 #[cfg(test)]
@@ -593,9 +600,9 @@ mod tests {
 
     #[test]
     fn the_hint_names_the_button_gestures_are_drawn_with() {
-        assert_eq!(draw_hint(3), "Use the right button of the mouse.");
-        assert_eq!(draw_hint(8), "Use the back button of the mouse.");
-        assert_eq!(draw_hint(12), "Use button 12 of the mouse.");
+        assert_eq!(draw_hint(3), "Hold the right button and draw");
+        assert_eq!(draw_hint(8), "Hold the back button and draw");
+        assert_eq!(draw_hint(12), "Hold button 12 and draw");
     }
 
     #[test]

@@ -73,8 +73,9 @@ fn run(events: &Receiver<TrailEvent>, show: impl Fn() -> bool) {
 
 /// Draws one gesture's path until it ends, and takes it away.
 fn draw_gesture(screen: &x11::Screen, events: &Receiver<TrailEvent>) -> Result<(), x11::Error> {
-    // Not over a game or a video, which a window on top would make stutter.
-    if screen.fullscreen_window_active()? {
+    // Not over a game or a video, which a window on top would make stutter. What a gesture is
+    // recorded in covers the screen too, and shows the path.
+    if screen.fullscreen_window_active()? && !crate::ipc::editor_is_open() {
         wait_for_end(events);
         return Ok(());
     }

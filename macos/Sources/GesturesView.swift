@@ -388,13 +388,13 @@ final class GesturesWindowModel: ObservableObject {
             // An action has one gesture, as on Linux.
             edit(existing)
         } else {
-            flow = .details(ActionDetails(draft: draft, option: option))
+            open(ActionDetails(draft: draft, option: option))
         }
     }
 
     /// Opens the details of a gesture's action.
     func edit(_ gesture: Shown) {
-        flow = .details(ActionDetails(gesture: gesture))
+        open(ActionDetails(gesture: gesture))
     }
 
     /// Adds, changes or deletes an action of the user's, closes its window, and shows its row
@@ -456,6 +456,48 @@ final class GesturesWindowModel: ObservableObject {
             return nil
         case .failure(let problem):
             return problem
+        }
+    }
+
+    /// Opens an action's details, or what draws its gesture, when that's all there is to change.
+    private func open(_ details: ActionDetails) {
+        guard details.onlyDraws else {
+            flow = .details(details)
+            return
+        }
+        let draft = details.draft
+        let clear = draft.id.map { id in
+            { [weak self] in
+                guard let self else { return }
+                self.problem = self.delete(id)
+                if self.problem == nil { self.cleared = draft }
+            }
+        }
+        // Rows open it, on the main thread.
+        MainActor.assumeIsolated {
+            DrawLayer.open(name: draft.info?.defaultName ?? "", draft: draft, clear: clear) { [weak self] drawing in
+                self?.save(draft, drawnAs: drawing)
+            }
+        }
+    }
+
+    /// The gesture cleared last without its action's details.
+    private var cleared: Draft?
+
+    private func save(_ draft: Draft, drawnAs drawing: Drawing) {
+        var draft = draft
+        draft.points = drawing.points
+        draft.held = drawing.held
+        switch call(gestos_save_gesture, draft, as: SavedAt.self) {
+        case .success(let at):
+            // Undoing what was cleared would make a second gesture for the action.
+            if draft.id == nil, let cleared, deleted?.id == cleared.id,
+               (cleared.option, cleared.detail, cleared.apps) == (draft.option, draft.detail, draft.apps) {
+                deleted = nil
+            }
+            saved(at, madeOnMainPage: draft.id == nil && draft.madeOnMainPage)
+        case .failure(let failure):
+            problem = failure
         }
     }
 

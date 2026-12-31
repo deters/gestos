@@ -29,6 +29,11 @@ struct ActionDetails {
         wheel = option.wheel
         template = option.template
     }
+
+    /// Whether its gesture is all there is to change, so that it's drawn without the details.
+    var onlyDraws: Bool {
+        !own && wheel == nil && template == nil && draft.info?.worksHere != false
+    }
 }
 
 struct DetailsSheet: View {
@@ -246,7 +251,7 @@ struct DetailsSheet: View {
     }
 
     private func draw() {
-        DrawLayer.open(name: title, apps: draft.apps, except: draft.id) { drawing in
+        DrawLayer.open(name: title, draft: draft) { drawing in
             change {
                 $0.points = drawing.points
                 $0.held = drawing.held
