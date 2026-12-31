@@ -389,8 +389,9 @@ fn notify(state: &State) {
 }
 
 /// Starts Gestos: the shortcut, the right button, and watching windows. The app's windows are
-/// told through `changed` when what they show changes.
-pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const std::ffi::c_char)>) {
+/// told through `changed` when what they show changes. With `ask`, macOS asks for the Accessibility
+/// permission now; the welcome window asks for it later, once it has said why.
+pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const std::ffi::c_char)>, ask: bool) {
     let mtm = mtm();
     windows::limit_waits();
     refresh_areas();
@@ -399,7 +400,7 @@ pub fn start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*cons
         return;
     }
 
-    let trusted = windows::is_trusted(true);
+    let trusted = windows::is_trusted(ask);
     TRUSTED.store(trusted, std::sync::atomic::Ordering::Relaxed);
     println!("gestos: Started. {}", if trusted { "Gestos may control windows." } else { "Waiting for the Accessibility permission." });
     if trusted {

@@ -21,11 +21,11 @@ pub extern "C" fn gestos_free(text: *mut c_char) {
 }
 
 #[no_mangle]
-pub extern "C" fn gestos_start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const c_char)>) {
+pub extern "C" fn gestos_start(changed: Option<extern "C" fn()>, drawn: Option<extern "C" fn(*const c_char)>, ask: bool) {
     crate::log_to_file();
     let version = crate::permission::version().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     println!("gestos: Gestos {version} for macOS.");
-    app::start(changed, drawn);
+    app::start(changed, drawn, ask);
 }
 
 #[no_mangle]

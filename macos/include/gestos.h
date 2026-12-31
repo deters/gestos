@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 void gestos_free(char *text);
-void gestos_start(void (*changed)(void), void (*drawn)(const char *json));
+void gestos_start(void (*changed)(void), void (*drawn)(const char *json), bool ask);
 void gestos_stop(void);
 bool gestos_is_trusted(void);
 void gestos_open_accessibility_settings(void);
