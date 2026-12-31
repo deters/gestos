@@ -24,7 +24,7 @@ decided yet).
 | "Draw Gesture" as a card: the action's name, a dotted area, the three steps under it | done | pending | Linux draws over the whole screen too, with the older layout. |
 | "Draw Gesture" opens with an empty area, with no example, until a drawing is made | done | pending | `macos/Sources/GestureRecorder.swift`. |
 | Drawing example in the welcome, in the welcome animation's style: the pointer draws a smooth glowing curve, no mouse | done | pending | `macos/Sources/GestureDemo.swift`; Linux has `ui/gesture_demo.rs`. |
-| Wordless animation on the first welcome screen: smooth strokes inside and outside the window, then the action | done | pending | "Noturno brilhante" style chosen. `macos/Sources/WelcomeAnimation.swift`. With Reduce Motion on, it shows a play button. |
+| Wordless animation on the first welcome screen: smooth strokes inside and outside the window, then the action | done | pending | "Noturno brilhante" style chosen. `macos/Sources/WelcomeAnimation.swift`. With Reduce Motion on, it shows a play button. Without sentences saying what comes next. |
 | "Devices" in Settings: which mice, touchpads and tablets draw | decide | done | macOS has "Touchpad Gestures" only. |
 
 ## Pending work
