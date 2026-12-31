@@ -230,36 +230,15 @@ pub fn warning_box() -> (gtk::Box, gtk::Label) {
     (warning, label)
 }
 
-/// What "Draw Gesture" opens with, for a gesture that has a drawing already.
-#[derive(Default)]
-pub struct RecorderOptions {
-    /// The drawing the gesture has, shown until a new one is drawn. Set only keeps a new one.
-    pub initial: Option<Drawing>,
-    /// The gesture drawn again, which a drawing isn't compared with.
-    pub own_id: Option<String>,
-    /// Deletes the gesture drawn again, from a button of its own.
-    pub on_delete: Option<Rc<dyn Fn()>>,
-}
-
 /// Opens the window to draw a gesture in, over `parent`, as GNOME Settings opens one to type a
-/// shortcut in. `name` is what the gesture is for, and `apps` the apps it's for.
+/// shortcut in. `name` is what the gesture is for, and `apps` the apps it's for. `own_id` is the
+/// gesture drawn again, if it is, which a drawing isn't compared with.
 pub fn open_gesture_recorder(
     parent: &gtk::Window,
     state_rc: &Rc<RefCell<AppState>>,
     name: &str,
     apps: &[String],
-    on_set: Rc<dyn Fn(Drawing)>,
-) {
-    open_gesture_recorder_with(parent, state_rc, name, apps, RecorderOptions::default(), on_set);
-}
-
-/// The same, with a drawing to start from, as for a gesture drawn again.
-pub fn open_gesture_recorder_with(
-    parent: &gtk::Window,
-    state_rc: &Rc<RefCell<AppState>>,
-    name: &str,
-    apps: &[String],
-    options: RecorderOptions,
+    own_id: Option<String>,
     on_set: Rc<dyn Fn(Drawing)>,
 ) {
     let dialog = gtk::Window::new();
@@ -283,7 +262,6 @@ pub fn open_gesture_recorder_with(
         cancel_btn.connect_clicked(move |_| dialog.destroy());
     }
     header.pack_start(&cancel_btn);
-    // Only a drawing made here is set: one the gesture has already is what it is.
     let set_btn = gtk::Button::with_mnemonic("_Set");
     set_btn.add_css_class("suggested-action");
     set_btn.set_sensitive(false);
@@ -308,8 +286,8 @@ pub fn open_gesture_recorder_with(
     content.append(&prompt);
 
     let canvas = crate::ui::gesture_canvas::GestureCanvas::new();
-    // The drawing shown, which Set keeps: the gesture's own, until one is drawn here.
-    let chosen: Rc<RefCell<Option<Drawing>>> = Rc::new(RefCell::new(options.initial.clone()));
+    // The drawing shown, which Set keeps.
+    let chosen: Rc<RefCell<Option<Drawing>>> = Rc::new(RefCell::new(None));
     let points: Rc<RefCell<Vec<Point2D>>> = Rc::default();
     let is_recording = Rc::new(Cell::new(false));
     // Drawn with Gestos's own button, anywhere on screen, rather than in the drawing area.
@@ -375,7 +353,7 @@ pub fn open_gesture_recorder_with(
         });
     }
 
-    let modifier_keys = ModifierKeys::new(options.initial.as_ref().map(|d| d.modifiers).unwrap_or_default());
+    let modifier_keys = ModifierKeys::new(Modifiers::default());
     modifier_keys.light_up_held_keys(&dialog);
 
     // A drawing close to another gesture's, which could run instead of it.
@@ -384,7 +362,6 @@ pub fn open_gesture_recorder_with(
         let state_rc = Rc::clone(state_rc);
         let chosen = Rc::clone(&chosen);
         let apps = apps.to_vec();
-        let own_id = options.own_id.clone();
         let similar_box = similar_box.clone();
         Rc::new(move || {
             let similar = chosen
@@ -400,7 +377,7 @@ pub fn open_gesture_recorder_with(
     // Under the drawing once there's one: how to change it.
     let again_note = gtk::Label::new(Some("Draw again to replace it."));
     again_note.add_css_class("dim-label");
-    again_note.set_visible(options.initial.is_some());
+    again_note.set_visible(false);
 
     // The keys held as it's drawn are the ones it needs.
     let start_drawing = {
@@ -606,27 +583,6 @@ pub fn open_gesture_recorder_with(
     content.append(&again_note);
     content.append(&similar_box);
     show_similar();
-
-    // It doesn't ask first, as a toast offers to undo it, as in the editor.
-    if let Some(on_delete) = options.on_delete {
-        // "Clear", with the icon GNOME's shortcuts clear their keys with.
-        let delete_btn = gtk::Button::new();
-        let label = adw::ButtonContent::new();
-        label.set_icon_name("edit-clear-symbolic");
-        label.set_label("_Clear");
-        label.set_use_underline(true);
-        delete_btn.set_child(Some(&label));
-        delete_btn.set_tooltip_text(Some("Clear the gesture, which deletes it"));
-        delete_btn.add_css_class("destructive-action");
-        delete_btn.set_halign(gtk::Align::Center);
-        delete_btn.set_margin_top(6);
-        let dialog = dialog.clone();
-        delete_btn.connect_clicked(move |_| {
-            dialog.destroy();
-            on_delete();
-        });
-        content.append(&delete_btn);
-    }
 
     dialog.present();
 }

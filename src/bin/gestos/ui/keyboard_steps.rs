@@ -1,52 +1,50 @@
-//! The steps of a Custom Action: apps to open, shortcuts to press, text to type, commands to run
-//! and pauses. They
-//! are rows of the action's list: a title row with a button to add each kind of step, and a row
-//! for each step, which can be moved and removed. They're kept as text in the editor's details
-//! entry, which is what the gesture saves.
+//! The steps of an advanced action, as a numbered list: what it does, in order. Each step's value is
+//! a button or a field that changes it, its handle moves it, and "Add Step…", where the next one
+//! goes, has every kind of step.
 
+use crate::state::AppState;
 use crate::ui::shortcut_recorder::open_shortcut_recorder;
 use gestos::command_variables::{ShellCommand, TypedText};
-use gestos::key_steps::{format_steps, parse_steps, CopyKind, KeyStep, MAX_SHOW_SECONDS, MAX_WAIT_MILLIS};
+use gestos::key_steps::{parse_steps, CopyKind, KeyStep, MAX_SHOW_SECONDS, MAX_WAIT_MILLIS};
 use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-// How much the pause changes with each click of its buttons.
-const WAIT_STEP_MILLIS: f64 = 50.0;
-// The pause a new step starts with: about what an app takes to open a dialog.
+// How much a wait changes with each click of its buttons, in seconds.
+const WAIT_STEP_SECONDS: f64 = 0.05;
+// The wait a new step starts with: about what an app takes to open a dialog.
 const NEW_WAIT_MILLIS: u32 = 200;
 // How long a new step shows the result: enough to read a few lines.
 const NEW_SHOW_SECONDS: u32 = 5;
 // How tall the box for text to type is before it holds more than about three lines.
 const TYPE_BOX_HEIGHT: i32 = 72;
-// The size of the icon of an app to open.
-const OPEN_ICON_SIZE: i32 = 24;
+// The size of the icon of an app to open, or of an action to do.
+const VALUE_ICON_SIZE: i32 = 16;
 
-// The icon for each kind of step, on its rows.
+// The icon for each kind of step, on the row of a gesture that starts with it.
 const OPEN_ICON: &str = "view-app-grid-symbolic";
 const PRESS_ICON: &str = "input-keyboard-symbolic";
 const TYPE_ICON: &str = "insert-text-symbolic";
 const WAIT_ICON: &str = "alarm-symbolic";
 const RUN_ICON: &str = "utilities-terminal-symbolic";
 const COPY_ICON: &str = "edit-copy-symbolic";
+const PASTE_ICON: &str = "edit-paste-symbolic";
 const SHOW_ICON: &str = "view-reveal-symbolic";
 
-// How many characters wide the name of each step is, to fit the longest.
-const STEP_NAME_CHARS: i32 = 9;
-
-fn step_name(step: &KeyStep) -> &'static str {
+/// What a step does, as its row starts, before its value.
+fn verb(step: &KeyStep) -> &'static str {
     match step {
-        KeyStep::Open(_) => "Open App",
-        KeyStep::Press(_) => "Shortcut",
+        KeyStep::Open(_) => "Open",
+        KeyStep::Press(_) => "Press",
         KeyStep::Type(_) => "Type",
-        KeyStep::Wait(_) => "Pause",
-        KeyStep::Run(_) => "Command",
+        KeyStep::Wait(_) => "Wait",
+        KeyStep::Run(_) | KeyStep::AppleScript(_) => "Run",
         KeyStep::Copy(_) => "Copy",
         KeyStep::Paste => "Paste",
-        KeyStep::Show(_) => "Result",
-        KeyStep::AppleScript(_) => "AppleScript",
-        KeyStep::Action(_) => "Action",
+        KeyStep::Show(_) => "Show the Result for",
+        KeyStep::Action(_) => "Do",
     }
 }
 
@@ -60,191 +58,319 @@ pub fn step_icon(step: &KeyStep) -> &'static str {
         KeyStep::Wait(_) => WAIT_ICON,
         KeyStep::Run(_) => RUN_ICON,
         KeyStep::Copy(_) => COPY_ICON,
-        KeyStep::Paste => "edit-paste-symbolic",
+        KeyStep::Paste => PASTE_ICON,
         KeyStep::Show(_) => SHOW_ICON,
         KeyStep::AppleScript(_) => RUN_ICON,
         KeyStep::Action(_) => OPEN_ICON,
     }
 }
 
-struct StepsEditor {
+/// The list of steps, and what puts other steps in it.
+pub struct StepsEditor {
+    pub widget: gtk::Box,
     parent: gtk::Window,
-    details: gtk::Entry,
+    state: std::rc::Weak<RefCell<AppState>>,
     list: gtk::ListBox,
-    title_row: gtk::ListBoxRow,
-    rows: RefCell<Vec<gtk::ListBoxRow>>,
-    shown: Cell<bool>,
+    add_menu: gtk::MenuButton,
     steps: RefCell<Vec<KeyStep>>,
+    changed: Rc<dyn Fn(&[KeyStep])>,
     // Whether the box of a text step just added takes the focus, to type in right away.
     focus_new_text: Cell<bool>,
 }
 
-/// Adds the steps to the end of `list`, as GNOME's lists add items: a title row with a button for
-/// each kind of step, and a row for each. Returns what shows or hides them, and what fills them
-/// from the details entry once that holds the gesture's steps.
-pub fn append_steps_rows(
-    list: &gtk::ListBox,
-    parent: &gtk::Window,
-    details: &gtk::Entry,
-) -> (Rc<dyn Fn(bool)>, Rc<dyn Fn()>) {
-    let title = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    title.add_css_class("settings-row");
-    let label = gtk::Label::new(Some("Steps"));
-    label.set_halign(gtk::Align::Start);
-    label.set_hexpand(true);
-    title.append(&label);
-    let title_row = gtk::ListBoxRow::new();
-    title_row.set_activatable(false);
-    title_row.set_child(Some(&title));
-    list.append(&title_row);
-
-    let editor = Rc::new(StepsEditor {
-        parent: parent.clone(),
-        details: details.clone(),
-        list: list.clone(),
-        title_row,
-        rows: RefCell::new(Vec::new()),
-        shown: Cell::new(true),
-        steps: RefCell::new(Vec::new()),
-        focus_new_text: Cell::new(false),
-    });
-
-    // Each opens what it needs, so those that open a dialog say so with "…". An app comes up
-    // first, so that the steps after it go to it.
-    // A "+" and a word, so it's clear they add a step, and which.
-    let add_button = |word: &str, tooltip: &str| {
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        content.append(&gtk::Image::from_icon_name("list-add-symbolic"));
-        content.append(&gtk::Label::new(Some(word)));
-        let button = gtk::Button::new();
-        button.set_child(Some(&content));
-        button.set_tooltip_text(Some(tooltip));
-        button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
-        button.add_css_class("flat");
-        button.set_valign(gtk::Align::Center);
-        title.append(&button);
-        button
-    };
-    let opening = Rc::clone(&editor);
-    add_button("App", "Open an App…").connect_clicked(move |_| {
-        let picked = Rc::clone(&opening);
-        crate::ui::app_picker::open_app_picker(&opening.parent, &[], false, move |app| {
-            picked.add(KeyStep::Open(app));
-        });
-    });
-    let pressing = Rc::clone(&editor);
-    add_button("Shortcut", "Press a Shortcut…").connect_clicked(move |_| {
-        // Keys are only known once they're pressed, so a new keys step asks for them, and is only
-        // added once there are some.
-        pressing.record(None);
-    });
-    let typing = Rc::clone(&editor);
-    add_button("Type", "Type a Text").connect_clicked(move |_| {
-        typing.focus_new_text.set(true);
-        typing.add(KeyStep::Type(TypedText::default()));
-    });
-    let running = Rc::clone(&editor);
-    add_button("Command", "Run a Command").connect_clicked(move |_| {
-        // Written in a window of its own, and only added once there's one.
-        running.edit_command(None);
-    });
-    let copying = Rc::clone(&editor);
-    add_button("Copy", "Copy the Selection").connect_clicked(move |_| {
-        copying.add(KeyStep::Copy(CopyKind::Files));
-    });
-    let waiting = Rc::clone(&editor);
-    add_button("Pause", "Add a Pause").connect_clicked(move |_| {
-        waiting.add(KeyStep::Wait(NEW_WAIT_MILLIS));
-    });
-    let showing = Rc::clone(&editor);
-    add_button("Result", "Show the Result of the Command").connect_clicked(move |_| {
-        showing.add(KeyStep::Show(NEW_SHOW_SECONDS));
-    });
-
-    let show: Rc<dyn Fn(bool)> = {
-        let editor = Rc::clone(&editor);
-        Rc::new(move |shown| editor.show(shown))
-    };
-    let load: Rc<dyn Fn()> = {
-        let editor = Rc::clone(&editor);
-        Rc::new(move || {
-            *editor.steps.borrow_mut() = parse_steps(&editor.details.text());
-            editor.rebuild();
-        })
-    };
-    load();
-    (show, load)
-}
-
 impl StepsEditor {
-    /// Saves the steps in the details entry, which also renames a gesture named after them.
-    fn changed(&self) {
-        self.details.set_text(&format_steps(&self.steps.borrow()));
+    /// The editor, to go in the window `parent`. `changed` is given the steps each time they
+    /// change.
+    pub fn new(
+        parent: &gtk::Window,
+        state_rc: &Rc<RefCell<AppState>>,
+        steps: &str,
+        changed: Rc<dyn Fn(&[KeyStep])>,
+    ) -> Rc<Self> {
+        let widget = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let intro = gtk::Label::new(Some("When you draw the gesture, Gestos does this in order:"));
+        intro.add_css_class("dim-label");
+        intro.set_xalign(0.0);
+        intro.set_wrap(true);
+        widget.append(&intro);
+        let list = gtk::ListBox::new();
+        list.add_css_class("boxed-list");
+        list.set_selection_mode(gtk::SelectionMode::None);
+        widget.append(&list);
+
+        let label = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        label.append(&gtk::Image::from_icon_name("list-add-symbolic"));
+        label.append(&gtk::Label::new(Some("Add Step\u{2026}")));
+        let add_menu = gtk::MenuButton::new();
+        add_menu.set_child(Some(&label));
+        add_menu.add_css_class("flat");
+        add_menu.set_halign(gtk::Align::Start);
+        add_menu.set_margin_top(4);
+        add_menu.set_margin_bottom(4);
+        add_menu.set_margin_start(4);
+
+        let editor = Rc::new(StepsEditor {
+            widget,
+            parent: parent.clone(),
+            state: Rc::downgrade(state_rc),
+            list,
+            add_menu,
+            steps: RefCell::new(parse_steps(steps)),
+            changed,
+            focus_new_text: Cell::new(false),
+        });
+        editor.add_actions();
+        editor.rebuild();
+        editor
     }
 
-    fn add(self: &Rc<Self>, step: KeyStep) {
-        self.steps.borrow_mut().push(step);
-        self.changed();
+    /// Puts other steps in place of those there are.
+    pub fn set_steps(self: &Rc<Self>, steps: &str) {
+        *self.steps.borrow_mut() = parse_steps(steps);
+        self.tell_changed();
         self.rebuild();
     }
 
-    fn show(&self, shown: bool) {
-        self.shown.set(shown);
-        self.title_row.set_visible(shown);
-        for row in self.rows.borrow().iter() {
-            row.set_visible(shown);
+    /// What each item of the "Add Step…" menu does. Those with "…" open a window, and the step is
+    /// only added once it's set there.
+    fn add_actions(self: &Rc<Self>) {
+        let group = gio::SimpleActionGroup::new();
+        let add = |name: &str, run: fn(&Rc<StepsEditor>)| {
+            let action = gio::SimpleAction::new(name, None);
+            let editor = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                let editor = editor.clone();
+                // Once the menu has closed, as adding makes the list, with the menu's row, again.
+                glib::idle_add_local_once(move || {
+                    if let Some(editor) = editor.upgrade() {
+                        run(&editor);
+                    }
+                });
+            });
+            group.add_action(&action);
+        };
+        add("open", |editor| editor.pick_app(None));
+        add("press", |editor| editor.record(None));
+        add("type", |editor| {
+            editor.focus_new_text.set(true);
+            editor.add(KeyStep::Type(TypedText::default()));
+        });
+        add("copy", |editor| editor.add(KeyStep::Copy(CopyKind::Files)));
+        add("paste", |editor| editor.add(KeyStep::Paste));
+        add("action", |editor| editor.choose_action(None));
+        add("wait", |editor| editor.add(KeyStep::Wait(NEW_WAIT_MILLIS)));
+        add("run", |editor| editor.edit_command(None));
+        add("show", |editor| editor.add(KeyStep::Show(NEW_SHOW_SECONDS)));
+        self.widget.insert_action_group("add-step", Some(&group));
+    }
+
+    /// The menu of the kinds of steps. Without a command before it, there's no result to show.
+    fn add_menu_model(&self) -> gio::Menu {
+        let common = gio::Menu::new();
+        for (label, action) in [
+            ("Open an App\u{2026}", "open"),
+            ("Press a Shortcut\u{2026}", "press"),
+            ("Type Text", "type"),
+            ("Copy What Is Selected", "copy"),
+            ("Paste What Was Copied", "paste"),
+            ("Do a Gestos Action\u{2026}", "action"),
+            ("Wait", "wait"),
+        ] {
+            common.append(Some(label), Some(&format!("add-step.{action}")));
+        }
+        let scripts = gio::Menu::new();
+        scripts.append(Some("Run a Shell Command\u{2026}"), Some("add-step.run"));
+        if self.steps.borrow().iter().any(|step| matches!(step, KeyStep::Run(_))) {
+            scripts.append(Some("Show the Command\u{2019}s Result"), Some("add-step.show"));
+        }
+        let menu = gio::Menu::new();
+        menu.append_section(Some("Common"), &common);
+        menu.append_section(Some("Scripts"), &scripts);
+        menu
+    }
+
+    fn tell_changed(&self) {
+        let steps = self.steps.borrow().clone();
+        (self.changed)(&steps);
+    }
+
+    fn add(self: &Rc<Self>, step: KeyStep) {
+        self.set(None, step);
+    }
+
+    /// Puts a step in another's place, or last.
+    fn set(self: &Rc<Self>, i: Option<usize>, step: KeyStep) {
+        {
+            let mut steps = self.steps.borrow_mut();
+            match i {
+                None => steps.push(step),
+                Some(i) if i < steps.len() => steps[i] = step,
+                Some(_) => {}
+            }
+        }
+        self.tell_changed();
+        self.rebuild();
+    }
+
+    /// Changes a step from its own field, which shows the change already.
+    fn update(&self, i: usize, step: KeyStep) {
+        if let Some(place) = self.steps.borrow_mut().get_mut(i) {
+            *place = step;
+        }
+        self.tell_changed();
+    }
+
+    fn remove(self: &Rc<Self>, i: usize) {
+        if i < self.steps.borrow().len() {
+            self.steps.borrow_mut().remove(i);
+            self.tell_changed();
+            self.rebuild();
         }
     }
 
-    // The step rows are the last of the list, after its title row.
+    /// Moves a step to another's place, and those between them along.
+    fn move_step(self: &Rc<Self>, from: usize, to: usize) {
+        {
+            let mut steps = self.steps.borrow_mut();
+            if from == to || from >= steps.len() || to >= steps.len() {
+                return;
+            }
+            let step = steps.remove(from);
+            steps.insert(to, step);
+        }
+        self.tell_changed();
+        self.rebuild();
+    }
+
     fn rebuild(self: &Rc<Self>) {
-        for row in self.rows.borrow_mut().drain(..) {
+        while let Some(row) = self.list.first_child() {
+            // The menu button is used again, so its row lets go of it first.
+            if let Some(row) = row.downcast_ref::<gtk::ListBoxRow>() {
+                row.set_child(None::<&gtk::Widget>);
+            }
             self.list.remove(&row);
         }
         let steps = self.steps.borrow().clone();
         for (i, step) in steps.iter().enumerate() {
-            let row = gtk::ListBoxRow::new();
-            row.set_activatable(false);
-            row.set_visible(self.shown.get());
-            row.set_child(Some(&self.step_row(i, step, steps.len())));
-            self.list.append(&row);
-            self.rows.borrow_mut().push(row);
+            self.list.append(&self.step_row(i, step, steps.len()));
         }
+        self.add_menu.set_menu_model(Some(&self.add_menu_model()));
+        let row = gtk::ListBoxRow::new();
+        row.set_activatable(false);
+        row.set_focusable(false);
+        row.set_child(Some(&self.add_menu));
+        self.list.append(&row);
     }
 
-    fn step_row(self: &Rc<Self>, i: usize, step: &KeyStep, count: usize) -> gtk::Box {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    /// A step: its number, what it does, its value, and what moves and removes it.
+    fn step_row(self: &Rc<Self>, i: usize, step: &KeyStep, count: usize) -> gtk::ListBoxRow {
+        let list_row = gtk::ListBoxRow::new();
+        list_row.set_activatable(false);
+        list_row.set_focusable(false);
+        list_row.update_property(&[gtk::accessible::Property::Label(&format!("Step {}", i + 1))]);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         row.add_css_class("settings-row");
-
-        // Its icon and name, the same width on every row, so the steps line up.
-        let icon = gtk::Image::from_icon_name(step_icon(step));
-        icon.add_css_class("dim-label");
-        icon.set_valign(gtk::Align::Center);
-        row.append(&icon);
-        let kind = gtk::Label::new(Some(step_name(step)));
-        kind.add_css_class("dim-label");
-        kind.set_width_chars(STEP_NAME_CHARS);
-        kind.set_xalign(0.0);
-        row.append(&kind);
-
+        let number = gtk::Label::new(Some(&(i + 1).to_string()));
+        number.add_css_class("dim-label");
+        number.add_css_class("numeric");
+        number.set_width_chars(2);
+        number.set_xalign(1.0);
+        row.append(&number);
+        row.append(&gtk::Label::new(Some(verb(step))));
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         content.set_hexpand(true);
         content.set_valign(gtk::Align::Center);
+        self.add_value(&content, i, step, count);
+        row.append(&content);
+        row.append(&self.more_button(i, count));
+        row.append(&self.handle(i));
+        list_row.set_child(Some(&row));
+
+        // A step dropped on another takes its place.
+        let target = gtk::DropTarget::new(glib::types::Type::I32, gdk::DragAction::MOVE);
+        let editor = Rc::downgrade(self);
+        target.connect_drop(move |_, value, _, _| {
+            let Ok(from) = value.get::<i32>() else { return false };
+            let editor = editor.clone();
+            // Once the drag is over, as the rows are made again.
+            glib::idle_add_local_once(move || {
+                if let Some(editor) = editor.upgrade() {
+                    editor.move_step(from as usize, i);
+                }
+            });
+            true
+        });
+        list_row.add_controller(target);
+        list_row
+    }
+
+    fn handle(&self, i: usize) -> gtk::Image {
+        let handle = gtk::Image::from_icon_name("list-drag-handle-symbolic");
+        handle.add_css_class("dim-label");
+        handle.set_tooltip_text(Some("Drag to reorder"));
+        handle.set_cursor_from_name(Some("grab"));
+        let source = gtk::DragSource::new();
+        source.set_actions(gdk::DragAction::MOVE);
+        source.set_content(Some(&gdk::ContentProvider::for_value(&(i as i32).to_value())));
+        handle.add_controller(source);
+        handle
+    }
+
+    /// The same as dragging, from the keyboard too, and removing the step.
+    fn more_button(self: &Rc<Self>, i: usize, count: usize) -> gtk::MenuButton {
+        let group = gio::SimpleActionGroup::new();
+        let menu = gio::Menu::new();
+        let add = |label: &str, name: &str, run: Box<dyn Fn(&Rc<StepsEditor>)>| {
+            menu.append(Some(label), Some(&format!("step.{name}")));
+            let action = gio::SimpleAction::new(name, None);
+            let editor = Rc::downgrade(self);
+            let run: Rc<dyn Fn(&Rc<StepsEditor>)> = run.into();
+            action.connect_activate(move |_, _| {
+                let (editor, run) = (editor.clone(), Rc::clone(&run));
+                // Once the menu has closed, as its row is made again.
+                glib::idle_add_local_once(move || {
+                    if let Some(editor) = editor.upgrade() {
+                        run(&editor);
+                    }
+                });
+            });
+            group.add_action(&action);
+        };
+        if i > 0 {
+            add("Move _Up", "up", Box::new(move |editor| editor.move_step(i, i - 1)));
+        }
+        if i + 1 < count {
+            add("Move _Down", "down", Box::new(move |editor| editor.move_step(i, i + 1)));
+        }
+        add("_Remove", "remove", Box::new(move |editor| editor.remove(i)));
+        let button = gtk::MenuButton::new();
+        button.set_icon_name("view-more-symbolic");
+        button.add_css_class("flat");
+        button.set_valign(gtk::Align::Center);
+        button.set_tooltip_text(Some("Move or Remove"));
+        button.set_menu_model(Some(&menu));
+        button.insert_action_group("step", Some(&group));
+        button
+    }
+
+    /// What a step does it with, which clicking changes.
+    fn add_value(self: &Rc<Self>, content: &gtk::Box, i: usize, step: &KeyStep, count: usize) {
         match step {
             KeyStep::Open(app) => {
-                content.append(&crate::ui::app_picker::app_icon(app, OPEN_ICON_SIZE));
-                let name = gtk::Label::new(Some(&crate::ui::app_picker::app_name(app)));
-                name.set_xalign(0.0);
-                content.append(&name);
+                let icon = crate::ui::app_picker::app_icon(app, VALUE_ICON_SIZE);
+                let button = value_button(Some(icon), &crate::ui::app_picker::app_name(app), "Choose Another App");
+                let editor = Rc::clone(self);
+                button.connect_clicked(move |_| editor.pick_app(Some(i)));
+                content.append(&button);
             }
             KeyStep::Press(keys) => {
-                content.append(&keycaps(keys));
-                let record = gtk::Button::from_icon_name("media-record-symbolic");
-                record.set_tooltip_text(Some("Record keys"));
-                record.add_css_class("flat");
+                let button = gtk::Button::new();
+                button.set_child(Some(&keycaps(keys)));
+                button.add_css_class("flat");
+                button.set_tooltip_text(Some("Set Shortcut"));
                 let editor = Rc::clone(self);
-                record.connect_clicked(move |_| editor.record(Some(i)));
-                content.append(&record);
+                button.connect_clicked(move |_| editor.record(Some(i)));
+                content.append(&button);
             }
             // Several lines, for text like a signature. Each line break is typed as Enter. Under it,
             // what fills in variables like what's copied or the result of the command before it.
@@ -272,8 +398,7 @@ impl StepsEditor {
                         let buffer = view.buffer();
                         let (start, end) = buffer.bounds();
                         let text = buffer.text(&start, &end, false).to_string();
-                        editor.steps.borrow_mut()[i] = KeyStep::Type(TypedText::new(text, check.is_active()));
-                        editor.changed();
+                        editor.update(i, KeyStep::Type(TypedText::new(text, check.is_active())));
                     })
                 };
                 let saving = Rc::clone(&save);
@@ -293,16 +418,15 @@ impl StepsEditor {
                     });
                 }
             }
+            // Written in a window of its own, and shown here on one line.
             KeyStep::Run(command) => {
-                let preview = crate::ui::command_editor::command_preview();
-                crate::ui::command_editor::show_command(&preview, command);
-                content.append(&preview);
-                let edit = crate::ui::command_editor::edit_command_button();
+                let button = value_button(None, &command_summary(command), "Edit Command");
+                button.add_css_class("monospace");
                 let editor = Rc::clone(self);
-                edit.connect_clicked(move |_| editor.edit_command(Some(i)));
-                content.append(&edit);
+                button.connect_clicked(move |_| editor.edit_command(Some(i)));
+                content.append(&button);
             }
-            // The selected files or text, as two buttons, for the command after it.
+            // The selected files or text, as two buttons, for the step after it.
             KeyStep::Copy(kind) => {
                 let choices = gtk::Box::new(gtk::Orientation::Horizontal, 0);
                 choices.add_css_class("linked");
@@ -315,25 +439,28 @@ impl StepsEditor {
                     let editor = Rc::clone(self);
                     button.connect_toggled(move |button| {
                         if button.is_active() {
-                            editor.steps.borrow_mut()[i] = KeyStep::Copy(chosen);
-                            editor.changed();
+                            editor.update(i, KeyStep::Copy(chosen));
                         }
                     });
                     choices.append(button);
                 }
                 content.append(&choices);
             }
+            KeyStep::Paste => {
+                let label = gtk::Label::new(Some("what was copied"));
+                label.add_css_class("dim-label");
+                content.append(&label);
+            }
             KeyStep::Wait(millis) => {
-                let spin =
-                    gtk::SpinButton::with_range(0.0, f64::from(MAX_WAIT_MILLIS), WAIT_STEP_MILLIS);
-                spin.set_value(f64::from(*millis));
+                let spin = gtk::SpinButton::with_range(0.0, f64::from(MAX_WAIT_MILLIS) / 1000.0, WAIT_STEP_SECONDS);
+                spin.set_digits(2);
+                spin.set_value(f64::from(*millis) / 1000.0);
                 let editor = Rc::clone(self);
                 spin.connect_value_changed(move |spin| {
-                    editor.steps.borrow_mut()[i] = KeyStep::Wait(spin.value_as_int() as u32);
-                    editor.changed();
+                    editor.update(i, KeyStep::Wait((spin.value() * 1000.0).round() as u32));
                 });
                 content.append(&spin);
-                content.append(&gtk::Label::new(Some("ms")));
+                content.append(&gtk::Label::new(Some("s")));
             }
             // Made on macOS, where it runs. Here it's shown, to be kept or removed.
             KeyStep::AppleScript(script) => {
@@ -344,58 +471,37 @@ impl StepsEditor {
                 label.add_css_class("dim-label");
                 content.append(&label);
             }
-            // The same, until Linux runs these too.
-            KeyStep::Action(_) | KeyStep::Paste => {
-                let does = gestos::key_steps::describe_steps(std::slice::from_ref(step));
-                let label = gtk::Label::new(Some(&format!("{does} (only on macOS)")));
-                label.set_xalign(0.0);
-                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                label.add_css_class("dim-label");
-                content.append(&label);
+            KeyStep::Action(action) => {
+                let (icon, name) = match self.state.upgrade() {
+                    Some(state_rc) => crate::ui::action_wheels::shown_action(&state_rc.borrow(), action),
+                    None => (OPEN_ICON.to_string(), action.clone()),
+                };
+                let button = value_button(Some(gtk::Image::from_icon_name(&icon)), &name, "Choose Another Action");
+                let editor = Rc::clone(self);
+                button.connect_clicked(move |_| editor.choose_action(Some(i)));
+                content.append(&button);
             }
             KeyStep::Show(seconds) => {
                 let spin = gtk::SpinButton::with_range(1.0, f64::from(MAX_SHOW_SECONDS), 1.0);
                 spin.set_value(f64::from(*seconds));
                 let editor = Rc::clone(self);
-                spin.connect_value_changed(move |spin| {
-                    editor.steps.borrow_mut()[i] = KeyStep::Show(spin.value_as_int() as u32);
-                    editor.changed();
-                });
+                spin.connect_value_changed(move |spin| editor.update(i, KeyStep::Show(spin.value_as_int() as u32)));
                 content.append(&spin);
                 content.append(&gtk::Label::new(Some("s")));
             }
         }
-        row.append(&content);
+    }
 
-        for (icon, tooltip, enabled, target) in [
-            ("go-up-symbolic", "Move up", i > 0, i.wrapping_sub(1)),
-            ("go-down-symbolic", "Move down", i + 1 < count, i + 1),
-        ] {
-            let button = gtk::Button::from_icon_name(icon);
-            button.set_tooltip_text(Some(tooltip));
-            button.add_css_class("flat");
-            button.set_sensitive(enabled);
-            let editor = Rc::clone(self);
-            button.connect_clicked(move |_| {
-                editor.steps.borrow_mut().swap(i, target);
-                editor.changed();
-                editor.rebuild();
-            });
-            row.append(&button);
-        }
-
-        let remove = gtk::Button::from_icon_name("user-trash-symbolic");
-        remove.set_tooltip_text(Some("Remove"));
-        remove.add_css_class("flat");
+    fn pick_app(self: &Rc<Self>, i: Option<usize>) {
         let editor = Rc::clone(self);
-        remove.connect_clicked(move |_| {
-            editor.steps.borrow_mut().remove(i);
-            editor.changed();
-            editor.rebuild();
-        });
-        row.append(&remove);
+        crate::ui::app_picker::open_app_picker(&self.parent, &[], false, move |app| editor.set(i, KeyStep::Open(app)));
+    }
 
-        row
+    /// Asks for one of Gestos's actions. One that's a shortcut or a command is that step itself.
+    fn choose_action(self: &Rc<Self>, i: Option<usize>) {
+        let Some(state_rc) = self.state.upgrade() else { return };
+        let editor = Rc::clone(self);
+        crate::ui::action_wheels::choose_step(&state_rc, &self.parent, move |step| editor.set(i, step));
     }
 
     /// Opens the window to write a step's command in, or a new one's, which is only added once it's
@@ -406,18 +512,7 @@ impl StepsEditor {
             _ => ShellCommand::default(),
         };
         let editor = Rc::clone(self);
-        let on_set: Rc<dyn Fn(ShellCommand)> = Rc::new(move |command| {
-            {
-                let mut steps = editor.steps.borrow_mut();
-                match i {
-                    None => steps.push(KeyStep::Run(command)),
-                    Some(i) if i < steps.len() => steps[i] = KeyStep::Run(command),
-                    Some(_) => {}
-                }
-            }
-            editor.changed();
-            editor.rebuild();
-        });
+        let on_set: Rc<dyn Fn(ShellCommand)> = Rc::new(move |command| editor.set(i, KeyStep::Run(command)));
         crate::ui::command_editor::open_command_editor(&self.parent, &command, on_set);
     }
 
@@ -433,27 +528,44 @@ impl StepsEditor {
         let recorded = entry.clone();
         let done: Rc<dyn Fn()> = Rc::new(move || {
             let keys = recorded.text().trim().to_string();
-            {
-                let mut steps = editor.steps.borrow_mut();
-                match (i, keys.is_empty()) {
-                    (None, true) => return,
-                    (None, false) => steps.push(KeyStep::Press(keys)),
-                    (Some(i), true) if i < steps.len() => {
-                        steps.remove(i);
-                    }
-                    (Some(i), false) if i < steps.len() => steps[i] = KeyStep::Press(keys),
-                    _ => {}
-                }
+            match (i, keys.is_empty()) {
+                (None, true) => {}
+                (Some(i), true) => editor.remove(i),
+                (i, false) => editor.set(i, KeyStep::Press(keys)),
             }
-            editor.changed();
-            editor.rebuild();
         });
         open_shortcut_recorder(&self.parent, "this step", &entry, None, done);
     }
 }
 
+/// A button that shows a step's value, and changes it.
+fn value_button(icon: Option<gtk::Image>, text: &str, tooltip: &str) -> gtk::Button {
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    if let Some(icon) = icon {
+        content.append(&icon);
+    }
+    let label = gtk::Label::new(Some(text));
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    content.append(&label);
+    let button = gtk::Button::new();
+    button.set_child(Some(&content));
+    button.set_tooltip_text(Some(tooltip));
+    button
+}
+
+/// A command as it's shown on one line: itself, or for a longer script, which its first line says
+/// little about, how many lines it has.
+pub fn command_summary(script: &str) -> String {
+    let lines: Vec<&str> = script.lines().filter(|line| !line.trim().is_empty()).collect();
+    match lines.as_slice() {
+        [] => String::new(),
+        [line] => line.trim().to_string(),
+        lines => format!("a script of {} lines", lines.len()),
+    }
+}
+
 /// Keys as keycaps, like `Ctrl` `+` `L`, or a dimmed "None" before any are recorded.
-fn keycaps(keys: &str) -> gtk::Box {
+pub fn keycaps(keys: &str) -> gtk::Box {
     let caps = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     caps.set_valign(gtk::Align::Center);
     let parts: Vec<&str> = keys.split('+').filter(|part| !part.trim().is_empty()).collect();
@@ -468,9 +580,23 @@ fn keycaps(keys: &str) -> gtk::Box {
             plus.set_opacity(0.6);
             caps.append(&plus);
         }
+        // As shortcuts' names write it.
+        let part = if *part == "Control" { "Ctrl" } else { part };
         let cap = gtk::Label::new(Some(part));
         cap.add_css_class("keycap");
         caps.append(&cap);
     }
     caps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::command_summary;
+
+    #[test]
+    fn a_long_command_is_summed_up() {
+        assert_eq!(command_summary("firefox\n"), "firefox");
+        assert_eq!(command_summary("echo a\n\necho b"), "a script of 2 lines");
+        assert_eq!(command_summary(" "), "");
+    }
 }

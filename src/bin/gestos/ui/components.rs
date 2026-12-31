@@ -440,7 +440,9 @@ fn add_gesture_menu(row: &gtk::ListBoxRow, id: &str, state_rc: &Rc<RefCell<AppSt
             let Some(state_rc) = state_delete.upgrade() else { return };
             let id = id.clone();
             // Once the menu has closed, as deleting makes the list again, with this row.
-            glib::idle_add_local_once(move || crate::ui::editor::delete_gesture(&state_rc, &id));
+            glib::idle_add_local_once(move || {
+                crate::ui::editor::delete_gesture(&state_rc, &id);
+            });
         });
     }
     actions.add_action(&delete);
@@ -493,7 +495,7 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, s
 
     // The room above and below is the text's, as in the rows that open pages, so the rows are as
     // tall, and the drawing can take some of it.
-    let main_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    let main_hbox = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     main_hbox.set_margin_start(16);
     main_hbox.set_margin_end(16);
 
@@ -503,7 +505,7 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, s
     // keys or steps, as the standard shortcut they are, or as "Custom Keyboard Action" from before.
     let is_keyboard_action = matches!(
         gesture.actions.first(),
-        Some(ActionType::Keyboard(_)) | Some(ActionType::Keypress(_))
+        Some(ActionType::Keyboard(_)) | Some(ActionType::Keypress(_)) | Some(ActionType::Execute(_))
     );
     let standard_name = match gesture.actions.first() {
         Some(ActionType::Keypress(keys)) => standard_shortcut_name(keys),
@@ -511,6 +513,8 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, s
     };
     let named = is_keyboard_action
         && standard_name.as_deref() != Some(gesture.name.as_str())
+        && !gesture.name.is_empty()
+        && !gesture.name.starts_with("Run Command")
         && !gesture.name.starts_with("Advanced Action")
         && !gesture.name.starts_with("Custom Action")
         && !gesture.name.starts_with("Keyboard Shortcut")
@@ -603,8 +607,18 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, s
         }
         row_hbox
     } else {
+        let app_title = only_app.zip(gesture.actions.first()).and_then(|(app, action)| match action {
+            ActionType::Keypress(keys) => gestos::app_shortcuts::title_for(app, keys),
+            _ => None,
+        });
         let action_desc = if named {
-            gesture.name.clone()
+            match gesture.actions.first() {
+                // The name the user gave a shortcut doesn't say its keys, so they follow it.
+                Some(ActionType::Keypress(keys)) if app_title.as_deref() != Some(gesture.name.as_str()) => {
+                    crate::actions::labelled_shortcut_name(&gesture.name, keys)
+                }
+                _ => gesture.name.clone(),
+            }
         } else if let Some(ActionType::Gnome(_) | ActionType::Kde(_, _)) =
             gesture.actions.first()
         {
@@ -659,92 +673,20 @@ pub fn create_gesture_row(gesture: &Gesture, state_rc: &Rc<RefCell<AppState>>, s
     // 3. What triggers it, as an action's shortcut would show.
     append_trigger(&main_hbox, gesture);
 
-    // 4. A pencil that edits the gesture, as the row itself does. A row whose action has settings
-    // of its own ends with a second button, set apart by a line, that opens them. The others keep
-    // that room empty, so the pencils line up.
-    let end = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let pencil = gtk::Button::from_icon_name("document-edit-symbolic");
-    pencil.add_css_class("flat");
-    pencil.set_valign(gtk::Align::Center);
-    pencil.set_tooltip_text(Some("Edit Gesture"));
-    pencil.update_property(&[gtk::accessible::Property::Label("Edit Gesture")]);
-    let row_weak = row.downgrade();
-    pencil.connect_clicked(move |_| {
-        if let Some(row) = row_weak.upgrade() {
-            row.activate();
-        }
-    });
-    end.append(&pencil);
-    let id = gesture.id.clone();
-    let settings = match gesture.actions.first() {
-        Some(ActionType::OpenActionWheel(wheel)) => Some(wheel_settings(state_rc, wheel)),
-        _ if crate::ui::editor::is_own_shortcut(gesture) => {
-            Some(settings_end(state_rc, "Change Shortcut", move |state_rc| {
-                crate::ui::editor::change_shortcut(state_rc, &id);
-            }))
-        }
-        _ => None,
-    };
-    match settings {
-        Some(settings) => end.append(&settings),
-        None => {
-            // As wide as the line and the button, unseen.
-            let room = settings_end(state_rc, "", |_| {});
-            room.set_opacity(0.0);
-            room.set_can_target(false);
-            room.set_can_focus(false);
-            if let Some(button) = room.last_child() {
-                button.set_focusable(false);
-            }
-            room.update_state(&[gtk::accessible::State::Hidden(true)]);
-            end.append(&room);
-        }
-    }
-    main_hbox.append(&end);
+    // 4. An arrow, as the row opens its details.
+    main_hbox.append(&chevron());
     row.set_child(Some(&main_hbox));
 
     add_gesture_menu(&row, &gesture.id, state_rc);
     row
 }
 
-/// The end of a row whose action has settings of its own: a line, then a button that opens them.
-fn settings_end(
-    state_rc: &Rc<RefCell<AppState>>,
-    label: &str,
-    edit: impl Fn(&Rc<RefCell<AppState>>) + 'static,
-) -> gtk::Box {
-    let button = gtk::Button::from_icon_name("preferences-system-symbolic");
-    button.add_css_class("flat");
-    button.set_valign(gtk::Align::Center);
-    if !label.is_empty() {
-        button.set_tooltip_text(Some(label));
-        button.update_property(&[gtk::accessible::Property::Label(label)]);
-    }
-    let state_weak = Rc::downgrade(state_rc);
-    button.connect_clicked(move |_| {
-        if let Some(state_rc) = state_weak.upgrade() {
-            edit(&state_rc);
-        }
-    });
-    let divider = gtk::Separator::new(gtk::Orientation::Vertical);
-    divider.set_margin_top(8);
-    divider.set_margin_bottom(8);
-    let end = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    end.append(&divider);
-    end.append(&button);
-    end
-}
-
-fn wheel_settings(state_rc: &Rc<RefCell<AppState>>, wheel: &str) -> gtk::Box {
-    let wheel = wheel.to_string();
-    settings_end(state_rc, "Edit Wheel", move |state_rc| {
-        crate::ui::action_wheels::open_wheel(state_rc, &wheel, false);
-    })
-}
-
-/// The button that changes an action wheel, at the end of its row, after a line.
-pub fn append_wheel_button(row_box: &gtk::Box, state_rc: &Rc<RefCell<AppState>>, wheel: &str) {
-    row_box.append(&wheel_settings(state_rc, wheel));
+/// The arrow at the end of a row that opens something.
+pub fn chevron() -> gtk::Image {
+    let chevron = gtk::Image::from_icon_name("go-next-symbolic");
+    chevron.add_css_class("dim-label");
+    chevron.set_valign(gtk::Align::Center);
+    chevron
 }
 
 /// Ends an action's row with the gesture that triggers it, where a shortcut's keys would be: the

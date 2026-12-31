@@ -201,6 +201,8 @@ pub enum Suggestion {
     Category(Category, usize),
     /// An app's page, of what's done inside it, by its desktop file ID.
     App(String),
+    /// An action the user made that has no gesture.
+    Own(gestos::config::OwnAction),
 }
 
 /// How the actions found are offered: in their categories while nothing is searched for or picked
@@ -532,6 +534,7 @@ mod tests {
                 Suggestion::Action(option) => option.name.clone(),
                 Suggestion::Category(category, count) => format!("{} {count}", category.name()),
                 Suggestion::App(app) => app.clone(),
+                Suggestion::Own(own) => own.name.clone(),
             })
             .collect()
     }

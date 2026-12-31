@@ -7,9 +7,21 @@ apps: [com.apple.finder]
 steps:
   - copy: files
   - run: |
-      now=$(date '+%F %H-%M-%S')
+      today=$(date '+%F')
       for file in "$@"; do
-          cp -Rp "$file" "$(dirname "$file")/$now $(basename "$file")" || exit
+          folder=$(dirname "$file")
+          name=$(basename "$file")
+          # The date goes before the extension, which a folder doesn't have.
+          case $name in
+              ?*.tar.*) extension=".tar.${name##*.}" ;;
+              ?*.*) extension=".${name##*.}" ;;
+              *) extension="" ;;
+          esac
+          [ -d "$file" ] && extension=""
+          copy="$folder/${name%"$extension"} $today"
+          # A second copy the same day has the time too.
+          [ -e "$copy$extension" ] && copy="$copy $(date '+%H-%M-%S')"
+          cp -Rp "$file" "$copy$extension" || exit
       done
       echo "Copies made: $#"
   - show: 3

@@ -1501,6 +1501,23 @@ impl WaylandContext {
         Some(filled)
     }
 
+    /// Waits for what a copy just made copies, to paste it, and says so if there's nothing. After a
+    /// shortcut, which can copy what isn't text or files, such as an image, it only waits.
+    pub fn wait_for_copy(&self, after_copy: crate::key_steps::CopyWait) -> bool {
+        use crate::key_steps::CopyWait;
+        if after_copy == CopyWait::Nothing {
+            return true;
+        }
+        match self.copied_for_command(after_copy) {
+            Ok(_) => true,
+            Err(_) if after_copy == CopyWait::Anything => true,
+            Err(why) => {
+                action_failed(why);
+                false
+            }
+        }
+    }
+
     /// What's copied, for a command that uses it, or why it can't be had. Right after a copy, it's
     /// what that copy put there, once it's there: what was copied before was cleared. A copy of
     /// the selected files only counts once there are files.

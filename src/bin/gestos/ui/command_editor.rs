@@ -213,37 +213,3 @@ fn highlight_shell(buffer: &gtk::TextBuffer, window: &gtk::Window) {
     paint(buffer);
     buffer.connect_changed(paint);
 }
-
-/// A command as a row shows it: on one line, cut short at the end, or a dimmed "None" before
-/// there's one.
-pub fn command_preview() -> gtk::Label {
-    let label = gtk::Label::new(None);
-    label.add_css_class("monospace");
-    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    label.set_xalign(0.0);
-    label.set_hexpand(true);
-    label
-}
-
-pub fn show_command(label: &gtk::Label, command: &str) {
-    let command = command.trim();
-    if command.is_empty() {
-        label.set_text("None");
-        label.add_css_class("dim-label");
-    } else {
-        // Only its first line, if it has more, as the rest is cut off.
-        label.set_text(command.lines().next().unwrap_or_default());
-        label.remove_css_class("dim-label");
-    }
-    label.set_tooltip_text((!command.is_empty()).then_some(command));
-}
-
-/// The button on a command's row that opens the window to edit it.
-pub fn edit_command_button() -> gtk::Button {
-    let button = gtk::Button::from_icon_name("document-edit-symbolic");
-    button.set_tooltip_text(Some("Edit Command"));
-    button.update_property(&[gtk::accessible::Property::Label("Edit Command")]);
-    button.add_css_class("flat");
-    button.set_valign(gtk::Align::Center);
-    button
-}

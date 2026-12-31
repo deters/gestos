@@ -11,25 +11,26 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - New action "Open Action Wheel": a gesture opens a wheel of up to eight actions around the pointer. Move the pointer toward an action and click the gesture button to run it.
-- New page "Open Action Wheel", with seven wheels that come with Gestos, such as "Window Wheel" and "Media Wheel". "New Wheel" makes a wheel of your own, and the button with sliders, or on macOS the details of the wheel, changes a wheel. A slot that you change keeps your action when a new version of Gestos changes that wheel.
+- New page "Open Action Wheel", with seven wheels that come with Gestos, such as "Window Wheel" and "Media Wheel". "New Wheel" makes a wheel of your own, and "Edit Wheel" in the details of a wheel changes it. A slot that you change keeps your action when a new version of Gestos changes that wheel.
 - New section "Action Wheels" in Settings. With "Selection Mode" set to "Swipe", an action runs when the pointer moves past the edge of the wheel. The edge has a different color where an action opens another wheel. "Swipe Timeout" sets how long the wheel then stays open. On macOS, the time starts again each time the pointer moves.
-- A custom keyboard shortcut now has a button with sliders that changes its keys. The gesture does not change. (Linux)
-- Clicking an action now opens its details, with its gesture and what you can change, such as its name if you made it, the keys of a custom keyboard shortcut or the slots of an action wheel. Click the gesture to draw it again. Each change is saved immediately. "Clear Gesture" deletes only the gesture, and you can undo it. (macOS)
-- Each action's row now ends with a pencil that sets or edits its gesture, as clicking the row does. A row that makes something new, such as "New Wheel", ends with a plus instead. Where the action has settings of its own, such as an action wheel, the button with sliders beside the row opens them. (Linux)
-- In the details of an action that runs a script, such as "Translate", "Customize Steps" changes its steps for every gesture that uses it. "Restore Default" brings back the steps that Gestos has. (macOS)
+- Clicking an action now opens its details, with its gesture and what you can change, such as its name if you made it, the keys of a custom keyboard shortcut or the slots of an action wheel. Click the gesture to draw it again. Each change is saved immediately. "Clear Gesture" deletes only the gesture, and you can undo it.
+- Each action's row now ends with an arrow, as clicking it opens the details of the action. A row that makes something new, such as "New Wheel", ends with a plus instead. (Linux)
+- In the details of an action that runs a script, such as "Translate", "Customize Steps" changes its steps for every gesture that uses it. "Restore Default" brings back the steps that Gestos has.
 - Experimental: hold a key and move the mouse to change the volume or the screen brightness. The pointer does not move while you hold the key. To turn it on, add "key_slider: volume" or "key_slider: brightness" to gestos.yaml. The key is Caps Lock on Linux and Fn on macOS. To use other keys, add "key_slider_key", such as "key_slider_key: ctrl+alt".
 - Experimental actions "Wheel Adjusts Volume" and "Wheel Adjusts Brightness": after the gesture, the mouse wheel changes the level and does not scroll. The wheel scrolls again 2.5 seconds after you last turn it, or when you click. The click does not reach the app.
+- New step "Paste What Was Copied" in "Advanced Action". It waits until a copy in a step before it is ready.
+- New step "Do a Gestos Action" in "Advanced Action", for actions such as "Lock Screen" or "Left Half".
 
 ### Changed
 
+- The steps of "Advanced Action" are now a numbered list, with one button, "Add Step…", for every kind of step. Click a value to change it, and drag a step to move it.
+- "Draw Gesture" now darkens the whole screen instead of opening another window. It shows one instruction at a time, and shows a key only while you hold it or if the gesture uses it. "Set" appears after you draw. (macOS)
 - The scripts of the actions in "Advanced" are now much shorter, so they are easier to read and to change. Some of their messages are different, such as "Words: 3".
-- "Make a Dated Copy" now puts the date and time at the start of the name, such as "2026-12-31 14-30-05 Report.txt".
 - "Make Images Half the Size" now puts "Small" at the start of the name, such as "Small Photo.png". (Linux)
 - "Compress PDFs" now says how many PDFs it made smaller. It no longer shows their sizes. (Linux)
-- "Run Command in Shell" can now have a name. (macOS)
-- In the window that sets a gesture, "Delete Gesture" is now "Clear", with the icon that GNOME uses to clear a shortcut. It still deletes the gesture, which you can undo. (Linux)
-- "Custom Keyboard Shortcut", "Run Command in Shell" and "Advanced Action" no longer ask for a drawing. They add the new action to the list, and you can set its gesture there. (macOS)
-- The row of a custom keyboard shortcut that has a name now also shows its keys, such as "New Note (⇧⌘P)". (macOS)
+- "Run Command in Shell" can now have a name.
+- "Custom Keyboard Shortcut", "Run Command in Shell" and "Advanced Action" no longer ask for a drawing. They add the new action to the list, and you can set its gesture there.
+- The row of a custom keyboard shortcut that has a name now also shows its keys, such as "New Note (Ctrl+Shift+P)", or "New Note (⇧⌘P)" on a Mac.
 - "Set Shortcut" now says when another gesture or a standard shortcut already uses the keys. You can still use them.
 - A new installation now starts with no gestures. Before, Gestos made nine gestures the first time it started on a Mac. On Linux, Gestos could copy gestures from a file that an older version left in a system folder. Gestures that you already have do not change.
 
@@ -133,10 +134,6 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Apps" is now called "Open App". Actions inside an app are now in "Actions inside Apps".
 - A new gesture is now saved as soon as you draw it. Only "Run Command in Shell" and "Advanced Action" open the editor.
 - "Draw Gesture" now shows the drawing, and says when it is very similar to another gesture.
-- The steps of "Advanced Action" are now a numbered list, with one button, "Add Step…", for every kind of step. Click a value to change it, and drag a step to move it. (macOS)
-- New step "Paste What Was Copied" in "Advanced Action". It waits until a copy in a step before it is ready. (macOS)
-- New step "Do a Gestos Action" in "Advanced Action", for actions such as "Lock Screen" or "Left Half". (macOS)
-- "Draw Gesture" now darkens the whole screen instead of opening another window. It shows one instruction at a time, and shows a key only while you hold it or if the gesture uses it. "Set" appears after you draw. (macOS)
 - "Mouse Gestures" now has "Off". It replaces the buttons "Start" and "Stop", and the option "Start When I Log In".
 - "Show Gesture Path" is now "Gesture Path", with "Off", "Line", "Fire" and "Magic Powder". (GNOME)
 - "Debugging Information" now copies the report, to paste in an issue.

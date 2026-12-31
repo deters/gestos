@@ -4,7 +4,7 @@ use crate::ui::components::get_action_human_readable;
 use gtk4 as gtk;
 use std::rc::Rc;
 use std::cell::RefCell;
-use gestos::config::{Configuration, Gesture};
+use gestos::config::{Configuration, Gesture, OwnAction};
 use crate::state::AppState;
 use crate::actions::{
     app_action_options, fetch_gnome_action_options, fetch_kde_action_options,
@@ -15,8 +15,9 @@ use crate::suggestions::{
     Category, Suggestion,
 };
 use crate::ui::components::get_action_category_icon;
-use crate::ui::editor::{open_gesture, open_gesture_editor_for_action};
-use crate::ui::components::create_gesture_row;
+use crate::own_actions;
+use crate::ui::action_details::{open_action, open_app_shortcut, open_gesture, open_own};
+use crate::ui::components::{chevron, create_gesture_row};
 use crate::ui::gesture_status::GestureStatus;
 
 /// The gestures shown: in a category, those in it, and otherwise those that match the search.
@@ -364,6 +365,12 @@ fn refresh_app_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&str>)
         rows.0.push(Entry::ActionIn(option, only_here.clone()));
     }
     gesture_rows(&mut rows, &inside);
+    for own in own_actions::without_gesture(&state.config.own_actions, &state.config.gestures) {
+        if own.apps.iter().any(|its| its == app) {
+            rows.1.push(own_row(own));
+            rows.0.push(Entry::Own(own.clone()));
+        }
+    }
     if !rows.0.is_empty() {
         page.content.append(&entry_list(state_rc, rows.0, rows.1));
     }
@@ -396,7 +403,7 @@ fn app_row_named(state: &AppState, app: &str, title: &str) -> gtk::ListBoxRow {
     count_label.add_css_class("dim-label");
     count_label.set_visible(paused || count > 0);
     row_box.append(&count_label);
-    row_box.append(&gtk::Image::from_icon_name("go-next-symbolic"));
+    row_box.append(&chevron());
     row.set_child(Some(&row_box));
     row
 }
@@ -452,8 +459,7 @@ pub fn set_gestures_paused(state_rc: &Rc<RefCell<AppState>>, app: &str, paused: 
     refresh_gesture_list(state_rc, None);
 }
 
-/// One of an app's shortcuts: its name, and its keys as shortcuts' names write them. Without an
-/// arrow, as it opens the editor, not another page.
+/// One of an app's shortcuts: its name, and its keys as shortcuts' names write them.
 fn app_shortcut_row(shortcut: &gestos::app_shortcuts::AppShortcut) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -461,7 +467,7 @@ fn app_shortcut_row(shortcut: &gestos::app_shortcuts::AppShortcut) -> gtk::ListB
     row_box.set_margin_end(16);
     row_box.set_margin_top(12);
     row_box.set_margin_bottom(12);
-    let title = gtk::Label::new(Some(&opens_editor(&shortcut.title)));
+    let title = gtk::Label::new(Some(&shortcut.title));
     title.set_xalign(0.0);
     title.set_hexpand(true);
     title.set_wrap(true);
@@ -469,6 +475,7 @@ fn app_shortcut_row(shortcut: &gestos::app_shortcuts::AppShortcut) -> gtk::ListB
     let keys = gtk::Label::new(Some(&shortcut.keys.replace("Control", "Ctrl")));
     keys.add_css_class("dim-label");
     row_box.append(&keys);
+    row_box.append(&chevron());
     row.set_child(Some(&row_box));
     row
 }
@@ -798,10 +805,12 @@ pub enum Entry {
     Category(Category),
     /// Makes an action wheel.
     NewWheel,
+    /// One the user made that has no gesture.
+    Own(OwnAction),
 }
 
-/// Opens what a row is: a gesture in its editor, an action in a new gesture's, after it's drawn,
-/// or a page: an app's, or a category's.
+/// Opens what a row is: the details of an action, with its gesture if it has one, what makes a new
+/// one, or a page: an app's, or a category's.
 fn open_entry(state_rc: &Rc<RefCell<AppState>>, entry: Entry) {
     match entry {
         Entry::Gesture(id) => {
@@ -810,12 +819,13 @@ fn open_entry(state_rc: &Rc<RefCell<AppState>>, entry: Entry) {
                 open_gesture(state_rc, gesture);
             }
         }
-        Entry::Action(option) => open_gesture_editor_for_action(state_rc, option),
+        Entry::Action(option) => open_action(state_rc, option, &[]),
         Entry::AppPage(app) => open_app_page(state_rc, &app),
-        Entry::ActionIn(option, apps) => crate::ui::editor::open_gesture_editor_in_apps(state_rc, option, &apps),
-        Entry::AppShortcut(app, keys) => crate::ui::editor::open_gesture_editor_for_app_shortcut(state_rc, &app, &keys),
+        Entry::ActionIn(option, apps) => open_action(state_rc, option, &apps),
+        Entry::AppShortcut(app, keys) => open_app_shortcut(state_rc, &app, &keys),
         Entry::Category(category) => open_category(state_rc, Some(category)),
         Entry::NewWheel => crate::ui::action_wheels::new_wheel(state_rc),
+        Entry::Own(own) => open_own(state_rc, &own),
     }
 }
 
@@ -884,6 +894,14 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
             for gesture in &own {
                 add_gesture_row(state_rc, &page.apart, &mut apart_shown, gesture, select_name);
             }
+            // Those without a gesture, for every app: the others are on their apps' pages.
+            for own in own_actions::without_gesture(&state.config.own_actions, &state.config.gestures) {
+                let action = own_actions::action_of(own);
+                if own.apps.is_empty() && action.is_some_and(|action| own_actions::is_made_with(&action, option)) {
+                    page.apart.append(&own_row(own));
+                    apart_shown.push(Entry::Own(own.clone()));
+                }
+            }
         }
         // The apps' own shortcuts are on their pages, which "Actions inside Apps" leads to, after
         // the custom shortcut, as both are for shortcuts this page doesn't list.
@@ -913,7 +931,7 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
                         g.actions.first().is_some_and(|action| crate::suggestions::is_action_of(action, option))
                     });
                     if its.is_empty() {
-                        page.actions.append(&action_row(state_rc, option, &state.extension_status, ""));
+                        page.actions.append(&suggestion_row(option, &state.extension_status, ""));
                         actions_shown.push(Entry::Action(option.clone()));
                     }
                     for gesture in &its {
@@ -923,6 +941,10 @@ fn refresh_category_page(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&
                 Suggestion::Category(category, count) => {
                     page.actions.append(&category_row(*category, *count));
                     actions_shown.push(Entry::Category(*category));
+                }
+                Suggestion::Own(own) => {
+                    page.actions.append(&own_row(own));
+                    actions_shown.push(Entry::Own(own.clone()));
                 }
                 Suggestion::App(app) => {
                     page.actions.append(&app_row(&state, app));
@@ -962,7 +984,7 @@ fn category_row_named(category: Category, title: &str, count: usize) -> gtk::Lis
     count_label.add_css_class("dim-label");
     count_label.set_visible(count > 0);
     row_box.append(&count_label);
-    row_box.append(&gtk::Image::from_icon_name("go-next-symbolic"));
+    row_box.append(&chevron());
     row.set_child(Some(&row_box));
     row
 }
@@ -1045,33 +1067,14 @@ fn update_extension(state_rc: &Rc<RefCell<AppState>>) {
     }
 }
 
-/// A row's label for opening the editor, which asks for the gesture before anything is made: with an
-/// ellipsis, as GNOME's labels have for asking more first.
-fn opens_editor(label: &str) -> String {
+/// The label of a row that makes something, once it has asked for more: with an ellipsis, as
+/// GNOME's labels have for that.
+fn asks_more(label: &str) -> String {
     if label.ends_with('…') {
         label.to_string()
     } else {
         format!("{label}…")
     }
-}
-
-/// An action's row. An action wheel's ends with a button that changes the wheel.
-fn action_row(
-    state_rc: &Rc<RefCell<AppState>>,
-    option: &crate::state::EditorActionOption,
-    status: &crate::extension::ExtensionStatus,
-    query: &str,
-) -> gtk::ListBoxRow {
-    let row = suggestion_row(option, status, query);
-    if let (gestos::config::ActionType::OpenActionWheel(wheel), Some(row_box)) =
-        (&option.action_type, row.child().and_downcast::<gtk::Box>())
-    {
-        crate::ui::components::append_wheel_button(&row_box, state_rc, wheel);
-        // The button takes some of the room above and below the text, so the row is as tall as others.
-        row_box.set_margin_top(5);
-        row_box.set_margin_bottom(5);
-    }
-    row
 }
 
 fn suggestion_row(
@@ -1112,7 +1115,11 @@ fn suggestion_row(
         }
         _ => None,
     };
-    let name = gtk::Label::new(Some(&opens_editor(title.as_deref().unwrap_or(&option.name))));
+    let makes_new = own_actions::makes_own(option)
+        || matches!(&option.action_type, gestos::config::ActionType::OpenActionWheel(id) if id.is_empty());
+    let label = title.unwrap_or_else(|| option.name.clone());
+    let label = if makes_new || crate::actions::is_other_folder(option) { asks_more(&label) } else { label };
+    let name = gtk::Label::new(Some(&label));
     name.set_xalign(0.0);
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);
     text.append(&name);
@@ -1124,11 +1131,88 @@ fn suggestion_row(
         subtitle.set_wrap(true);
         text.append(&subtitle);
     }
-    // No arrow, as it opens the editor over the page, not another page.
     row_box.append(&text);
+    // One that makes something says so, and the others open their details.
+    row_box.append(&if makes_new { gtk::Image::from_icon_name("list-add-symbolic") } else { chevron() });
 
     row.set_child(Some(&row_box));
     row
+}
+
+/// The row of an action the user made that has no gesture.
+fn own_row(own: &OwnAction) -> gtk::ListBoxRow {
+    let row = gtk::ListBoxRow::new();
+    let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row_box.set_margin_start(16);
+    row_box.set_margin_end(16);
+    row_box.set_margin_top(12);
+    row_box.set_margin_bottom(12);
+    let icon = match own_actions::action_of(own) {
+        // As its gesture's row would show it: an advanced action by what it starts with.
+        Some(gestos::config::ActionType::Keyboard(steps)) if !steps.is_empty() => {
+            crate::ui::keyboard_steps::step_icon(&steps[0]).to_string()
+        }
+        Some(action) => get_action_category_icon(&action).0.to_string(),
+        None => "dialog-question-symbolic".to_string(),
+    };
+    row_box.append(&gtk::Image::from_icon_name(&icon));
+    let name = gtk::Label::new(Some(&own_actions::title(own)));
+    name.set_xalign(0.0);
+    name.set_hexpand(true);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    row_box.append(&name);
+    row_box.append(&chevron());
+    row.set_child(Some(&row_box));
+    row
+}
+
+/// Shows an action the user just made in its list, where its gesture can be set: on the page
+/// open, or, made from a search, on its category's.
+pub fn show_own_action(state_rc: &Rc<RefCell<AppState>>, own: &OwnAction) {
+    let category = {
+        let state = state_rc.borrow();
+        let action = own_actions::action_of(own);
+        let made_with = state
+            .action_options
+            .iter()
+            .find(|option| action.as_ref().is_some_and(|action| own_actions::is_made_with(action, option)));
+        (state.open_category.is_none() && state.app_page.is_none())
+            .then(|| made_with.map(crate::suggestions::category_of))
+            .flatten()
+    };
+    refresh_gesture_list(state_rc, None);
+    if let Some(category) = category {
+        open_category(state_rc, Some(category));
+    }
+    let title = own_actions::title(own);
+    let state = state_rc.borrow();
+    let page = match (&state.app_page, &state.category_page) {
+        (Some(page), _) => page.content.clone().upcast::<gtk::Widget>(),
+        (None, Some(page)) => page.apart.clone().upcast(),
+        (None, None) => return,
+    };
+    drop(state);
+    if let Some(row) = row_titled(&page, &title) {
+        row.grab_focus();
+        scroll_to(&row);
+    }
+}
+
+/// The row in a page's lists that has this title.
+fn row_titled(widget: &gtk::Widget, title: &str) -> Option<gtk::ListBoxRow> {
+    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+        return (label.text() == title)
+            .then(|| label.ancestor(gtk::ListBoxRow::static_type()).and_downcast())
+            .flatten();
+    }
+    let mut child = widget.first_child();
+    while let Some(inside) = child {
+        if let Some(row) = row_titled(&inside, title) {
+            return Some(row);
+        }
+        child = inside.next_sibling();
+    }
+    None
 }
 
 /// Scrolls the window to a row just made, so that it's seen, once it has its place: until then
@@ -1203,6 +1287,11 @@ fn refresh_suggestions(state_rc: &Rc<RefCell<AppState>>, no_gestures_shown: bool
             found.insert(opens.map_or(index, |opens| opens + 1), Suggestion::App(app));
         }
     }
+    // Those the user made come first, as they're what they'd call them.
+    let own = own_actions::without_gesture(&state.config.own_actions, &state.config.gestures)
+        .filter(|own| search_matches(&own_actions::title(own), &query))
+        .map(|own| Suggestion::Own(own.clone()));
+    found.splice(0..0, own);
     for option in &apart {
         let row = suggestion_row(option, &state.extension_status, &query);
         row.add_css_class("build-your-own");
@@ -1211,7 +1300,8 @@ fn refresh_suggestions(state_rc: &Rc<RefCell<AppState>>, no_gestures_shown: bool
     state.apart_list.set_visible(!apart.is_empty());
     for suggestion in &found {
         let row = match suggestion {
-            Suggestion::Action(option) => action_row(state_rc, option, &state.extension_status, &query),
+            Suggestion::Action(option) => suggestion_row(option, &state.extension_status, &query),
+            Suggestion::Own(own) => own_row(own),
             Suggestion::Category(category, count) => category_row(*category, *count),
             Suggestion::App(app) => {
                 let title = format!("Actions inside {}", crate::ui::app_picker::app_name(app));
@@ -1836,7 +1926,8 @@ pub fn build_ui(app: &gtk::Application) {
                 .get(row.index() as usize)
                 .cloned();
             match suggestion {
-                Some(Suggestion::Action(option)) => open_gesture_editor_for_action(&state_suggestion, option),
+                Some(Suggestion::Action(option)) => open_action(&state_suggestion, option, &[]),
+                Some(Suggestion::Own(own)) => open_own(&state_suggestion, &own),
                 Some(Suggestion::App(app)) => {
                     open_category(&state_suggestion, Some(Category::InsideApps));
                     open_app_page(&state_suggestion, &app);
@@ -1852,7 +1943,7 @@ pub fn build_ui(app: &gtk::Application) {
     state.borrow().apart_list.connect_row_activated(move |_, row| {
         let option = state_build.borrow().visible_apart.get(row.index() as usize).cloned();
         if let Some(option) = option {
-            open_gesture_editor_for_action(&state_build, option);
+            open_action(&state_build, option, &[]);
         }
     });
 
@@ -1932,6 +2023,8 @@ pub fn build_ui(app: &gtk::Application) {
          .keycap-row { padding: 0 6px; background-color: alpha(currentColor, 0.08); border: 1px solid alpha(currentColor, 0.15); border-radius: 4px; font-weight: bold; font-size: 0.85em; }\n\
          .keycap { padding: 6px 12px; background-color: alpha(currentColor, 0.08); border: 1px solid alpha(currentColor, 0.15); border-radius: 6px; font-weight: bold; font-size: 1.1em; }\n\
          .build-your-own label { font-weight: bold; }\n\
+         .gesture-missing { border: 2px dashed alpha(@accent_color, 0.5); background: alpha(@accent_bg_color, 0.06); }\n\
+         .gesture-drawn { background: alpha(currentColor, 0.04); }\n\
          togglebutton.key-held, button.key-held { box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.6); }\n\
          .dialog-content scrolledwindow > undershoot.bottom { box-shadow: inset 0 -12px 12px -12px alpha(black, 0.25); }\n\
          .dialog-content scrolledwindow > undershoot.top { box-shadow: inset 0 12px 12px -12px alpha(black, 0.25); }\n"

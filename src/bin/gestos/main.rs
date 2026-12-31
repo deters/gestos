@@ -6,6 +6,7 @@ mod command_line;
 mod daemon;
 mod debug_info;
 mod extension;
+mod own_actions;
 mod system;
 mod ui;
 

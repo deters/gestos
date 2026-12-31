@@ -145,34 +145,16 @@ impl InputClient {
         std::thread::sleep(TYPED_KEY_GAP);
     }
 
-    /// Runs a custom action's steps in order. `open_app` opens an app or brings it to the front,
-    /// which only the desktop can do, and says whether it then has focus. If it doesn't, the steps
-    /// after it would go to some other window, so they're left out. `run` runs a command and gives
-    /// what it printed, or nothing if it failed, as the steps after one that failed may count on
-    /// what it does. It's also told what a copy just made for it copies, which it then waits for.
-    /// `show` shows what the command before a show step printed, for its seconds. `fill` gives
-    /// text to type with its variables filled in, from what a copy just made for it copies and
-    /// what the command before it printed, or nothing if it can't, which stops the steps. `clear_copied`
-    /// clears what was copied before such a copy, and says whether it could. `copy_keys` are the
-    /// keys that copy in the app in use, if they're known: a copy step stops the steps where they
-    /// aren't.
-    pub fn run_steps(
-        &self,
-        steps: &[KeyStep],
-        open_app: &dyn Fn(&str) -> bool,
-        run: &dyn Fn(&crate::command_variables::ShellCommand, CopyWait) -> Option<String>,
-        show: &dyn Fn(String, u32),
-        fill: &dyn Fn(&crate::command_variables::TypedText, CopyWait, &str) -> Option<String>,
-        clear_copied: &dyn Fn() -> bool,
-        copy_keys: &dyn Fn() -> Option<String>,
-    ) {
+    /// Runs a custom action's steps in order, with `does` for those that only the desktop can do.
+    /// One that can't be done stops the steps after it, as they may count on what it does.
+    pub fn run_steps(&self, steps: &[KeyStep], does: &StepRunner) {
         let copies = crate::key_steps::copies_for_commands(steps);
         let mut just_copied = CopyWait::Nothing;
         let mut printed = None;
         for (i, step) in steps.iter().enumerate() {
             match step {
                 KeyStep::Press(keys) if copies.contains(&i) => {
-                    if !clear_copied() {
+                    if !(does.clear_copied)() {
                         return;
                     }
                     self.keypress_string(keys);
@@ -180,8 +162,8 @@ impl InputClient {
                 }
                 KeyStep::Press(keys) => self.keypress_string(keys),
                 KeyStep::Copy(kind) => {
-                    let Some(keys) = copy_keys() else { return };
-                    if !clear_copied() {
+                    let Some(keys) = (does.copy_keys)() else { return };
+                    if !(does.clear_copied)() {
                         return;
                     }
                     self.keypress_string(&keys);
@@ -189,7 +171,7 @@ impl InputClient {
                 }
                 KeyStep::Type(text) if text.variables => {
                     let after_copy = std::mem::replace(&mut just_copied, CopyWait::Nothing);
-                    let Some(filled) = fill(text, after_copy, printed.as_deref().unwrap_or_default()) else {
+                    let Some(filled) = (does.fill)(text, after_copy, printed.as_deref().unwrap_or_default()) else {
                         return;
                     };
                     self.type_text(&filled);
@@ -199,12 +181,12 @@ impl InputClient {
                     std::thread::sleep(Duration::from_millis(u64::from(*millis)));
                 }
                 KeyStep::Open(app) => {
-                    if !open_app(app) {
+                    if !(does.open_app)(app) {
                         return;
                     }
                 }
                 KeyStep::Run(command) => {
-                    printed = run(command, std::mem::replace(&mut just_copied, CopyWait::Nothing));
+                    printed = (does.run)(command, std::mem::replace(&mut just_copied, CopyWait::Nothing));
                     if printed.is_none() {
                         return;
                     }
@@ -212,7 +194,7 @@ impl InputClient {
                 // A command that printed nothing has nothing to show.
                 KeyStep::Show(seconds) => {
                     if let Some(text) = printed.clone().filter(|text| !text.is_empty()) {
-                        show(text, *seconds);
+                        (does.show)(text, *seconds);
                     }
                 }
                 // Only macOS runs AppleScript, so the steps after it, which may count on it, stop.
@@ -220,14 +202,19 @@ impl InputClient {
                     eprintln!("gestos: An AppleScript step only works on macOS.");
                     return;
                 }
-                // Neither is on Linux yet.
                 KeyStep::Paste => {
-                    eprintln!("gestos: A paste step only works on macOS.");
-                    return;
+                    let after_copy = std::mem::replace(&mut just_copied, CopyWait::Nothing);
+                    if !(does.wait_for_copy)(after_copy) {
+                        return;
+                    }
+                    let Some(keys) = (does.paste_keys)() else { return };
+                    self.keypress_string(&keys);
+                    std::thread::sleep(PASTE_TIME);
                 }
                 KeyStep::Action(action) => {
-                    eprintln!("gestos: A step that does a Gestos action, like \"{action}\", only works on macOS.");
-                    return;
+                    if !(does.do_action)(action) {
+                        return;
+                    }
                 }
             }
         }
@@ -244,6 +231,35 @@ fn us_char_key(c: char) -> Option<(u16, bool, bool)> {
         _ => return None,
     };
     Some((name_to_keycode(&name)?, c.is_ascii_uppercase(), false))
+}
+
+/// How long an app gets to read what's copied once it's told to paste, before a step after that can
+/// copy something else.
+const PASTE_TIME: Duration = Duration::from_millis(200);
+
+/// What steps need the desktop for.
+pub struct StepRunner<'a> {
+    /// Opens an app or brings it to the front, and says whether it then has focus. If it doesn't,
+    /// the steps after it would go to some other window.
+    pub open_app: &'a dyn Fn(&str) -> bool,
+    /// Runs a command and gives what it printed, or nothing if it failed. It's also told what a
+    /// copy just made for it copies, which it then waits for.
+    pub run: &'a dyn Fn(&crate::command_variables::ShellCommand, CopyWait) -> Option<String>,
+    /// Shows what the command before a show step printed, for its seconds.
+    pub show: &'a dyn Fn(String, u32),
+    /// Text to type with its variables filled in, from what a copy just made for it copies and what
+    /// the command before it printed, or nothing if it can't.
+    pub fill: &'a dyn Fn(&crate::command_variables::TypedText, CopyWait, &str) -> Option<String>,
+    /// Clears what was copied before a copy, and says whether it could.
+    pub clear_copied: &'a dyn Fn() -> bool,
+    /// The keys that copy in the app in use, if they're known.
+    pub copy_keys: &'a dyn Fn() -> Option<String>,
+    /// The keys that paste in the app in use, if they're known.
+    pub paste_keys: &'a dyn Fn() -> Option<String>,
+    /// Waits for what a copy just made copies, and says whether there's something to paste.
+    pub wait_for_copy: &'a dyn Fn(CopyWait) -> bool,
+    /// Does one of Gestos's actions, written as a gesture's is, and says whether it could.
+    pub do_action: &'a dyn Fn(&str) -> bool,
 }
 
 #[cfg(test)]
@@ -306,12 +322,17 @@ mod tests {
                 KeyStep::Type("A".into()),
                 KeyStep::Press("F1".to_string()),
             ],
-            &|_| true,
-            &|_, _| Some(String::new()),
-            &|_, _| {},
-            &|_, _, _| None,
-            &|| true,
-            &|| Some("Control+C".to_string()),
+            &StepRunner {
+                open_app: &|_| true,
+                run: &|_, _| Some(String::new()),
+                show: &|_, _| {},
+                fill: &|_, _, _| None,
+                clear_copied: &|| true,
+                copy_keys: &|| Some("Control+C".to_string()),
+                paste_keys: &|| Some("Control+V".to_string()),
+                wait_for_copy: &|_| true,
+                do_action: &|_| true,
+            },
         );
         assert!(started.elapsed() >= Duration::from_millis(30));
         let requests = received(&mut service, 6);
@@ -335,15 +356,20 @@ mod tests {
                 KeyStep::Open("org.example.Missing".to_string()),
                 KeyStep::Press("F1".to_string()),
             ],
-            &|app| {
+            &StepRunner {
+                open_app: &|app| {
                 opened.borrow_mut().push(app.to_string());
                 false
             },
-            &|_, _| Some(String::new()),
-            &|_, _| {},
-            &|_, _, _| None,
-            &|| true,
-            &|| Some("Control+C".to_string()),
+                run: &|_, _| Some(String::new()),
+                show: &|_, _| {},
+                fill: &|_, _, _| None,
+                clear_copied: &|| true,
+                copy_keys: &|| Some("Control+C".to_string()),
+                paste_keys: &|| Some("Control+V".to_string()),
+                wait_for_copy: &|_| true,
+                do_action: &|_| true,
+            },
         );
         assert_eq!(*opened.borrow(), ["org.example.Missing"]);
         client.send(&Request::QueryHeld);
@@ -363,12 +389,17 @@ mod tests {
                 KeyStep::Run("true".into()),
                 KeyStep::Show(5),
             ],
-            &|_| true,
-            &|command, _| Some(if command.text == "date" { "Today".to_string() } else { String::new() }),
-            &|text, seconds| shown.borrow_mut().push((text, seconds)),
-            &|_, _, _| None,
-            &|| true,
-            &|| Some("Control+C".to_string()),
+            &StepRunner {
+                open_app: &|_| true,
+                run: &|command, _| Some(if command.text == "date" { "Today".to_string() } else { String::new() }),
+                show: &|text, seconds| shown.borrow_mut().push((text, seconds)),
+                fill: &|_, _, _| None,
+                clear_copied: &|| true,
+                copy_keys: &|| Some("Control+C".to_string()),
+                paste_keys: &|| Some("Control+V".to_string()),
+                wait_for_copy: &|_| true,
+                do_action: &|_| true,
+            },
         );
         // Not before any command, nor after one that printed nothing.
         assert_eq!(*shown.borrow(), [("Today".to_string(), 5)]);
@@ -380,19 +411,64 @@ mod tests {
         let ran = std::cell::RefCell::new(Vec::new());
         client.run_steps(
             &[KeyStep::Run("false".into()), KeyStep::Press("F1".to_string())],
-            &|_| true,
-            &|command, _| {
+            &StepRunner {
+                open_app: &|_| true,
+                run: &|command, _| {
                 ran.borrow_mut().push(command.text.clone());
                 None
             },
-            &|_, _| {},
-            &|_, _, _| None,
-            &|| true,
-            &|| Some("Control+C".to_string()),
+                show: &|_, _| {},
+                fill: &|_, _, _| None,
+                clear_copied: &|| true,
+                copy_keys: &|| Some("Control+C".to_string()),
+                paste_keys: &|| Some("Control+V".to_string()),
+                wait_for_copy: &|_| true,
+                do_action: &|_| true,
+            },
         );
         assert_eq!(*ran.borrow(), ["false"]);
         client.send(&Request::QueryHeld);
         assert_eq!(received(&mut service, 1), [Request::QueryHeld]);
+    }
+
+    #[test]
+    fn a_paste_waits_for_the_copy_and_an_action_that_fails_stops_the_steps() {
+        let (client, mut service) = client();
+        let waited = std::cell::RefCell::new(Vec::new());
+        let done = std::cell::RefCell::new(Vec::new());
+        client.run_steps(
+            &[
+                KeyStep::Copy(crate::key_steps::CopyKind::Text),
+                KeyStep::Paste,
+                KeyStep::Paste,
+                KeyStep::Action("lock-screen".to_string()),
+                KeyStep::Action("missing".to_string()),
+                KeyStep::Press("F1".to_string()),
+            ],
+            &StepRunner {
+                open_app: &|_| true,
+                run: &|_, _| None,
+                show: &|_, _| {},
+                fill: &|_, _, _| None,
+                clear_copied: &|| true,
+                copy_keys: &|| Some("Control+C".to_string()),
+                paste_keys: &|| Some("Control+V".to_string()),
+                wait_for_copy: &|after_copy| {
+                    waited.borrow_mut().push(after_copy);
+                    true
+                },
+                do_action: &|action| {
+                    done.borrow_mut().push(action.to_string());
+                    action != "missing"
+                },
+            },
+        );
+        assert_eq!(*waited.borrow(), [CopyWait::Kind(crate::key_steps::CopyKind::Text), CopyWait::Nothing]);
+        assert_eq!(*done.borrow(), ["lock-screen", "missing"]);
+        // Three shortcuts were pressed, and F1 wasn't.
+        client.send(&Request::QueryHeld);
+        let requests = received(&mut service, 4);
+        assert_eq!(requests.iter().filter(|request| **request == Request::QueryHeld).count(), 1);
     }
 
     #[test]
@@ -406,18 +482,23 @@ mod tests {
                 KeyStep::Run(ShellCommand::new(r#"upload.sh "$@""#, true)),
                 KeyStep::Run(ShellCommand::new(r#"echo "$GESTOS_CLIPBOARD""#, true)),
             ],
-            &|_| true,
-            &|_, after_copy| {
+            &StepRunner {
+                open_app: &|_| true,
+                run: &|_, after_copy| {
                 ran.borrow_mut().push(after_copy);
                 Some(String::new())
             },
-            &|_, _| {},
-            &|_, _, _| None,
-            &|| {
+                show: &|_, _| {},
+                fill: &|_, _, _| None,
+                clear_copied: &|| {
                 cleared.set(cleared.get() + 1);
                 true
             },
-            &|| Some("Control+C".to_string()),
+                copy_keys: &|| Some("Control+C".to_string()),
+                paste_keys: &|| Some("Control+V".to_string()),
+                wait_for_copy: &|_| true,
+                do_action: &|_| true,
+            },
         );
         assert_eq!(cleared.get(), 1);
         assert_eq!(*ran.borrow(), [CopyWait::Anything, CopyWait::Nothing]);
@@ -431,15 +512,20 @@ mod tests {
         let ran = std::cell::Cell::new(false);
         client.run_steps(
             &[KeyStep::Press("Control+C".to_string()), KeyStep::Run(ShellCommand::new(r#"upload.sh "$@""#, true))],
-            &|_| true,
-            &|_, _| {
+            &StepRunner {
+                open_app: &|_| true,
+                run: &|_, _| {
                 ran.set(true);
                 Some(String::new())
             },
-            &|_, _| {},
-            &|_, _, _| None,
-            &|| false,
-            &|| Some("Control+C".to_string()),
+                show: &|_, _| {},
+                fill: &|_, _, _| None,
+                clear_copied: &|| false,
+                copy_keys: &|| Some("Control+C".to_string()),
+                paste_keys: &|| Some("Control+V".to_string()),
+                wait_for_copy: &|_| true,
+                do_action: &|_| true,
+            },
         );
         assert!(!ran.get());
         client.send(&Request::QueryHeld);
@@ -461,16 +547,21 @@ mod tests {
                 KeyStep::Type(TypedText::new("{{result}}", true)),
                 KeyStep::Press("F1".to_string()),
             ],
-            &|_| true,
-            &|_, _| Some("Today".to_string()),
-            &|_, _| {},
-            &|text, after_copy, result| {
+            &StepRunner {
+                open_app: &|_| true,
+                run: &|_, _| Some("Today".to_string()),
+                show: &|_, _| {},
+                fill: &|text, after_copy, result| {
                 filled.borrow_mut().push((text.text.clone(), after_copy, result.to_string()));
                 // The first is typed, the second stops the steps.
                 (filled.borrow().len() == 1).then(String::new)
             },
-            &|| true,
-            &|| Some("Control+C".to_string()),
+                clear_copied: &|| true,
+                copy_keys: &|| Some("Control+C".to_string()),
+                paste_keys: &|| Some("Control+V".to_string()),
+                wait_for_copy: &|_| true,
+                do_action: &|_| true,
+            },
         );
         assert_eq!(
             *filled.borrow(),

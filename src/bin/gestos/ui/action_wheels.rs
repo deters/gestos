@@ -5,6 +5,7 @@ use crate::state::{AppState, EditorActionOption};
 use crate::suggestions::{category_of, Category};
 use gestos::action_wheels::{slot_label, slot_offset, wheel_title, Wheel, DIRECTION_NAMES};
 use gestos::config::ActionType;
+use gestos::key_steps::KeyStep;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use gtk4 as gtk;
@@ -149,16 +150,22 @@ pub fn new_wheel(state_rc: &Rc<RefCell<AppState>>) {
         id = wheels.add_own(&name);
     });
     if made {
-        open_wheel(state_rc, &id, true);
+        let main = crate::ui::main_window::dialog_parent(&state_rc.borrow());
+        open_wheel(state_rc, &main, &id, true, None);
     }
 }
 
-/// Opens the window that changes a wheel. A new one goes on to its gesture's drawing once it's
-/// done, as a new keyboard shortcut does, and one left without actions or a name isn't kept.
-pub fn open_wheel(state_rc: &Rc<RefCell<AppState>>, id: &str, is_new: bool) {
+/// Opens the window that changes a wheel, over another. `closed` runs once it has closed. A new
+/// one's row sets its gesture, and one left without actions or a name isn't kept.
+pub fn open_wheel(
+    state_rc: &Rc<RefCell<AppState>>,
+    over: &gtk::Window,
+    id: &str,
+    is_new: bool,
+    closed: Option<Rc<dyn Fn()>>,
+) {
     add_style();
-    let main = crate::ui::main_window::dialog_parent(&state_rc.borrow());
-    let window = gtk::Window::builder().transient_for(&main).modal(true).resizable(false).build();
+    let window = gtk::Window::builder().transient_for(over).modal(true).resizable(false).build();
     let header = gtk::HeaderBar::new();
     header.set_show_title_buttons(false);
     let done = gtk::Button::with_mnemonic("_Done");
@@ -188,18 +195,21 @@ pub fn open_wheel(state_rc: &Rc<RefCell<AppState>>, id: &str, is_new: bool) {
     let (state_weak, id) = (Rc::downgrade(state_rc), id.to_string());
     window.connect_unmap(move |_| {
         let was_open = OPEN.with(|open| open.borrow_mut().take()).is_some();
-        if !is_new || !was_open {
+        if !was_open {
+            return;
+        }
+        if let Some(closed) = closed.clone() {
+            glib::idle_add_local_once(move || closed());
+        }
+        if !is_new {
             return;
         }
         let (state_weak, id, first_name) = (state_weak.clone(), id.clone(), first_name.clone());
-        // Once this window has gone, as the next one opens over the main window.
         glib::idle_add_local_once(move || {
             let Some(state_rc) = state_weak.upgrade() else { return };
             let wheel = state_rc.borrow().config.action_wheels.find(&id);
             let Some(wheel) = wheel else { return };
-            if wheel.slots.iter().any(Option::is_some) {
-                crate::ui::editor::open_gesture_editor_for_action(&state_rc, wheel_option(&wheel));
-            } else if Some(&wheel.name) == first_name.as_ref() {
+            if wheel.slots.iter().all(Option::is_none) && Some(&wheel.name) == first_name.as_ref() {
                 change(&state_rc, |wheels| wheels.remove_own(&id));
             }
         });
@@ -512,6 +522,78 @@ fn matches_search(option: &EditorActionOption, search: &str) -> bool {
     fold(search).split_whitespace().all(|word| name.contains(word))
 }
 
+/// How an action written in a step shows: its icon, and what it's called.
+pub fn shown_action(state: &AppState, written: &str) -> (String, String) {
+    let Some(action) = ActionType::from_string(written) else {
+        return ("dialog-question-symbolic".to_string(), written.to_string());
+    };
+    let name = match (&action, state.app_templates.iter().find(|template| action == ActionType::Template(template.id.clone()))) {
+        (_, Some(template)) => template.name.clone(),
+        _ => action_name(state, &action),
+    };
+    (action.get_icon_name().to_string(), name)
+}
+
+/// Asks for one of Gestos's actions for a step of an advanced action, over `parent`.
+pub fn choose_step(state_rc: &Rc<RefCell<AppState>>, parent: &gtk::Window, chosen: impl Fn(KeyStep) + 'static) {
+    let step_of = |action: &ActionType| gestos::key_steps::step_for_action(&action.to_string());
+    let mut options: Vec<(Category, EditorActionOption)> = state_rc
+        .borrow()
+        .action_options
+        .iter()
+        .filter(|option| fits_in_slot(option) && step_of(&option.action_type).is_some())
+        .map(|option| (category_of(option), option.clone()))
+        .collect();
+    options.sort_by_key(|(category, _)| *category);
+    let window = chooser_window("Choose an Action", parent);
+    let pick: Rc<dyn Fn(ActionType)> = {
+        let window = window.clone();
+        Rc::new(move |action| {
+            window.close();
+            if let Some(step) = step_of(&action) {
+                chosen(step);
+            }
+        })
+    };
+    let content = chooser_content();
+    let search = add_action_list(&content, options, None, None, pick);
+    window.set_child(Some(&content));
+    window.present();
+    search.grab_focus();
+}
+
+/// A window to choose an action in, which Escape closes.
+fn chooser_window(title: &str, parent: &gtk::Window) -> gtk::Window {
+    let window = gtk::Window::builder()
+        .title(title)
+        .transient_for(parent)
+        .modal(true)
+        .default_width(460)
+        .default_height(600)
+        .build();
+    window.set_titlebar(Some(&gtk::HeaderBar::new()));
+    let keys = gtk::EventControllerKey::new();
+    let closing = window.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| match closing.upgrade() {
+        Some(window) if key == gdk::Key::Escape => {
+            window.close();
+            glib::Propagation::Stop
+        }
+        _ => glib::Propagation::Proceed,
+    });
+    window.add_controller(keys);
+    window
+}
+
+fn chooser_content() -> gtk::Box {
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    content
+}
+
 /// Asks what a slot does: an action from the list, which can be searched, another wheel, or
 /// nothing. For a slot of Gestos's wheel that was changed, it says what Gestos has there and puts
 /// it back.
@@ -537,21 +619,8 @@ fn choose_action(state_rc: &Rc<RefCell<AppState>>, wheel_id: &str, slot: usize) 
     let original_name = original.as_ref().map(|action| action_name(&state, action));
     drop(state);
 
-    let window = gtk::Window::builder()
-        .title(format!("{} – {}", wheel_name, DIRECTION_NAMES[slot]))
-        .transient_for(&parent)
-        .modal(true)
-        .default_width(460)
-        .default_height(600)
-        .build();
-    let header = gtk::HeaderBar::new();
-    window.set_titlebar(Some(&header));
-
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    content.set_margin_top(12);
-    content.set_margin_bottom(12);
-    content.set_margin_start(12);
-    content.set_margin_end(12);
+    let window = chooser_window(&format!("{} – {}", wheel_name, DIRECTION_NAMES[slot]), &parent);
+    let content = chooser_content();
 
     let choose: Rc<dyn Fn(Option<ActionType>, bool)> = {
         let state_weak = Rc::downgrade(state_rc);
@@ -590,18 +659,37 @@ fn choose_action(state_rc: &Rc<RefCell<AppState>>, wheel_id: &str, slot: usize) 
         content.append(&list);
     }
 
-    let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let search = gtk::SearchEntry::new();
-    search.set_hexpand(true);
-    search.set_placeholder_text(Some("Search actions"));
-    top.append(&search);
     let empty = gtk::Button::with_mnemonic("_Empty");
     empty.set_tooltip_text(Some("Leave this slot empty"));
     {
         let choose = Rc::clone(&choose);
         empty.connect_clicked(move |_| choose(None, false));
     }
-    top.append(&empty);
+    let pick: Rc<dyn Fn(ActionType)> = Rc::new(move |action| choose(Some(action), false));
+    let search = add_action_list(&content, options, categories, Some(&empty), pick);
+    window.set_child(Some(&content));
+    window.present();
+    search.grab_focus();
+}
+
+/// Adds actions to choose from, by category, and the field that searches them, which it answers
+/// with. With `categories`, only theirs show until all are asked for. `beside` goes after the
+/// search field.
+fn add_action_list(
+    content: &gtk::Box,
+    options: Vec<(Category, EditorActionOption)>,
+    categories: Option<Vec<Category>>,
+    beside: Option<&gtk::Button>,
+    pick: Rc<dyn Fn(ActionType)>,
+) -> gtk::SearchEntry {
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let search = gtk::SearchEntry::new();
+    search.set_hexpand(true);
+    search.set_placeholder_text(Some("Search actions"));
+    top.append(&search);
+    if let Some(beside) = beside {
+        top.append(beside);
+    }
     content.append(&top);
 
     let show_all = gtk::CheckButton::with_mnemonic("Show _all actions");
@@ -621,7 +709,11 @@ fn choose_action(state_rc: &Rc<RefCell<AppState>>, wheel_id: &str, slot: usize) 
         })
         .collect();
     let rows = Rc::new(rows);
-    let no_match = gtk::Label::new(Some("No actions match. Try \"Show all actions\"."));
+    let no_match = gtk::Label::new(Some(if categories.is_some() {
+        "No actions match. Try \"Show all actions\"."
+    } else {
+        "No actions match."
+    }));
     no_match.add_css_class("dim-label");
     no_match.set_margin_top(24);
     list.set_placeholder(Some(&no_match));
@@ -673,21 +765,21 @@ fn choose_action(state_rc: &Rc<RefCell<AppState>>, wheel_id: &str, slot: usize) 
     }
     {
         let rows = Rc::clone(&rows);
-        let choose = Rc::clone(&choose);
+        let pick = Rc::clone(&pick);
         list.set_activate_on_single_click(true);
         list.connect_row_activated(move |_, row| {
             if let Some((_, option, _)) = rows.iter().find(|(_, _, r)| r == row) {
-                choose(Some(option.action_type.clone()), false);
+                pick(option.action_type.clone());
             }
         });
     }
     // Enter picks the first action that shows, as in a list of commands.
     {
         let rows = Rc::clone(&rows);
-        let choose = Rc::clone(&choose);
+        let pick = Rc::clone(&pick);
         search.connect_activate(move |_| {
             if let Some((_, option, _)) = rows.iter().find(|(_, _, row)| row.is_visible()) {
-                choose(Some(option.action_type.clone()), false);
+                pick(option.action_type.clone());
             }
         });
     }
@@ -697,22 +789,7 @@ fn choose_action(state_rc: &Rc<RefCell<AppState>>, wheel_id: &str, slot: usize) 
     scrolled.set_vexpand(true);
     scrolled.set_child(Some(&list));
     content.append(&scrolled);
-
-    let keys = gtk::EventControllerKey::new();
-    {
-        let window = window.clone();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                window.close();
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    window.add_controller(keys);
-    window.set_child(Some(&content));
-    window.present();
-    search.grab_focus();
+    search
 }
 
 #[cfg(test)]

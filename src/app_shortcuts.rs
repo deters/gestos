@@ -76,17 +76,35 @@ const OWN_COPY_KEYS: &[&str] = &["emacs", "emacsclient", "org.gnu.emacs", "gvim"
 /// Copy, Control+Shift+C in a terminal, or Control+C in other apps, as GTK's and Qt's have it.
 /// None for a window that isn't an installed app, or an app that copies some other way.
 pub fn copy_keys(app_id: Option<&str>) -> Option<String> {
+    clipboard_keys(app_id, copy_keys_of)
+}
+
+/// The keys that paste in an app, found as those that copy are.
+pub fn paste_keys(app_id: Option<&str>) -> Option<String> {
+    clipboard_keys(app_id, paste_keys_of)
+}
+
+fn clipboard_keys(app_id: Option<&str>, keys_of: fn(&str, &[AppShortcut], &str) -> Option<String>) -> Option<String> {
     let id = app_id?.trim_end_matches(".desktop");
     let info = gio::DesktopAppInfo::new(&format!("{id}.desktop"))?;
     let categories = info.categories().map(|categories| categories.to_string()).unwrap_or_default();
-    copy_keys_of(id, &shortcuts_of(id), &categories)
+    keys_of(id, &shortcuts_of(id), &categories)
 }
 
 fn copy_keys_of(id: &str, shortcuts: &[AppShortcut], categories: &str) -> Option<String> {
-    let is_copy = |title: &str| {
-        matches!(title.trim().to_lowercase().as_str(), "copy" | "copy to clipboard" | "copy selection" | "copy selected text")
-    };
-    if let Some(listed) = shortcuts.iter().find(|shortcut| is_copy(&shortcut.title)) {
+    let titles = ["copy", "copy to clipboard", "copy selection", "copy selected text"];
+    keys_titled(&titles, "C", id, shortcuts, categories)
+}
+
+fn paste_keys_of(id: &str, shortcuts: &[AppShortcut], categories: &str) -> Option<String> {
+    keys_titled(&["paste", "paste from clipboard", "paste clipboard"], "V", id, shortcuts, categories)
+}
+
+/// The keys an app lists under one of these titles, or Control and the letter, with Shift in a
+/// terminal.
+fn keys_titled(titles: &[&str], letter: &str, id: &str, shortcuts: &[AppShortcut], categories: &str) -> Option<String> {
+    let is_it = |title: &str| titles.contains(&title.trim().to_lowercase().as_str());
+    if let Some(listed) = shortcuts.iter().find(|shortcut| is_it(&shortcut.title)) {
         return Some(listed.keys.clone());
     }
     let is = |list: &[&str]| list.iter().any(|known| known.eq_ignore_ascii_case(id));
@@ -94,7 +112,7 @@ fn copy_keys_of(id: &str, shortcuts: &[AppShortcut], categories: &str) -> Option
         return None;
     }
     let terminal = categories.split(';').any(|category| category == "TerminalEmulator") || is(TERMINALS);
-    Some(if terminal { "Control+Shift+C" } else { "Control+C" }.to_string())
+    Some(if terminal { format!("Control+Shift+{letter}") } else { format!("Control+{letter}") })
 }
 
 fn read_shortcuts(app_id: &str) -> Vec<AppShortcut> {
@@ -368,6 +386,9 @@ mod tests {
         assert_eq!(copy_keys_of("kitty", &[], "").as_deref(), Some("Control+Shift+C"));
         assert_eq!(copy_keys_of("org.gnome.Nautilus", &[], "GTK;Utility;Core;FileManager;").as_deref(), Some("Control+C"));
         assert_eq!(copy_keys_of("emacs", &[], "Development;TextEditor;"), None);
+        assert_eq!(paste_keys_of("kitty", &[], "").as_deref(), Some("Control+Shift+V"));
+        assert_eq!(paste_keys_of("org.gnome.Nautilus", &listed, "").as_deref(), Some("Control+V"));
+        assert_eq!(paste_keys_of("emacs", &[], ""), None);
         assert_eq!(copy_keys(None), None);
         assert_eq!(copy_keys(Some("no.such.App")), None);
     }

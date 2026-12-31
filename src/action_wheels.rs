@@ -766,8 +766,9 @@ mod tests {
 
     #[test]
     fn slots_are_named_shortly() {
-        assert_eq!(slot_label(&ActionType::Keypress("Shift+Control+T".to_string())), "Reopen Closed Tab");
-        assert_eq!(slot_label(&ActionType::Keypress("Control+Alt+K".to_string())), "Ctrl+Alt+K");
+        assert_eq!(slot_label(&ActionType::Keypress(for_this_system("Shift+Control+T").to_string())), "Reopen Closed Tab");
+        let control = if cfg!(target_os = "macos") { "Control" } else { "Ctrl" };
+        assert_eq!(slot_label(&ActionType::Keypress("Control+Alt+K".to_string())), format!("{control}+Alt+K"));
         assert_eq!(slot_label(&ActionType::OpenActionWheel("media".to_string())), "Media");
     }
 

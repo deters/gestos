@@ -907,7 +907,7 @@ steps:
     }
 
     #[test]
-    fn a_dated_copy_has_the_date_before_its_name() {
+    fn a_dated_copy_has_the_date_before_the_extension() {
         let dir = TempDir::new("dated");
         dir.write("report.odt", "1", 0o644);
         dir.write("photos.tar.gz", "2", 0o644);
@@ -919,14 +919,14 @@ steps:
         let files = ["report.odt", "photos.tar.gz", "v1.2 notes.txt", "My.Project"].map(|name| dir.0.join(name));
         let files: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
         assert_eq!(shown("make-a-dated-copy", &files, ""), Ok("Copies made: 4".into()));
-        let names = names_in(&dir.0);
-        let copies: Vec<&String> = names.iter().filter(|name| name.starts_with(&format!("{today} "))).collect();
-        assert_eq!(copies.len(), 4, "{names:?}");
-        for name in ["report.odt", "photos.tar.gz", "v1.2 notes.txt", "My.Project"] {
-            assert!(copies.iter().any(|copy| copy.ends_with(&format!(" {name}"))), "{name}");
-        }
-        let folder = copies.iter().find(|copy| copy.ends_with("My.Project")).unwrap();
-        assert!(dir.0.join(folder).join("inside.txt").exists());
+        assert!(dir.0.join(format!("report {today}.odt")).exists());
+        assert!(dir.0.join(format!("photos {today}.tar.gz")).exists());
+        assert!(dir.0.join(format!("v1.2 notes {today}.txt")).exists());
+        assert!(dir.0.join(format!("My.Project {today}/inside.txt")).exists());
+        // A second copy the same day has the time too.
+        assert!(shown("make-a-dated-copy", &[&dir.0.join("report.odt")], "").is_ok());
+        let copies = names_in(&dir.0).into_iter().filter(|name| name.starts_with(&format!("report {today}"))).count();
+        assert_eq!(copies, 2);
     }
 
     #[test]

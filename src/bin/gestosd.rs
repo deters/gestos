@@ -457,38 +457,72 @@ fn spawn_gesture_actions(
             wait_for_modifier_release(&input);
         }
         for action in &actions {
-            if let ActionType::Click(btn) = action {
-                input.click(btn.unwrap_or(1));
-            } else if let ActionType::ToggleMiddleButtonWindows = action {
-                toggle_middle_button_windows();
-            } else if let ActionType::ToggleMiddleClickPaste = action {
-                toggle_middle_click_paste();
-            } else if let ActionType::WheelSlider(target) = action {
-                *WHEEL_SLIDER_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = *target;
-                println!("gestosd: The wheel adjusts the {} until it rests or a button is clicked.", target.key());
-                input.send(&gestos::input_protocol::Request::SetWheelSlider(true));
-            } else if let ActionType::Keyboard(steps) = action {
-                let is_gnome = wayland_ctx.is_gnome;
-                input.run_steps(
-                    steps,
-                    &|app| gestos::wayland::open_app_for_steps(app, is_gnome),
-                    &|command, after_copy| wayland_ctx.run_shell_cmd(command, &context, after_copy),
-                    &gestos::wayland::command_output,
-                    &|text, after_copy, result| wayland_ctx.typed_text(text, &context, after_copy, result),
-                    &|| wayland_ctx.clear_copied(),
-                    &|| {
-                        let keys = gestos::app_shortcuts::copy_keys(context.app.as_deref());
-                        if keys.is_none() {
-                            gestos::wayland::action_failed("Couldn't tell how to copy in this window".to_string());
-                        }
-                        keys
-                    },
-                );
-            } else {
-                wayland_ctx.execute_action(action, &context, &|keys_str| input.keypress_string(keys_str));
-            }
+            run_action(action, &context, &wayland_ctx, &input, 0);
         }
     });
+}
+
+/// How deep steps can do actions that have steps of their own, which could do the first one again.
+#[cfg(target_os = "linux")]
+const MAX_NESTED_STEPS: u32 = 5;
+
+/// Runs one action. `depth` is how many actions' steps it's inside.
+#[cfg(target_os = "linux")]
+fn run_action(action: &ActionType, context: &CommandContext, wayland_ctx: &WaylandContext, input: &InputClient, depth: u32) {
+    if let ActionType::Click(btn) = action {
+        input.click(btn.unwrap_or(1));
+    } else if let ActionType::ToggleMiddleButtonWindows = action {
+        toggle_middle_button_windows();
+    } else if let ActionType::ToggleMiddleClickPaste = action {
+        toggle_middle_click_paste();
+    } else if let ActionType::WheelSlider(target) = action {
+        *WHEEL_SLIDER_TARGET.lock().unwrap_or_else(|e| e.into_inner()) = *target;
+        println!("gestosd: The wheel adjusts the {} until it rests or a button is clicked.", target.key());
+        input.send(&gestos::input_protocol::Request::SetWheelSlider(true));
+    } else if let ActionType::Keyboard(steps) = action {
+        if depth >= MAX_NESTED_STEPS {
+            gestos::wayland::action_failed("The steps of this action do the action itself".to_string());
+            return;
+        }
+        // An app the steps opened is the one in use after that, whose keys can be others.
+        let opened = std::cell::RefCell::new(None);
+        let known = |keys: Option<String>, what: &str| {
+            if keys.is_none() {
+                gestos::wayland::action_failed(format!("Couldn't tell how to {what} in this window"));
+            }
+            keys
+        };
+        let app = || opened.borrow().clone().or_else(|| context.app.clone());
+        input.run_steps(
+            steps,
+            &gestos::input_client::StepRunner {
+                open_app: &|app| {
+                    let has_focus = gestos::wayland::open_app_for_steps(app, wayland_ctx.is_gnome);
+                    *opened.borrow_mut() = has_focus.then(|| app.to_string());
+                    has_focus
+                },
+                run: &|command, after_copy| wayland_ctx.run_shell_cmd(command, context, after_copy),
+                show: &gestos::wayland::command_output,
+                fill: &|text, after_copy, result| wayland_ctx.typed_text(text, context, after_copy, result),
+                clear_copied: &|| wayland_ctx.clear_copied(),
+                copy_keys: &|| known(gestos::app_shortcuts::copy_keys(app().as_deref()), "copy"),
+                paste_keys: &|| known(gestos::app_shortcuts::paste_keys(app().as_deref()), "paste"),
+                wait_for_copy: &|after_copy| wayland_ctx.wait_for_copy(after_copy),
+                do_action: &|written| match ActionType::from_string(written) {
+                    // It says so itself if it can't be done.
+                    Some(action) => template_steps(action)
+                        .map(|action| run_action(&action, context, wayland_ctx, input, depth + 1))
+                        .is_some(),
+                    None => {
+                        gestos::wayland::action_failed(format!("There's no action \"{written}\""));
+                        false
+                    }
+                },
+            },
+        );
+    } else {
+        wayland_ctx.execute_action(action, context, &|keys_str| input.keypress_string(keys_str));
+    }
 }
 
 /// An action template's steps as they are installed now, so that an updated template is followed.
@@ -517,7 +551,10 @@ fn runs_a_command(action: &ActionType) -> bool {
         ActionType::Execute(_) => true,
         // A copy needs it too, for the keys that copy in it, and text that types it.
         ActionType::Keyboard(steps) => steps.iter().any(|step| match step {
-            gestos::key_steps::KeyStep::Run(_) | gestos::key_steps::KeyStep::Copy(_) => true,
+            gestos::key_steps::KeyStep::Run(_)
+            | gestos::key_steps::KeyStep::Copy(_)
+            | gestos::key_steps::KeyStep::Paste
+            | gestos::key_steps::KeyStep::Action(_) => true,
             gestos::key_steps::KeyStep::Type(text) => text.variables,
             _ => false,
         }),
