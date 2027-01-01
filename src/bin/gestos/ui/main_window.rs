@@ -1239,7 +1239,7 @@ fn row_titled(widget: &gtk::Widget, title: &str) -> Option<gtk::ListBoxRow> {
 
 /// Scrolls the window to a row just made, so that it's seen, once it has its place: until then
 /// it has no size, as a new row isn't laid out until the next frame.
-fn scroll_to(row: &gtk::ListBoxRow) {
+pub fn scroll_to(row: &gtk::ListBoxRow) {
     row.add_tick_callback(|row, _| {
         if row.height() == 0 {
             return glib::ControlFlow::Continue;
@@ -1735,8 +1735,11 @@ pub fn build_ui(app: &gtk::Application) {
     // The window's buttons are on the header of the side shown, or on both ends while side by side.
     leaflet.bind_property("folded", &sidebar_header, "show-end-title-buttons").sync_create().build();
     leaflet.bind_property("folded", &content_header, "show-start-title-buttons").sync_create().build();
+    // Over it all, the tour, when it shows.
+    let tour_host = gtk::Overlay::new();
+    tour_host.set_child(Some(&leaflet));
     let toasts = adw::ToastOverlay::new();
-    toasts.set_child(Some(&leaflet));
+    toasts.set_child(Some(&tour_host));
     window.set_content(Some(&toasts));
     let window: gtk::ApplicationWindow = window.upcast();
 
@@ -1869,6 +1872,7 @@ pub fn build_ui(app: &gtk::Application) {
         dbus_conn,
         empty_state_box,
         empty_arrows,
+        tour_host,
         action_options: Vec::new(),
         app_templates: Vec::new(),
         visible_suggestions: Vec::new(),
@@ -2114,6 +2118,13 @@ pub fn build_ui(app: &gtk::Application) {
          .step-later { background: rgba(255, 255, 255, 0.08); }\n\
          window.draw-layer .step-later label { color: rgba(255, 255, 255, 0.6); }\n\
          .step-later .step-mark { background: rgba(255, 255, 255, 0.12); }\n\
+         .welcome-drawing { border: 1.5px dashed alpha(@accent_color, 0.35); border-radius: 12px; background: alpha(currentColor, 0.03); }\n\
+         .welcome-card { padding: 8px; border-radius: 10px; }\n\
+         .welcome-card:checked { background: alpha(@accent_bg_color, 0.12); box-shadow: inset 0 0 0 2px @accent_bg_color; color: @window_fg_color; }\n\
+         .welcome-result { padding: 6px 12px; border-radius: 999px; color: white; font-weight: bold; }\n\
+         .welcome-result.found { background: @success_bg_color; }\n\
+         .welcome-result.not-found { background: @warning_bg_color; }\n\
+         .tour-note { padding: 16px; border-radius: 14px; background: @window_bg_color; box-shadow: 0 10px 20px rgba(0, 0, 0, 0.3); }\n\
          .dialog-content scrolledwindow > undershoot.bottom { box-shadow: inset 0 -12px 12px -12px alpha(black, 0.25); }\n\
          .dialog-content scrolledwindow > undershoot.top { box-shadow: inset 0 12px 12px -12px alpha(black, 0.25); }\n"
     );
@@ -2126,6 +2137,12 @@ pub fn build_ui(app: &gtk::Application) {
         );
     }
 
-    state.borrow().window.present();
+    // The first time, the welcome shows, alone, and the window follows it.
+    let welcome = crate::ui::welcome::is_needed(&state.borrow());
+    if welcome {
+        crate::ui::welcome::open(&state);
+    } else {
+        state.borrow().window.present();
+    }
     state.borrow().search_entry.grab_focus();
 }

@@ -1,168 +1,104 @@
-//! What the gesture editor shows before a gesture is drawn: a mouse drawing one, with the button
-//! gestures are drawn with held down, over and over.
+//! The example of drawing a gesture, on the welcome's step that draws it, in the welcome
+//! animation's style, as on macOS (`macos/Sources/GestureDemo.swift`): the pointer presses, shown
+//! by a ring, draws the suggested shape in a smooth curve with a glowing trail, and lets go, shown
+//! by an arrowhead at its end. It plays over and over while it's shown.
 
-use gtk4 as gtk;
+use crate::ui::welcome_animation::{hand, pointer, smooth_curve, trail, BLUE};
 use gtk::cairo;
+use gtk::prelude::*;
+use gtk4 as gtk;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-// How long one gesture takes, from the button going down to its trail fading, in seconds.
-const LOOP: f64 = 3.2;
-const PRESS: f64 = 0.4;
+// The moments of one loop, in seconds.
+const PRESS: f64 = 0.45;
 const MOVE_END: f64 = 1.9;
-const RELEASE: f64 = 2.2;
+const RELEASE: f64 = 2.3;
+const LOOP: f64 = 3.2;
 
-// The color of a drawn gesture, where it starts.
-const VIOLET: (f64, f64, f64) = (0.49, 0.27, 0.90);
-
-/// The shapes drawn, one after another, as points from -1 to 1 around the drawing's center. They
-/// go right and down, so the mouse, to the lower right of where it draws, never covers its trail.
-const SHAPES: [&[(f64, f64)]; 2] = [
-    &[(-0.6, -0.8), (-0.6, 0.6), (0.8, 0.6)],
-    &[(-0.8, -0.6), (0.6, -0.6), (0.6, 0.8)],
-];
-
-/// Draws the demonstration as it is `seconds` after it started, in the foreground color `fg`.
-pub fn draw(cr: &cairo::Context, width: f64, height: f64, seconds: f64, button: i32, fg: (f64, f64, f64)) {
-    let shape = SHAPES[(seconds / LOOP) as usize % SHAPES.len()];
-    let t = seconds % LOOP;
-    let size = height * 0.3;
-    // Up and left of the center by half the mouse, so the shape and the mouse are centered.
-    let to_canvas = |(x, y): (f64, f64)| (width / 2.0 - 16.0 + x * size, height / 2.0 - 24.0 + y * size);
-
-    let progress = ((t - PRESS) / (MOVE_END - PRESS)).clamp(0.0, 1.0);
-    let trail = points_along(shape, ease(progress));
-    let tip = to_canvas(*trail.last().unwrap());
-    // It fades in where it starts, and its trail fades out once the button is up.
-    let fade_in = (t / 0.3).min(1.0);
-    let fade_out = if t > RELEASE { 1.0 - (t - RELEASE) / (LOOP - RELEASE) } else { 1.0 };
-
-    if trail.len() > 1 && fade_out > 0.0 {
-        let (sx, sy) = to_canvas(shape[0]);
-        let (ex, ey) = to_canvas(*shape.last().unwrap());
-        let gradient = cairo::LinearGradient::new(sx, sy, ex, ey);
-        gradient.add_color_stop_rgba(0.0, VIOLET.0, VIOLET.1, VIOLET.2, 0.4 * fade_out);
-        gradient.add_color_stop_rgba(1.0, 0.98, 0.72, 0.80, 0.4 * fade_out);
-        cr.set_source(&gradient).ok();
-        cr.set_line_width(4.0);
-        cr.set_line_cap(cairo::LineCap::Round);
-        cr.set_line_join(cairo::LineJoin::Round);
-        let (x, y) = to_canvas(trail[0]);
-        cr.move_to(x, y);
-        for point in &trail[1..] {
-            let (x, y) = to_canvas(*point);
-            cr.line_to(x, y);
-        }
-        cr.stroke().ok();
+/// The area the example plays in, and the shape it draws, in any units: it's fitted to the area.
+pub fn area(height: i32) -> (gtk::DrawingArea, Rc<RefCell<Vec<(f64, f64)>>>) {
+    let area = gtk::DrawingArea::new();
+    area.set_content_height(height);
+    area.set_hexpand(true);
+    area.set_accessible_role(gtk::AccessibleRole::Img);
+    area.update_property(&[gtk::accessible::Property::Label("The pointer draws the suggested shape")]);
+    let shape: Rc<RefCell<Vec<(f64, f64)>>> = Rc::default();
+    let seconds = Rc::new(Cell::new(0.0));
+    {
+        let (shape, seconds) = (Rc::clone(&shape), Rc::clone(&seconds));
+        area.set_draw_func(move |_, cr, width, height| {
+            draw(cr, f64::from(width), f64::from(height), seconds.get(), &shape.borrow());
+        });
     }
-
-    let pressed = (PRESS..RELEASE).contains(&t);
-    let alpha = fade_in * fade_out.max(0.0);
-    draw_mouse(cr, tip.0 + 8.0, tip.1 + 8.0, button, pressed, fg, alpha);
+    let started = Cell::new(None::<i64>);
+    area.add_tick_callback(move |area, clock| {
+        let now = clock.frame_time();
+        let start = started.get().unwrap_or(now);
+        started.set(Some(start));
+        seconds.set((now - start) as f64 / 1_000_000.0);
+        area.queue_draw();
+        gtk::glib::ControlFlow::Continue
+    });
+    (area, shape)
 }
 
-/// The shape's points up to `share` of its length, the last one where it has got to.
-fn points_along(shape: &[(f64, f64)], share: f64) -> Vec<(f64, f64)> {
-    let lengths: Vec<f64> = shape
-        .windows(2)
-        .map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1))
-        .collect();
-    let mut left = lengths.iter().sum::<f64>() * share;
-    let mut points = vec![shape[0]];
-    for (pair, length) in shape.windows(2).zip(&lengths) {
-        if left >= *length {
-            points.push(pair[1]);
-            left -= length;
-        } else {
-            let f = left / length;
-            points.push((pair[0].0 + (pair[1].0 - pair[0].0) * f, pair[0].1 + (pair[1].1 - pair[0].1) * f));
-            break;
-        }
-    }
-    points
-}
-
-/// Slow at the start and end, as a hand moves.
 fn ease(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-/// A mouse seen from above, its top left corner at `x`, `y`, with `button` lit while pressed:
-/// the right one, the wheel, or one of the side buttons for Back and Forward.
-fn draw_mouse(cr: &cairo::Context, x: f64, y: f64, button: i32, pressed: bool, fg: (f64, f64, f64), alpha: f64) {
-    const W: f64 = 30.0;
-    const H: f64 = 46.0;
-    const BUTTONS: f64 = 18.0;
-    let body = |cr: &cairo::Context| {
-        let r = W / 2.0;
-        cr.new_path();
-        cr.arc(x + r, y + r, r, std::f64::consts::PI, 0.0);
-        cr.line_to(x + W, y + H - r);
-        cr.arc(x + r, y + H - r, r, 0.0, std::f64::consts::PI);
-        cr.close_path();
-    };
-    let lit = |cr: &cairo::Context| {
-        cr.set_source_rgba(VIOLET.0, VIOLET.1, VIOLET.2, alpha);
-        cr.fill().ok();
-    };
-    let wheel = (x + W / 2.0 - 2.5, y + 6.0, 5.0, 9.0);
-    // Forward above Back, on its left side, where the thumb is.
-    let side = |top: f64| (x - 3.0, y + top, 4.0, 7.0);
-    let sides = [(9, side(20.0)), (8, side(29.0))];
-
-    cr.save().ok();
-    if pressed {
-        cr.save().ok();
-        body(cr);
-        cr.clip();
-        match button {
-            3 => {
-                cr.rectangle(x + W / 2.0, y, W / 2.0, BUTTONS);
-                lit(cr);
-            }
-            2 => {
-                cr.rectangle(wheel.0, wheel.1, wheel.2, wheel.3);
-                lit(cr);
-            }
-            _ => {}
-        }
-        cr.restore().ok();
-    }
-    cr.set_source_rgba(fg.0, fg.1, fg.2, 0.8 * alpha);
-    cr.set_line_width(2.0);
-    body(cr);
-    cr.stroke().ok();
-    cr.move_to(x, y + BUTTONS);
-    cr.line_to(x + W, y + BUTTONS);
-    cr.move_to(x + W / 2.0, y);
-    cr.line_to(x + W / 2.0, wheel.1);
-    cr.move_to(x + W / 2.0, wheel.1 + wheel.3);
-    cr.line_to(x + W / 2.0, y + BUTTONS);
-    cr.stroke().ok();
-    cr.set_line_width(1.5);
-    cr.rectangle(wheel.0, wheel.1, wheel.2, wheel.3);
-    cr.stroke().ok();
-    if matches!(button, 8 | 9) {
-        for (side_button, (sx, sy, sw, sh)) in sides {
-            cr.rectangle(sx, sy, sw, sh);
-            if pressed && side_button == button {
-                lit(cr);
-                cr.set_source_rgba(fg.0, fg.1, fg.2, 0.8 * alpha);
-            } else {
-                cr.stroke().ok();
-            }
-        }
-    }
-    cr.restore().ok();
+/// The shape fitted in the middle of the area, keeping its proportions, and made a smooth curve.
+fn fitted(shape: &[(f64, f64)], width: f64, height: f64) -> Vec<(f64, f64)> {
+    let (min_x, max_x) = shape.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+    let (min_y, max_y) = shape.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    let size = (max_x - min_x).max(max_y - min_y).max(1.0);
+    let room = (width.min(height) - 60.0).max(20.0);
+    let scale = room / size;
+    let (cx, cy) = ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0);
+    let placed: Vec<(f64, f64)> =
+        shape.iter().map(|p| (width / 2.0 + (p.0 - cx) * scale, height / 2.0 + (p.1 - cy) * scale)).collect();
+    smooth_curve(&placed)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_trail_ends_where_the_shape_has_got_to() {
-        let shape = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
-        assert_eq!(points_along(&shape, 0.0), vec![(0.0, 0.0), (0.0, 0.0)]);
-        assert_eq!(points_along(&shape, 0.75), vec![(0.0, 0.0), (0.0, 1.0), (0.5, 1.0)]);
-        assert_eq!(points_along(&shape, 1.0).last(), Some(&(1.0, 1.0)));
+fn draw(cr: &cairo::Context, width: f64, height: f64, seconds: f64, shape: &[(f64, f64)]) {
+    if shape.len() < 2 {
+        return;
     }
+    let curve = fitted(shape, width, height);
+    let t = seconds % LOOP;
+    let drawn = hand((t - PRESS) / (MOVE_END - PRESS));
+    let fade = 1.0 - ease((t - RELEASE) / (LOOP - RELEASE));
+    let count = ((curve.len() as f64 * drawn) as usize).clamp(1, curve.len());
+    let points = &curve[..count];
+    let tip = points[points.len() - 1];
+    // The ring where the button is pressed.
+    let pressed = (t - PRESS + 0.15) / 0.5;
+    if (0.0..1.0).contains(&pressed) {
+        let start = curve[0];
+        cr.set_source_rgba(BLUE.0, BLUE.1, BLUE.2, 0.8 * (1.0 - pressed));
+        cr.set_line_width(2.0);
+        cr.arc(start.0, start.1, 6.0 + 16.0 * pressed, 0.0, std::f64::consts::TAU);
+        let _ = cr.stroke();
+    }
+    if t > PRESS && points.len() >= 2 {
+        // Brighter for a moment as the button is let go.
+        let flash = if t > MOVE_END { 1.0 + 0.3 * (1.0 - ((t - MOVE_END) / 0.4).clamp(0.0, 1.0)) } else { 1.0 };
+        trail(cr, points, 5.0 * flash, fade);
+        // The arrowhead once it's let go, the way it went.
+        if t > MOVE_END {
+            let before = curve[curve.len().saturating_sub(4)];
+            let angle = (tip.1 - before.1).atan2(tip.0 - before.0);
+            cr.set_source_rgba(BLUE.0, BLUE.1, BLUE.2, fade);
+            cr.set_line_width(4.0);
+            cr.set_line_cap(cairo::LineCap::Round);
+            for side in [-0.55, 0.55] {
+                cr.move_to(tip.0 - 14.0 * (angle + side).cos(), tip.1 - 14.0 * (angle + side).sin());
+                cr.line_to(tip.0, tip.1);
+            }
+            let _ = cr.stroke();
+        }
+    }
+    let shown = ease(t / 0.35).min(fade);
+    pointer(cr, tip, 1.0, shown);
 }

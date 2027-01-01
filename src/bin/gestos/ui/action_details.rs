@@ -767,6 +767,23 @@ impl Details {
     }
 }
 
+/// Gives an action a gesture drawn elsewhere, as in the welcome, in place of the one it has, and
+/// saves it. Returns the gesture's name.
+pub fn set_gesture(state_rc: &Rc<RefCell<AppState>>, option: EditorActionOption, drawing: Drawing) -> Result<String, String> {
+    let action = option.action_type.clone();
+    let existing = state_rc.borrow().config.gestures.iter().find(|gesture| {
+        !gesture.is_deleted
+            && gesture.apps.is_empty()
+            && gesture.actions.first().is_some_and(|its| crate::suggestions::same_action(its, &action))
+    }).cloned();
+    let name = option.name.clone();
+    let old = Subject { option, action, name, apps: Vec::new(), gesture: existing, own: false };
+    let mut new = old.clone();
+    set_drawing(&mut new, drawing);
+    save(state_rc, &old, &mut new)?;
+    Ok(new.gesture.map(|gesture| gesture.name).unwrap_or_default())
+}
+
 /// Gives an action its gesture's drawing, or a new gesture.
 fn set_drawing(subject: &mut Subject, drawing: Drawing) {
     let raw_movement = raw_movement(&drawing.points);

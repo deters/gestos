@@ -27,6 +27,8 @@ pub struct AppState {
     pub empty_state_box: adw::StatusPage,
     /// The arrows "Your Gestures" shows while there are none, pointing to the sidebar.
     pub empty_arrows: gtk::DrawingArea,
+    /// Over the whole window, where the tour shows.
+    pub tour_host: gtk::Overlay,
     pub action_options: Vec<EditorActionOption>,
     /// Action templates offered only for some apps, on their pages.
     pub app_templates: Vec<crate::action_templates::ActionTemplate>,
