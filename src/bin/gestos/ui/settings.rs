@@ -183,6 +183,47 @@ fn append_button_row(
 }
 
 
+/// Makes `button` the one gestures are drawn with, as "Mouse Button" in Settings does, and turns
+/// gestures on if they're off. What goes wrong is said over `parent`.
+pub fn choose_draw_button(state_rc: &Rc<RefCell<AppState>>, parent: &gtk::Window, button: i32) {
+    let mut state = state_rc.borrow_mut();
+    let picked = (button != DEFAULT_DRAW_BUTTON).then_some(button);
+    let turning_on = is_stopped_by_user();
+    if state.config.button == picked && !turning_on {
+        return;
+    }
+    state.config.button = picked;
+    if let Err(e) = state.config.save_to_file() {
+        show_error_dialog(parent, &format!("Could not change this setting: {e}"));
+        return;
+    }
+    let conn = state.dbus_conn.clone();
+    drop(state);
+    let changed = gio::spawn_blocking(move || {
+        let _one_at_a_time = CHANGING_DAEMON.lock().unwrap_or_else(|e| e.into_inner());
+        if turning_on {
+            crate::daemon::turn_on(conn.as_ref())
+        } else if crate::daemon::is_daemon_running(conn.as_ref()) {
+            crate::daemon::stop_daemon(conn.as_ref());
+            crate::daemon::start_daemon(conn.as_ref())
+        } else {
+            Ok(())
+        }
+    });
+    let parent = parent.clone();
+    glib::spawn_future_local(async move {
+        let result = changed.await.unwrap_or_else(|_| Err("The operation stopped unexpectedly.".to_string()));
+        if let Err(e) = result {
+            show_error_dialog(&parent, &e);
+        }
+        if turning_on {
+            if let Err(e) = follow_login(true) {
+                show_error_dialog(&parent, &format!("Could not change whether gestures start at login: {e}"));
+            }
+        }
+    });
+}
+
 /// Clicking left while holding right shows the overview, as on a Mac. Only desktops with an
 /// overview have it, and it only works while the right button draws.
 fn overview_click_row(state_rc: &Rc<RefCell<AppState>>) -> Option<(adw::ActionRow, gtk::Switch)> {
@@ -1282,6 +1323,23 @@ pub fn general_page(state_rc: &Rc<RefCell<AppState>>, dialog: &gtk::Window) -> a
         .map(|(_, switch)| switch.clone().upcast())
         .collect();
     append_button_row(state_rc, &gestures_list, &dialog, right_only);
+    // The welcome and the tour, again, as on macOS.
+    {
+        let (row, controls, _) = settings_row("Welcome to Gestos", "");
+        let open = gtk::Button::with_mnemonic("_Open…");
+        let state_rc = Rc::clone(state_rc);
+        open.connect_clicked(move |_| crate::ui::welcome::open(&state_rc));
+        controls.append(&open);
+        gestures_list.add(&row);
+    }
+    {
+        let (row, controls, _) = settings_row("Tour of the Window", "");
+        let show = gtk::Button::with_mnemonic("Show _Tour");
+        let state_rc = Rc::clone(state_rc);
+        show.connect_clicked(move |_| crate::ui::tour::start(&state_rc));
+        controls.append(&show);
+        gestures_list.add(&row);
+    }
     if let Some((row, _)) = &overview_row {
         gestures_list.add(row);
     }

@@ -488,144 +488,14 @@ pub fn open_gesture_recorder(
         });
     }
 
-    // Only the button gestures are drawn with draws here, for when gestures are off and the
-    // daemon doesn't record it from the screen.
-    let drag = gtk::GestureDrag::new();
-    drag.set_button(draw_button as u32);
-    {
-        let start_drawing = Rc::clone(&start_drawing);
-        drag.connect_drag_begin(move |gesture, x, y| {
-            start_drawing(vec![Point2D { x, y }], held_modifiers(gesture.current_event_state()), false);
-        });
-    }
-    {
-        let points = Rc::clone(&points);
-        let is_recording = Rc::clone(&is_recording);
+    let listening = listen(&dialog, draw_button, &points, &is_recording, &drawn_on_screen, {
         let canvas = canvas.clone();
-        drag.connect_drag_update(move |gesture, offset_x, offset_y| {
-            let Some((start_x, start_y)) = gesture.start_point() else { return };
-            if !is_recording.get() {
-                return;
-            }
-            let (x, y) = (start_x + offset_x, start_y + offset_y);
-            let mut points = points.borrow_mut();
-            // Filter jitter
-            let far_enough = points.last().map_or(true, |last| {
-                let (dx, dy) = (x - last.x, y - last.y);
-                dx * dx + dy * dy >= 9.0
-            });
-            if far_enough {
-                points.push(Point2D { x, y });
-                canvas.queue_draw();
-            }
-        });
-    }
-    {
-        let is_recording = Rc::clone(&is_recording);
-        let finish_drawing = Rc::clone(&finish_drawing);
-        drag.connect_drag_end(move |_, _, _| {
-            if is_recording.get() {
-                finish_drawing();
-            }
-        });
-    }
-    // Anywhere on the screen, as gestures are drawn.
-    dialog.add_controller(drag);
-
-    // While Gestos runs, the button it draws with doesn't reach any window: the gesture is drawn
-    // on screen, and its path comes from the daemon as it's drawn. This window holds the editor
-    // lock while it's open, so that the daemon doesn't run what's drawn. Only one window records
-    // at a time.
-    let editor_lock = gestos::ipc::EditorLock::acquire().ok();
-    let recording_from_screen = editor_lock.is_some();
-    let bus = gtk::gio::bus_get_sync(gtk::gio::BusType::Session, gtk::gio::Cancellable::NONE).ok();
-    let mut subscriptions = Vec::new();
-    if let (Some(bus), true) = (&bus, recording_from_screen) {
-        let subscribe = |signal: &str, handler: Box<dyn Fn(&glib::Variant)>| {
-            bus.signal_subscribe(
-                None,
-                Some("io.github.deters.Gestos.Daemon"),
-                Some(signal),
-                Some("/io/github/deters/Gestos/Daemon"),
-                None,
-                gtk::gio::DBusSignalFlags::NONE,
-                move |_, _, _, _, _, parameters| handler(parameters),
-            )
-        };
-        // The path so far, which only takes the place of the one drawn once it moves, as a
-        // click with the button starts one too.
-        let new_path: Rc<RefCell<Vec<Point2D>>> = Rc::default();
-        let held_at_start = Rc::new(Cell::new(Modifiers::default()));
-        {
-            let path = Rc::clone(&new_path);
-            let held = Rc::clone(&held_at_start);
-            let canvas = canvas.clone();
-            subscriptions.push(subscribe("GestureStarted", Box::new(move |parameters| {
-                let Some((x, y)) = parameters.get::<(f64, f64)>() else { return };
-                *path.borrow_mut() = vec![Point2D { x, y }];
-                // On X11, GTK only follows the keys for the window with focus, which this one may
-                // not be, so the X server is asked.
-                let on_x11 = gestos::active_app::is_x11_session()
-                    .then(Modifiers::held_on_x11)
-                    .flatten();
-                held.set(on_x11.unwrap_or_else(|| {
-                    canvas
-                        .display()
-                        .default_seat()
-                        .and_then(|seat| seat.keyboard())
-                        .map(|keyboard| held_modifiers(keyboard.modifier_state()))
-                        .unwrap_or_default()
-                }));
-            })));
-        }
-        {
-            let path = Rc::clone(&new_path);
-            let held = Rc::clone(&held_at_start);
-            let points = Rc::clone(&points);
-            let is_recording = Rc::clone(&is_recording);
-            let start_drawing = Rc::clone(&start_drawing);
-            let canvas = canvas.clone();
-            subscriptions.push(subscribe("GestureUpdated", Box::new(move |parameters| {
-                let Some((x, y)) = parameters.get::<(f64, f64)>() else { return };
-                let mut path = path.borrow_mut();
-                if path.is_empty() {
-                    return;
-                }
-                path.push(Point2D { x, y });
-                if !is_recording.get() {
-                    start_drawing(Vec::new(), held.get(), true);
-                }
-                *points.borrow_mut() = path.clone();
-                canvas.queue_draw();
-            })));
-        }
-        {
-            let path = Rc::clone(&new_path);
-            let is_recording = Rc::clone(&is_recording);
-            let drawn_on_screen = Rc::clone(&drawn_on_screen);
-            let finish_drawing = Rc::clone(&finish_drawing);
-            subscriptions.push(subscribe("GestureEnded", Box::new(move |_| {
-                path.borrow_mut().clear();
-                if is_recording.get() && drawn_on_screen.get() {
-                    finish_drawing();
-                }
-            })));
-        }
-    }
-    let recording = RefCell::new(Some((editor_lock, subscriptions)));
-    // When the window goes from the screen, rather than when it's destroyed: GTK only destroys a
-    // window once nothing holds it, and the window's own handlers do. The lock is let go a moment
-    // later, as the daemon asks for it once a gesture ends, which would run the one just drawn.
-    dialog.connect_unrealize(move |_| {
-        if let Some((lock, subscriptions)) = recording.take() {
-            if let Some(bus) = &bus {
-                for id in subscriptions {
-                    bus.signal_unsubscribe(id);
-                }
-            }
-            glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || drop(lock));
-        }
-    });
+        Rc::new(move || canvas.queue_draw())
+    }, start_drawing.clone() as Rc<dyn Fn(Vec<Point2D>, Modifiers, bool)>, finish_drawing.clone() as Rc<dyn Fn()>);
+    // Kept until the window goes from the screen, rather than until it's destroyed: GTK only
+    // destroys a window once nothing holds it, and the window's own handlers do.
+    let listening = RefCell::new(Some(listening));
+    dialog.connect_unrealize(move |_| drop(listening.take()));
 
     // The area, with the keys held in its corner.
     modifier_keys.keys.set_halign(gtk::Align::End);
@@ -655,6 +525,174 @@ pub fn open_gesture_recorder(
     }
     dialog.present();
     cancel_btn.grab_focus();
+}
+
+/// Takes the drawings made while `window` is open: with the button gestures are drawn with, in the
+/// window, or, while Gestos runs, anywhere on screen, as the daemon follows them. The window holds
+/// the editor lock while it's open, so that the daemon doesn't run what's drawn. Each drawing
+/// starts with `start_drawing`, grows in `points`, which `redraw` shows, and ends with
+/// `finish_drawing`.
+#[allow(clippy::too_many_arguments)]
+pub fn listen(
+    window: &gtk::Window,
+    draw_button: i32,
+    points: &Rc<RefCell<Vec<Point2D>>>,
+    is_recording: &Rc<Cell<bool>>,
+    drawn_on_screen: &Rc<Cell<bool>>,
+    redraw: Rc<dyn Fn()>,
+    start_drawing: Rc<dyn Fn(Vec<Point2D>, Modifiers, bool)>,
+    finish_drawing: Rc<dyn Fn()>,
+) -> Listening {
+    // Only the button gestures are drawn with draws here, for when gestures are off and the
+    // daemon doesn't record it from the screen.
+    let drag = gtk::GestureDrag::new();
+    drag.set_button(draw_button as u32);
+    {
+        let start_drawing = Rc::clone(&start_drawing);
+        drag.connect_drag_begin(move |gesture, x, y| {
+            start_drawing(vec![Point2D { x, y }], held_modifiers(gesture.current_event_state()), false);
+        });
+    }
+    {
+        let points = Rc::clone(&points);
+        let is_recording = Rc::clone(&is_recording);
+        let redraw = Rc::clone(&redraw);
+        drag.connect_drag_update(move |gesture, offset_x, offset_y| {
+            let Some((start_x, start_y)) = gesture.start_point() else { return };
+            if !is_recording.get() {
+                return;
+            }
+            let (x, y) = (start_x + offset_x, start_y + offset_y);
+            let mut points = points.borrow_mut();
+            // Filter jitter
+            let far_enough = points.last().map_or(true, |last| {
+                let (dx, dy) = (x - last.x, y - last.y);
+                dx * dx + dy * dy >= 9.0
+            });
+            if far_enough {
+                points.push(Point2D { x, y });
+                redraw();
+            }
+        });
+    }
+    {
+        let is_recording = Rc::clone(&is_recording);
+        let finish_drawing = Rc::clone(&finish_drawing);
+        drag.connect_drag_end(move |_, _, _| {
+            if is_recording.get() {
+                finish_drawing();
+            }
+        });
+    }
+    // Anywhere on the screen, as gestures are drawn.
+    window.add_controller(drag.clone());
+
+    // While Gestos runs, the button it draws with doesn't reach any window: the gesture is drawn
+    // on screen, and its path comes from the daemon as it's drawn. This window holds the editor
+    // lock while it's open, so that the daemon doesn't run what's drawn. Only one window records
+    // at a time.
+    let editor_lock = gestos::ipc::EditorLock::acquire().ok();
+    let recording_from_screen = editor_lock.is_some();
+    let bus = gtk::gio::bus_get_sync(gtk::gio::BusType::Session, gtk::gio::Cancellable::NONE).ok();
+    let mut subscriptions = Vec::new();
+    if let (Some(bus), true) = (&bus, recording_from_screen) {
+        let subscribe = |signal: &str, handler: Box<dyn Fn(&glib::Variant)>| {
+            bus.signal_subscribe(
+                None,
+                Some("io.github.deters.Gestos.Daemon"),
+                Some(signal),
+                Some("/io/github/deters/Gestos/Daemon"),
+                None,
+                gtk::gio::DBusSignalFlags::NONE,
+                move |_, _, _, _, _, parameters| handler(parameters),
+            )
+        };
+        // The path so far, which only takes the place of the one drawn once it moves, as a
+        // click with the button starts one too.
+        let new_path: Rc<RefCell<Vec<Point2D>>> = Rc::default();
+        let held_at_start = Rc::new(Cell::new(Modifiers::default()));
+        {
+            let path = Rc::clone(&new_path);
+            let held = Rc::clone(&held_at_start);
+            let display = WidgetExt::display(window);
+            subscriptions.push(subscribe("GestureStarted", Box::new(move |parameters| {
+                let Some((x, y)) = parameters.get::<(f64, f64)>() else { return };
+                *path.borrow_mut() = vec![Point2D { x, y }];
+                // On X11, GTK only follows the keys for the window with focus, which this one may
+                // not be, so the X server is asked.
+                let on_x11 = gestos::active_app::is_x11_session()
+                    .then(Modifiers::held_on_x11)
+                    .flatten();
+                held.set(on_x11.unwrap_or_else(|| {
+                    display
+                        .default_seat()
+                        .and_then(|seat| seat.keyboard())
+                        .map(|keyboard| held_modifiers(keyboard.modifier_state()))
+                        .unwrap_or_default()
+                }));
+            })));
+        }
+        {
+            let path = Rc::clone(&new_path);
+            let held = Rc::clone(&held_at_start);
+            let points = Rc::clone(&points);
+            let is_recording = Rc::clone(&is_recording);
+            let start_drawing = Rc::clone(&start_drawing);
+            let redraw = Rc::clone(&redraw);
+            subscriptions.push(subscribe("GestureUpdated", Box::new(move |parameters| {
+                let Some((x, y)) = parameters.get::<(f64, f64)>() else { return };
+                let mut path = path.borrow_mut();
+                if path.is_empty() {
+                    return;
+                }
+                path.push(Point2D { x, y });
+                if !is_recording.get() {
+                    start_drawing(Vec::new(), held.get(), true);
+                }
+                *points.borrow_mut() = path.clone();
+                redraw();
+            })));
+        }
+        {
+            let path = Rc::clone(&new_path);
+            let is_recording = Rc::clone(&is_recording);
+            let drawn_on_screen = Rc::clone(&drawn_on_screen);
+            let finish_drawing = Rc::clone(&finish_drawing);
+            subscriptions.push(subscribe("GestureEnded", Box::new(move |_| {
+                path.borrow_mut().clear();
+                if is_recording.get() && drawn_on_screen.get() {
+                    finish_drawing();
+                }
+            })));
+        }
+    }
+    Listening { window: window.downgrade(), drag, bus, subscriptions, lock: editor_lock }
+}
+
+/// Drawings taken while it's kept: dropping it stops that, and lets the daemon run gestures again.
+pub struct Listening {
+    window: gtk::glib::WeakRef<gtk::Window>,
+    drag: gtk::GestureDrag,
+    bus: Option<gtk::gio::DBusConnection>,
+    subscriptions: Vec<gtk::gio::SignalSubscriptionId>,
+    lock: Option<gestos::ipc::EditorLock>,
+}
+
+impl Drop for Listening {
+    // The lock is let go a moment later, as the daemon asks for it once a gesture ends, which
+    // would run the one just drawn.
+    fn drop(&mut self) {
+        if let Some(window) = self.window.upgrade() {
+            window.remove_controller(&self.drag);
+        }
+        if let Some(bus) = &self.bus {
+            for id in std::mem::take(&mut self.subscriptions) {
+                bus.signal_unsubscribe(id);
+            }
+        }
+        let lock = self.lock.take();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || drop(lock));
+    }
 }
 
 #[cfg(test)]
