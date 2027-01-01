@@ -1,6 +1,7 @@
-//! The layer a gesture is drawn in, which darkens the whole screen, under the path being drawn. Each
-//! drawing shows in place of the one before, and "Set" keeps the one shown. Escape and "Cancel"
-//! leave the gesture as it was.
+//! The layer a gesture is drawn in, which darkens the whole screen, with a card in the middle, as on
+//! macOS: the action's name, the area the drawing shows in, which stays empty until there's one,
+//! the three steps of drawing a gesture, and the buttons. Each drawing shows in place of the one
+//! before, and "Set" keeps the one shown. Escape and "Cancel" leave the gesture as it was.
 
 use gtk::prelude::*;
 use gtk::glib;
@@ -11,7 +12,9 @@ use std::rc::Rc;
 use std::cell::{Cell, RefCell};
 use crate::state::AppState;
 
-const CANVAS_WIDTH: i32 = 500;
+/// How wide the card is, and how tall the area in it that the drawing shows in.
+const CARD_WIDTH: i32 = 640;
+const AREA_HEIGHT: i32 = 290;
 
 /// A gesture as it's drawn: its shape, and the modifier keys held while drawing it.
 #[derive(Clone, Default)]
@@ -149,11 +152,69 @@ fn held_modifiers(state: gtk::gdk::ModifierType) -> Modifiers {
     }
 }
 
-/// What a gesture is drawn with, under the mouse that shows how: the button as Settings names it.
-fn draw_hint(button: i32) -> String {
+/// The first of the steps of drawing a gesture: the button held, as Settings names it.
+fn hold_step(button: i32) -> String {
     match crate::ui::settings::DRAW_BUTTONS.iter().find(|(_, number)| *number == button) {
-        Some((name, _)) => format!("Hold the {} button and draw", name.to_lowercase()),
-        None => format!("Hold button {button} and draw"),
+        Some((name, _)) => format!("Hold the {} button", name.to_lowercase()),
+        None => format!("Hold button {button}"),
+    }
+}
+
+/// The three moments of drawing a gesture, under the area it's drawn in, each done, next, or still
+/// to come.
+#[derive(Clone)]
+struct Steps {
+    row: gtk::Box,
+    chips: Vec<(gtk::Box, gtk::Label)>,
+}
+
+impl Steps {
+    fn new(button: i32) -> Self {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.set_halign(gtk::Align::Center);
+        let mut chips = Vec::new();
+        for (index, text) in [hold_step(button), "Draw the shape".to_string(), "Let go".to_string()].iter().enumerate() {
+            let chip = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            chip.add_css_class("step-chip");
+            let mark = gtk::Label::new(Some(&(index + 1).to_string()));
+            mark.add_css_class("step-mark");
+            chip.append(&mark);
+            let label = gtk::Label::new(Some(text));
+            label.add_css_class("step-text");
+            chip.append(&label);
+            row.append(&chip);
+            chips.push((chip, mark));
+        }
+        row.set_accessible_role(gtk::AccessibleRole::Group);
+        Steps { row, chips }
+    }
+
+    /// All done once there's a drawing, or else the first next.
+    fn show(&self, drawn: bool) {
+        for (index, (chip, mark)) in self.chips.iter().enumerate() {
+            for class in ["step-done", "step-now", "step-later"] {
+                chip.remove_css_class(class);
+            }
+            let class = if drawn { "step-done" } else if index == 0 { "step-now" } else { "step-later" };
+            chip.add_css_class(class);
+            mark.set_text(&if drawn { "\u{2713}".to_string() } else { (index + 1).to_string() });
+        }
+    }
+}
+
+/// Dots on the area a gesture is drawn in, as on graph paper.
+fn draw_dots(cr: &gtk::cairo::Context, width: f64, height: f64) {
+    let gap = 22.0;
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.1);
+    let mut y = gap / 2.0;
+    while y < height {
+        let mut x = gap / 2.0;
+        while x < width {
+            cr.arc(x, y, 1.2, 0.0, std::f64::consts::TAU);
+            let _ = cr.fill();
+            x += gap;
+        }
+        y += gap;
     }
 }
 
@@ -240,6 +301,9 @@ pub fn open_gesture_recorder(
     crate::ui::components::close_with_keys(&dialog);
 
     let cancel_btn = gtk::Button::with_mnemonic("_Cancel");
+    let esc = gtk::Label::new(Some("esc"));
+    esc.add_css_class("caption");
+    esc.add_css_class("dim-label");
     {
         let dialog = dialog.clone();
         cancel_btn.connect_clicked(move |_| dialog.destroy());
@@ -253,36 +317,56 @@ pub fn open_gesture_recorder(
             on_clear();
         });
     }
-    // Only there once there's a drawing to keep.
+    // Always there, and only pressed once there's a drawing to keep.
     let set_btn = gtk::Button::with_mnemonic("_Set");
     set_btn.add_css_class("suggested-action");
-    set_btn.set_visible(false);
+    set_btn.set_sensitive(false);
+    // Cancel on the left, with the key that does it too, and the rest on the right.
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    buttons.set_halign(gtk::Align::Center);
+    buttons.set_margin_top(4);
+    buttons.append(&cancel_btn);
+    buttons.append(&esc);
+    let gap = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    gap.set_hexpand(true);
+    buttons.append(&gap);
+    buttons.append(&clear_btn);
+    buttons.append(&set_btn);
     for button in [&cancel_btn, &clear_btn, &set_btn] {
         button.add_css_class("pill");
-        buttons.append(button);
     }
 
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    content.add_css_class("draw-card");
     content.set_halign(gtk::Align::Center);
     content.set_valign(gtk::Align::Center);
-    content.set_margin_start(24);
-    content.set_margin_end(24);
+    content.set_size_request(CARD_WIDTH, -1);
     dialog.set_child(Some(&content));
 
-    let mut title = format!("Draw a gesture for \u{201c}{name}\u{201d}");
-    if !apps.is_empty() {
-        title += &format!(" in {}", crate::ui::app_picker::apps_named(&apps));
+    // The action's name, large, under what's asked, and the apps it's for, if it's for some.
+    let header = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let asked = gtk::Label::new(Some(if name.is_empty() { "Draw a gesture" } else { "Draw a gesture for" }));
+    asked.add_css_class(if name.is_empty() { "title-1" } else { "dim-label" });
+    header.append(&asked);
+    if !name.is_empty() {
+        let named = gtk::Label::new(Some(&name));
+        named.add_css_class("title-1");
+        named.set_wrap(true);
+        named.set_max_width_chars(36);
+        named.set_justify(gtk::Justification::Center);
+        header.append(&named);
     }
-    let prompt = gtk::Label::new(Some(&title));
-    prompt.add_css_class("title-1");
-    prompt.set_wrap(true);
-    prompt.set_max_width_chars(40);
-    prompt.set_justify(gtk::Justification::Center);
-    content.append(&prompt);
+    if !apps.is_empty() {
+        let only = gtk::Label::new(Some(&format!("Only in {}", crate::ui::app_picker::apps_named(&apps))));
+        only.add_css_class("caption");
+        only.add_css_class("apps-chip");
+        only.set_halign(gtk::Align::Center);
+        header.append(&only);
+    }
+    content.append(&header);
 
-    let canvas = crate::ui::gesture_canvas::GestureCanvas::new();
+    let canvas = gtk::DrawingArea::new();
+    canvas.set_content_height(AREA_HEIGHT);
+    canvas.set_hexpand(true);
     // The drawing shown: the one the gesture has, until there's another, which Set keeps.
     let current_keys = current.as_ref().map(|drawing| drawing.modifiers).unwrap_or_default();
     let chosen: Rc<RefCell<Option<Drawing>>> = Rc::new(RefCell::new(current));
@@ -291,21 +375,19 @@ pub fn open_gesture_recorder(
     // Drawn with Gestos's own button, anywhere on screen, rather than in the drawing area.
     let drawn_on_screen = Rc::new(Cell::new(false));
 
-    // Until a gesture is drawn, a mouse shows how, with the button it's drawn with. While it's
-    // drawn, the drawing shows as it grows.
+    // Empty until a gesture is drawn, but for dots, as on graph paper. While it's drawn, the
+    // drawing shows as it grows.
     let draw_button = state_rc
         .borrow()
         .config
         .button
         .unwrap_or(crate::ui::settings::DEFAULT_DRAW_BUTTON);
-    let demo_started = Rc::new(Cell::new(None::<i64>));
-    let demo_time = Rc::new(Cell::new(0.0));
     {
         let points = Rc::clone(&points);
         let chosen = Rc::clone(&chosen);
         let is_recording = Rc::clone(&is_recording);
-        let demo_time = Rc::clone(&demo_time);
-        canvas.set_draw_func(move |canvas, cr, width, height| {
+        canvas.set_draw_func(move |_, cr, width, height| {
+            draw_dots(cr, f64::from(width), f64::from(height));
             let points = points.borrow();
             if is_recording.get() {
                 if has_drawing(&points) {
@@ -315,43 +397,17 @@ pub fn open_gesture_recorder(
             }
             if let Some(drawing) = chosen.borrow().as_ref() {
                 crate::ui::components::draw_gesture_path(cr, &drawing.points, width as f64, height as f64, None, true);
-                return;
             }
-            #[allow(deprecated)]
-            let fg = canvas.style_context().color();
-            let fg = (f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()));
-            crate::ui::gesture_demo::draw(cr, width as f64, height as f64, demo_time.get(), draw_button, fg);
         });
     }
-    // Under the mouse while it shows how, as gestures aren't drawn in the window but anywhere.
-    let hint = gtk::Label::new(Some(&draw_hint(draw_button)));
-    hint.set_justify(gtk::Justification::Center);
+    // The three moments of drawing a gesture: the first is next until there's a drawing, and all
+    // are done then.
+    let steps = Steps::new(draw_button);
+    steps.show(chosen.borrow().is_some());
     let caption = gtk::Label::new(None);
     caption.add_css_class("dim-label");
     caption.set_wrap(true);
     caption.set_justify(gtk::Justification::Center);
-    {
-        let is_recording = Rc::clone(&is_recording);
-        let chosen = Rc::clone(&chosen);
-        let hint = hint.clone();
-        canvas.add_tick_callback(move |canvas, clock| {
-            let showing_how = !is_recording.get() && chosen.borrow().is_none();
-            // Its room stays, so nothing moves as it goes.
-            hint.set_opacity(if showing_how { 1.0 } else { 0.0 });
-            if showing_how {
-                let now = clock.frame_time();
-                let started = demo_started.get().unwrap_or(now);
-                demo_started.set(Some(started));
-                demo_time.set((now - started) as f64 / 1_000_000.0);
-                canvas.queue_draw();
-            } else {
-                // It starts over when it shows again, after a click that drew nothing.
-                demo_started.set(None);
-            }
-            glib::ControlFlow::Continue
-        });
-    }
-
     let modifier_keys = ModifierKeys::new(current_keys);
     modifier_keys.light_up_held_keys(&dialog);
 
@@ -401,6 +457,7 @@ pub fn open_gesture_recorder(
         let canvas = canvas.clone();
         let set_btn = set_btn.clone();
         let clear_btn = clear_btn.clone();
+        let steps = steps.clone();
         let dialog = dialog.downgrade();
         Rc::new(move || {
             is_recording.set(false);
@@ -408,7 +465,8 @@ pub fn open_gesture_recorder(
             if has_drawing(&drawn) {
                 *chosen.borrow_mut() = Some(Drawing { points: drawn, modifiers: keys.get() });
                 clear_btn.set_visible(false);
-                set_btn.set_visible(true);
+                set_btn.set_sensitive(true);
+                steps.show(true);
                 if let Some(dialog) = dialog.upgrade() {
                     dialog.set_default_widget(Some(&set_btn));
                 }
@@ -569,13 +627,18 @@ pub fn open_gesture_recorder(
         }
     });
 
-    // The keys keep their room while there are none, so nothing moves as they're held.
-    modifier_keys.keys.set_halign(gtk::Align::Center);
-    modifier_keys.keys.set_size_request(-1, 36);
-    content.append(&modifier_keys.keys);
-    canvas.set_size_request(CANVAS_WIDTH, -1);
-    content.append(&canvas);
-    content.append(&hint);
+    // The area, with the keys held in its corner.
+    modifier_keys.keys.set_halign(gtk::Align::End);
+    modifier_keys.keys.set_valign(gtk::Align::Start);
+    modifier_keys.keys.set_margin_top(12);
+    modifier_keys.keys.set_margin_end(12);
+    let area = gtk::Overlay::new();
+    area.add_css_class("draw-area");
+    area.set_overflow(gtk::Overflow::Hidden);
+    area.set_child(Some(&canvas));
+    area.add_overlay(&modifier_keys.keys);
+    content.append(&area);
+    content.append(&steps.row);
     content.append(&caption);
     content.append(&buttons);
 
@@ -599,10 +662,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_hint_names_the_button_gestures_are_drawn_with() {
-        assert_eq!(draw_hint(3), "Hold the right button and draw");
-        assert_eq!(draw_hint(8), "Hold the back button and draw");
-        assert_eq!(draw_hint(12), "Hold button 12 and draw");
+    fn the_first_step_names_the_button_gestures_are_drawn_with() {
+        assert_eq!(hold_step(3), "Hold the right button");
+        assert_eq!(hold_step(8), "Hold the back button");
+        assert_eq!(hold_step(12), "Hold button 12");
     }
 
     #[test]
