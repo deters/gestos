@@ -1417,8 +1417,15 @@ fn show_gestures(state_rc: &Rc<RefCell<AppState>>, select_name: Option<&str>) ->
     let visible = get_visible_gestures(&state, None);
     let mut focused = false;
 
-    if visible.is_empty() {
-        let searching = !state.search_entry.text().trim().is_empty();
+    let searching = !state.search_entry.text().trim().is_empty();
+    // With no gestures at all, the page is left to the arrows, which say it.
+    let none_yet = visible.is_empty() && !searching;
+    state.empty_arrows.set_visible(none_yet);
+    if none_yet {
+        state.empty_state_box.set_visible(false);
+        state.main_list.set_visible(false);
+        state.empty_arrows.queue_draw();
+    } else if visible.is_empty() {
         state.empty_state_box.set_icon_name(Some(if searching { "edit-find-symbolic" } else { "input-mouse-symbolic" }));
         state.empty_state_box.set_title(if searching { "Nothing Found" } else { "No Gestures" });
         state.empty_state_box.set_description(Some(if searching {
@@ -1708,7 +1715,10 @@ pub fn build_ui(app: &gtk::Application) {
     // A category's page takes its place, and an app's slides in over its category's, and back out.
     let pages = gtk::Stack::new();
     pages.set_vexpand(true);
-    pages.add_named(&content_vbox, Some(MAIN_PAGE));
+    // Over it while there are no gestures, the arrows to the sidebar's places.
+    let main_overlay = gtk::Overlay::new();
+    main_overlay.set_child(Some(&content_vbox));
+    pages.add_named(&main_overlay, Some(MAIN_PAGE));
     let content_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content_box.set_hexpand(true);
     content_box.set_width_request(360);
@@ -1743,6 +1753,43 @@ pub fn build_ui(app: &gtk::Application) {
 
     let scrolled = gtk::ScrolledWindow::new();
     scrolled.set_vexpand(true);
+    // Over the page while there are no gestures: arrows to the sidebar's places, drawn where its
+    // rows are, as it scrolls and the window changes size.
+    let empty_arrows = {
+        let sidebar = sidebar.downgrade();
+        crate::ui::empty_gestures::area(move || {
+            let rows: Vec<gtk::Widget> = sidebar
+                .upgrade()
+                .map(|sidebar| {
+                    let mut rows = Vec::new();
+                    let mut index = 0;
+                    while let Some(row) = sidebar.row_at_index(index) {
+                        rows.push(row.upcast::<gtk::Widget>());
+                        index += 1;
+                    }
+                    rows
+                })
+                .unwrap_or_default();
+            // The row of every gesture, the categories, then the setup pages, Settings last.
+            let setups = SetupPage::ALL.len();
+            let actions = if rows.len() > setups + 1 { rows[1..rows.len() - setups].to_vec() } else { Vec::new() };
+            crate::ui::empty_gestures::Targets {
+                gestures: rows.first().cloned(),
+                actions,
+                settings: (rows.len() > setups).then(|| rows[rows.len() - 1].clone()),
+            }
+        })
+    };
+    empty_arrows.set_visible(false);
+    {
+        let arrows = empty_arrows.downgrade();
+        sidebar_scrolled.vadjustment().connect_value_changed(move |_| {
+            if let Some(arrows) = arrows.upgrade() {
+                arrows.queue_draw();
+            }
+        });
+    }
+    main_overlay.add_overlay(&empty_arrows);
     content_vbox.append(&scrolled);
 
     let list_container = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1821,6 +1868,7 @@ pub fn build_ui(app: &gtk::Application) {
         show_after_search: None,
         dbus_conn,
         empty_state_box,
+        empty_arrows,
         action_options: Vec::new(),
         app_templates: Vec::new(),
         visible_suggestions: Vec::new(),
