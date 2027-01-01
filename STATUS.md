@@ -26,6 +26,7 @@ decided yet).
 | Drawing example in the welcome, in the welcome animation's style: the pointer draws a smooth glowing curve, no mouse | done | done | `macos/Sources/GestureDemo.swift`, `ui/gesture_demo.rs`. |
 | Wordless animation on the first welcome screen: smooth strokes inside and outside the window, then the action | done | done | "Noturno brilhante" style chosen. `macos/Sources/WelcomeAnimation.swift`, `ui/welcome_animation.rs`. With Reduce Motion on, macOS shows a play button; Linux always plays it. Without sentences saying what comes next. |
 | "Devices" in Settings: which mice, touchpads and tablets draw | decide | done | macOS has "Touchpad Gestures" only. |
+| An action wheel's details in one window: name (own wheels), gesture, the wheel large, and a popover on each direction to choose its action | done | pending | Design 1, "Roda grande", of the page "Tela da Action Wheel do Gestos" (claude.ai/artifact/6zgpFkpXDjECouSmqWv9b2). On macOS, in `macos/Sources/ActionDetails.swift` and `WheelEditor` in `macos/Sources/ActionWheels.swift`. Linux still has "Edit Wheel…" in the details, then a window for the slots. |
 | Menu bar shows while a Gestos window is open, also when it hides by itself | done | no | Only macOS changes the app from a menu bar icon to a regular app. `takeMenuBar()` in `macos/Sources/GestosApp.swift`. Not yet tried on a Mac. |
 
 ## Pending work
@@ -34,7 +35,6 @@ Work that is open, and where it stands. Remove a line when it's done.
 
 | Work | Where | State |
 |---|---|---|
-| Redesign the Action Wheel screen: clicking the wheel's action row opens one window with everything, a name field when the wheel is a custom one, its items, and drawing its gesture | both | Not started. Draw the designs first, then build. |
 | Usability review with new screenshots | both | Not started. The screenshots in `docs` are from 10.1.1. |
 | Signing Mac builds made on a Mac with "Gestos Release Signing" | macOS | Decide. Mac builds are signed only by the GitHub workflow. The fix for importing the certificate with OpenSSL 3 is in master; it isn't checked whether a build on the Mac now signs with it. |
 | Installing the latest beta in the "Alpine GNOME" virtual machine | Linux | Waiting for the owner's yes to restart the machine. |

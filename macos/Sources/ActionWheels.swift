@@ -1,8 +1,8 @@
 // Action wheels, as on Linux: up to eight actions around the pointer, one in each direction, that
 // a gesture opens. Moving the pointer toward one picks it, and a click of the gesture button runs
 // it, or, if the user chose that, moving past the wheel's edge there. A click in the middle, Escape,
-// or a while without an action closes it. Each wheel is changed in a window of its own, which chooses
-// what each slot does.
+// or a while without an action closes it. Each wheel is changed in its details, in one window with
+// its name, its gesture and its slots, where a slot's popover chooses what it does.
 
 import SwiftUI
 
@@ -408,132 +408,27 @@ struct WheelChange: Encodable {
     var name: String?
 }
 
-/// The slot whose action is being chosen.
-private struct SlotPick: Identifiable {
-    var wheel: WheelPage
-    var slot: Int
-    var id: String { "\(wheel.id)-\(slot)" }
-}
-
-/// Changes a wheel's slots, Gestos's own or one of the user's. A new one is then in the list, where
-/// its details set its gesture, and one left without actions or a name isn't kept.
-struct WheelSheet: View {
-    let id: String
-    let isNew: Bool
-    let close: () -> Void
-    @ObservedObject private var model = GesturesWindowModel.shared
-    @State private var wheel: WheelPage?
-    /// The name a new wheel was made with.
-    @State private var firstName: String?
-    @State private var picking: SlotPick?
-    @State private var renaming = false
-    @State private var newName = ""
-    @State private var removing = false
-    @State private var problem: String?
-
-    var body: some View {
-        VStack(spacing: 18) {
-            VStack(spacing: 6) {
-                Text(wheel?.title ?? "").font(.headline)
-                Text("Click a slot to choose its action").foregroundStyle(.secondary)
-            }
-            if let wheel {
-                WheelEditor(wheel: wheel) { slot in picking = SlotPick(wheel: wheel, slot: slot) }
-                HStack(spacing: 12) {
-                    if wheel.builtIn {
-                        Button("Restore Wheel") { apply(WheelChange(kind: "restore_wheel", wheel: id)) }
-                            .disabled(!wheel.changed)
-                            .help("Make every slot do what Gestos has there")
-                    } else if isNew {
-                        // Once made, its details do both.
-                        Button("Rename…") {
-                            newName = wheel.name
-                            renaming = true
-                        }
-                        Button("Delete Wheel", role: .destructive) { removing = true }
-                    }
-                    Spacer()
-                    Button("Done", action: done).keyboardShortcut(.defaultAction)
-                }
-            }
-            if let problem {
-                Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red)
-            }
-        }
-        .padding(24)
-        .frame(width: 524)
-        // Escape is done too, as every change is saved as it's made.
-        .interactiveDismissDisabled()
-        .onExitCommand(perform: done)
-        .onAppear(perform: load)
-        .sheet(item: $picking) { pick in
-            SlotPicker(wheel: pick.wheel, slot: pick.slot) { change in
-                picking = nil
-                if let change { apply(change) }
-            }
-        }
-        .alert("Rename Wheel", isPresented: $renaming) {
-            TextField("Name", text: $newName)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") { apply(WheelChange(kind: "rename", wheel: id, name: newName)) }
-        }
-        .confirmationDialog("Delete the wheel \u{201c}\(wheel?.name ?? "")\u{201d}?", isPresented: $removing) {
-            Button("Delete", role: .destructive) {
-                if apply(WheelChange(kind: "remove", wheel: id)) { close() }
-            }
-        }
-    }
-
-    private func load() {
-        guard let found = WheelPage.find(id) else { return }
-        wheel = found
-        if firstName == nil { firstName = wheel?.name }
-    }
-
-    /// Saves a change, shows it, and has every page read itself again, as the wheels are actions too.
-    /// Whether it was saved.
-    @discardableResult
-    private func apply(_ change: WheelChange) -> Bool {
-        switch call(gestos_change_wheels, change, as: String.self) {
-        case .success:
-            problem = nil
-            load()
-            model.changed()
-            return true
-        case .failure(let failure):
-            problem = failure
-            return false
-        }
-    }
-
-    private func done() {
-        guard isNew, let wheel else {
-            close()
-            return
-        }
-        // Its row, which sets its gesture, is selected. One left as it was made isn't kept.
-        if wheel.name == firstName, wheel.slots.allSatisfy({ $0.action == nil }) {
-            apply(WheelChange(kind: "remove", wheel: id))
-        } else {
-            model.pageSearch = ""
-            model.selected = OptionShown.wheelRowID(id)
-            model.changed()
-        }
-        close()
-    }
-}
-
-/// The wheel as it opens, smaller: its eight slots around its name, each a button that chooses its
-/// action. A slot changed in Gestos's wheel has a yellow dot.
-private struct WheelEditor: View {
+/// The wheel as it opens, drawn large in its details: its eight slots around its name, each a
+/// button that chooses its action in a popover beside it. A slot changed in Gestos's wheel has a
+/// yellow dot, and the slot whose action is being chosen is outlined.
+struct WheelEditor<Chooser: View>: View {
     let wheel: WheelPage
-    let choose: (Int) -> Void
-    private let across: CGFloat = 172
-    private let down: CGFloat = 104
-    private let slotWidth: CGFloat = 120
-    private let slotHeight: CGFloat = 54
+    /// The slot whose action is being chosen, if one is.
+    @Binding var picked: Int?
+    /// What chooses a slot's action, in its popover.
+    let chooser: (Int) -> Chooser
+    private let across: CGFloat = 180
+    private let down: CGFloat = 112
+    private let slotWidth: CGFloat = 116
+    private let slotHeight: CGFloat = 52
     private var width: CGFloat { 2 * across + slotWidth + 12 }
     private var height: CGFloat { 2 * down + slotHeight + 12 }
+
+    init(wheel: WheelPage, picked: Binding<Int?>, @ViewBuilder chooser: @escaping (Int) -> Chooser) {
+        self.wheel = wheel
+        _picked = picked
+        self.chooser = chooser
+    }
 
     var body: some View {
         ZStack {
@@ -542,8 +437,8 @@ private struct WheelEditor: View {
                 .frame(width: 2 * (across + 30), height: 2 * (down + 30))
             Circle()
                 .fill(Color.primary.opacity(0.1))
-                .frame(width: 80, height: 80)
-            Text(wheel.name).font(.headline).lineLimit(1).frame(width: 72)
+                .frame(width: 84, height: 84)
+            Text(wheel.name).font(.headline).lineLimit(1).frame(width: 76)
             ForEach(Array(wheel.slots.enumerated()), id: \.offset) { index, slot in
                 let offset = WheelGeometry.offset(index, across: across, down: down)
                 slotButton(slot, index)
@@ -553,27 +448,42 @@ private struct WheelEditor: View {
         .frame(width: width, height: height)
     }
 
+    /// Whether a slot's popover is open.
+    private func choosing(_ index: Int) -> Binding<Bool> {
+        Binding(get: { picked == index }, set: { open in
+            if open {
+                picked = index
+            } else if picked == index {
+                picked = nil
+            }
+        })
+    }
+
     private func slotButton(_ slot: WheelPageSlot, _ index: Int) -> some View {
         let empty = slot.action == nil
+        let isPicked = picked == index
         var help = "\(slot.direction): \(empty ? "empty" : slot.label)"
         if slot.changed {
             help += "\nChanged. Gestos has \(slot.defaultLabel ?? "nothing") here."
         }
         return Button {
-            choose(index)
+            picked = index
         } label: {
             VStack(spacing: 3) {
                 if !empty {
                     Image(systemName: slot.symbol)
                 }
-                Text(slot.opensWheel ? "\(slot.label) ›" : slot.label)
+                Text(empty ? "Empty" : slot.opensWheel ? "\(slot.label) ›" : slot.label)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .foregroundStyle(empty ? .secondary : .primary)
             .frame(width: slotWidth, height: slotHeight)
             .background {
-                if empty {
+                if isPicked {
+                    RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(0.12))
+                    RoundedRectangle(cornerRadius: 14).strokeBorder(Color.accentColor, lineWidth: 2)
+                } else if empty {
                     RoundedRectangle(cornerRadius: 14)
                         .strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                 } else {
@@ -591,21 +501,25 @@ private struct WheelEditor: View {
         .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(help)
+        .popover(isPresented: choosing(index), arrowEdge: .bottom) {
+            chooser(index)
+        }
     }
 }
 
-/// Chooses what a slot does: an action from the list, which can be searched, another wheel, or
-/// nothing. The list starts with the wheel's own kinds of actions. A slot of Gestos's wheel that was changed says what Gestos has there, and puts it back.
-private struct SlotPicker: View {
+/// Chooses what a slot does, in its popover: an action from the list, which can be searched,
+/// another wheel, or nothing. The list starts with the wheel's own kinds of actions. A slot of
+/// Gestos's wheel that was changed says what Gestos has there, and puts it back.
+struct SlotChooser: View {
     let wheel: WheelPage
     let slot: Int
-    let done: (WheelChange?) -> Void
+    let done: (WheelChange) -> Void
     @State private var groups: [WheelActionGroup] = []
 
     var body: some View {
         let current = wheel.slots[slot]
-        VStack(alignment: .leading, spacing: 12) {
-            Text("\(wheel.name) – \(current.direction)").font(.headline)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(current.direction).font(.headline)
             if current.changed {
                 HStack {
                     VStack(alignment: .leading) {
@@ -624,14 +538,9 @@ private struct SlotPicker: View {
                 Button("Empty") { done(WheelChange(kind: "slot", wheel: wheel.id, slot: slot)) }
                     .help("Leave this slot empty")
             }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { done(nil) }
-                    .keyboardShortcut(.cancelAction)
-            }
         }
-        .padding(16)
-        .frame(width: 460, height: 600)
+        .padding(14)
+        .frame(width: 340, height: 440)
         .onAppear {
             if case .success(let found) = wheel.id.withCString({ answer(gestos_wheel_actions($0), as: [WheelActionGroup].self) }) {
                 groups = found

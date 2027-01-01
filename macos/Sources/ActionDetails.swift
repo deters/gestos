@@ -12,6 +12,8 @@ struct ActionDetails {
     /// The action wheel it opens, and the action template it runs, if it does.
     var wheel: String?
     var template: String?
+    /// Whether it opens a wheel just made, which isn't kept if it's closed as it was made.
+    var isNewWheel = false
 
     init(gesture: Shown) {
         draft = Draft.existing(gesture)
@@ -30,6 +32,15 @@ struct ActionDetails {
         template = option.template
     }
 
+    /// For a wheel just made, by its ID, which has no gesture yet.
+    init(newWheel id: String) {
+        draft = Draft(option: "action-wheel \(id)")
+        own = false
+        wheel = id
+        template = nil
+        isNewWheel = true
+    }
+
     /// Whether its gesture is all there is to change, so that it's drawn without the details.
     var onlyDraws: Bool {
         !own && wheel == nil && template == nil && draft.info?.worksHere != false
@@ -44,12 +55,19 @@ struct DetailsSheet: View {
     private let own: Bool
     private let wheel: String?
     private let template: String?
+    private let isNewWheel: Bool
 
     @ObservedObject private var model = GesturesWindowModel.shared
     @State private var info: OptionInfo?
-    /// The action wheel it opens, if it's one the user made, and its name as it's typed.
+    /// The action wheel it opens, with its slots, and the same if it's one the user made, with its
+    /// name as it's typed.
+    @State private var wheelPage: WheelPage?
     @State private var ownWheel: WheelPage?
     @State private var wheelName = ""
+    /// The name a new wheel was made with.
+    @State private var firstWheelName: String?
+    /// The wheel's slot whose action is being chosen.
+    @State private var picking: Int?
     @State private var opened: Opened?
     @State private var removingWheel = false
     @State private var problem: String?
@@ -59,7 +77,7 @@ struct DetailsSheet: View {
 
     /// The window open over it.
     private enum Opened: String, Identifiable {
-        case keys, command, steps, wheel, template
+        case keys, command, steps, template
         var id: String { rawValue }
     }
 
@@ -69,6 +87,7 @@ struct DetailsSheet: View {
         own = details.own
         wheel = details.wheel
         template = details.template
+        isNewWheel = details.isNewWheel
     }
 
     private var hasGesture: Bool { draft.id != nil }
@@ -94,10 +113,44 @@ struct DetailsSheet: View {
     }
 
     private var hasSettings: Bool {
-        shownKeys != nil || info?.detail == "command" || info?.detail == "steps" || wheel != nil || template != nil
+        shownKeys != nil || info?.detail == "command" || info?.detail == "steps" || template != nil
     }
 
     var body: some View {
+        Group {
+            if wheel != nil {
+                wheelContent
+            } else {
+                actionContent
+            }
+        }
+        .padding(20)
+        .frame(width: wheel != nil ? 600 : 440)
+        // Escape closes it too, as every change is saved as it's made, but not a name being typed.
+        .interactiveDismissDisabled()
+        .onExitCommand {
+            draft = saved
+            wheelName = ownWheel?.name ?? ""
+            finish()
+        }
+        .onAppear {
+            refresh()
+            loadWheel()
+        }
+        .onChange(of: draft) { _, _ in refresh() }
+        .onChange(of: naming) { _, isNaming in
+            if !isNaming { saveName() }
+        }
+        .sheet(item: $opened) { window($0) }
+        .confirmationDialog("Delete the wheel \u{201c}\(ownWheel?.name ?? "")\u{201d}?", isPresented: $removingWheel) {
+            Button("Delete", role: .destructive, action: removeWheel)
+        } message: {
+            Text("Its gesture is deleted too. Slots of other wheels that open it become empty.")
+        }
+    }
+
+    /// The details of any action but a wheel.
+    private var actionContent: some View {
         VStack(spacing: 16) {
             Text(title).font(.headline).lineLimit(1).truncationMode(.middle)
             gestureButton
@@ -136,28 +189,83 @@ struct DetailsSheet: View {
                 Button("Done", action: done).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 440)
-        // Escape closes it too, as every change is saved as it's made, but not a name being typed.
-        .interactiveDismissDisabled()
-        .onExitCommand {
-            draft = saved
-            wheelName = ownWheel?.name ?? ""
-            model.flow = nil
+    }
+
+    /// A wheel's details, all in one window, as the wheel opens: its name, if the user made it,
+    /// its gesture, and its slots around it, each of which chooses its action in a popover.
+    private var wheelContent: some View {
+        VStack(spacing: 14) {
+            Text(wheelPage?.title ?? title).font(.headline).lineLimit(1).truncationMode(.middle)
+            Boxed {
+                if ownWheel != nil {
+                    nameRow
+                    RowDivider()
+                }
+                SettingsRow(title: "Gesture") { wheelGesture }
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text("Actions").fontWeight(.semibold)
+                Spacer()
+                Text("Click a direction to choose its action").font(.callout).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 4)
+            if let wheelPage {
+                WheelEditor(wheel: wheelPage, picked: $picking) { slot in
+                    SlotChooser(wheel: wheelPage, slot: slot) { change in
+                        picking = nil
+                        changeWheel(change)
+                    }
+                }
+            }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 12) {
+                if let wheelPage, wheelPage.builtIn {
+                    Button("Restore Wheel") { changeWheel(WheelChange(kind: "restore_wheel", wheel: wheel)) }
+                        .disabled(!wheelPage.changed)
+                        .help("Make every slot do what Gestos has there")
+                } else if ownWheel != nil {
+                    Button("Delete Wheel", role: .destructive, action: delete)
+                }
+                Spacer()
+                Button("Done", action: done).keyboardShortcut(.defaultAction)
+            }
         }
-        .onAppear {
-            refresh()
-            loadWheel()
+    }
+
+    /// A wheel's gesture, small, which draws it when clicked, and the buttons that draw and clear it.
+    @ViewBuilder private var wheelGesture: some View {
+        Button(action: draw) {
+            Group {
+                if hasGesture {
+                    DrawingThumbnail(points: draft.points, held: draft.held, apps: [])
+                } else {
+                    Image(systemName: "hand.draw").font(.system(size: 20)).foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(6)
+            .frame(width: 112, height: 56)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 8)
+                if hasGesture {
+                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                    shape.strokeBorder(Color(nsColor: .separatorColor))
+                } else {
+                    shape.strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                }
+            }
+            .contentShape(Rectangle())
         }
-        .onChange(of: draft) { _, _ in refresh() }
-        .onChange(of: naming) { _, isNaming in
-            if !isNaming { saveName() }
-        }
-        .sheet(item: $opened) { window($0) }
-        .confirmationDialog("Delete the wheel \u{201c}\(ownWheel?.name ?? "")\u{201d}?", isPresented: $removingWheel) {
-            Button("Delete", role: .destructive, action: removeWheel)
-        } message: {
-            Text("Its gesture is deleted too. Slots of other wheels that open it become empty.")
+        .buttonStyle(.plain)
+        .accessibilityLabel(hasGesture ? "Draw the gesture again" : "Draw Gesture")
+        VStack(alignment: .leading, spacing: 6) {
+            Button(hasGesture ? "Draw Again…" : "Draw Gesture…", action: draw)
+            if hasGesture {
+                Button("Clear Gesture", action: clear)
+            }
         }
     }
 
@@ -238,11 +346,6 @@ struct DetailsSheet: View {
                 Button("Edit Steps…") { opened = .steps }
             }
         }
-        if wheel != nil {
-            SettingsRow(title: "Slots") {
-                Button("Edit Wheel…") { opened = .wheel }
-            }
-        }
         if template != nil {
             SettingsRow(title: "Steps") {
                 Button("Customize Steps…") { opened = .template }
@@ -288,10 +391,6 @@ struct DetailsSheet: View {
             } cancel: {
                 close()
             }
-        case .wheel:
-            if let wheel {
-                WheelSheet(id: wheel, isNew: false, close: close)
-            }
         case .template:
             if let template {
                 TemplateSheet(id: template, close: close)
@@ -306,9 +405,27 @@ struct DetailsSheet: View {
     }
 
     private func loadWheel() {
-        guard let wheel, let page = WheelPage.find(wheel), !page.builtIn else { return }
+        guard let wheel, let page = WheelPage.find(wheel) else { return }
+        wheelPage = page
+        if firstWheelName == nil { firstWheelName = page.name }
+        guard !page.builtIn else { return }
         ownWheel = page
         wheelName = page.name
+    }
+
+    /// Saves a change to the wheel's slots, shows it, and has every page read itself again, as the
+    /// wheels are actions too.
+    private func changeWheel(_ change: WheelChange) {
+        guard saveName() else { return }
+        switch call(gestos_change_wheels, change, as: String.self) {
+        case .success:
+            problem = nil
+            loadWheel()
+            refresh()
+            model.changed()
+        case .failure(let failure):
+            problem = failure
+        }
     }
 
     /// Changes what isn't its name, and saves it. If it can't be saved, only the name typed stays.
@@ -375,7 +492,24 @@ struct DetailsSheet: View {
     }
 
     private func done() {
-        if saveName() { model.flow = nil }
+        if saveName() { finish() }
+    }
+
+    /// Closes it. A wheel just made is then selected in the list, or isn't kept if it was left as
+    /// it was made, with no actions, gesture or other name.
+    private func finish() {
+        if isNewWheel, let wheel {
+            let page = WheelPage.find(wheel)
+            let untouched = page.map { $0.name == firstWheelName && $0.slots.allSatisfy { $0.action == nil } } ?? false
+            if untouched && saved.id == nil {
+                _ = call(gestos_change_wheels, WheelChange(kind: "remove", wheel: wheel), as: String.self)
+            } else if page != nil {
+                model.pageSearch = ""
+                model.selected = OptionShown.wheelRowID(wheel)
+            }
+            model.changed()
+        }
+        model.flow = nil
     }
 
     /// Deletes the gesture, which can be undone, and leaves the action, which can have another.
