@@ -21,8 +21,8 @@ decided yet).
 | Tour of the window: a spotlight on "Your Gestures", the actions and Settings, opening each page | done | pending | `macos/Sources/Tour.swift`. Ends on "Your Gestures". |
 | Empty "Your Gestures": three still pencil-sketch arrows with short notes point to the gestures list, the action categories and Settings | done | done | Design "Três setas" (page "Lista vazia de gestos do Gestos"), drawn in pencil and still. `macos/Sources/EmptyGestures.swift`; Linux in `ui/empty_gestures.rs`, where a row scrolled out of sight is pointed to at the page's edge. |
 | Settings rows "Welcome to Gestos" and "Show Tour" | done | pending | Also in the Help menu on macOS. |
-| "Draw Gesture" as a card: the action's name, a dotted area, the three steps under it | done | pending | Linux draws over the whole screen too, with the older layout. |
-| "Draw Gesture" opens with an empty area, with no example, until a drawing is made | done | pending | `macos/Sources/GestureRecorder.swift`. |
+| "Draw Gesture" as a card: the action's name, a dotted area, the three steps under it | done | done | Both darken the whole screen around the card. |
+| "Draw Gesture" opens with an empty area, with no example, until a drawing is made | done | done | `macos/Sources/GestureRecorder.swift`, `ui/gesture_recorder.rs`. |
 | Drawing example in the welcome, in the welcome animation's style: the pointer draws a smooth glowing curve, no mouse | done | pending | `macos/Sources/GestureDemo.swift`; Linux has `ui/gesture_demo.rs`. |
 | Wordless animation on the first welcome screen: smooth strokes inside and outside the window, then the action | done | pending | "Noturno brilhante" style chosen. `macos/Sources/WelcomeAnimation.swift`. With Reduce Motion on, it shows a play button. Without sentences saying what comes next. |
 | "Devices" in Settings: which mice, touchpads and tablets draw | decide | done | macOS has "Touchpad Gestures" only. |

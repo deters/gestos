@@ -2099,6 +2099,21 @@ pub fn build_ui(app: &gtk::Application) {
          window.draw-layer button:not(.suggested-action) { background-color: rgba(255, 255, 255, 0.15); }\n\
          window.draw-layer button:not(.suggested-action):hover { background-color: rgba(255, 255, 255, 0.25); }\n\
          @keyframes draw-layer-in { from { opacity: 0; } to { opacity: 1; } }\n\
+         window.draw-layer { background: rgba(0, 0, 0, 0.75); }\n\
+         .draw-card { background: rgb(28, 28, 28); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 20px; padding: 28px 36px 22px 36px; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5); }\n\
+         .draw-area { background: rgb(18, 18, 36); border-radius: 16px; }\n\
+         .apps-chip { padding: 3px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); }\n\
+         .step-chip { padding: 5px 12px 5px 6px; border-radius: 999px; }\n\
+         .step-chip .step-mark { min-width: 18px; min-height: 18px; border-radius: 999px; font-size: 0.8em; font-weight: bold; }\n\
+         .step-chip .step-text { font-weight: 600; }\n\
+         window.draw-layer .step-now { background: rgb(74, 163, 255); }\n\
+         window.draw-layer .step-now label { color: black; }\n\
+         window.draw-layer .step-now .step-mark { background: rgba(0, 0, 0, 0.75); color: white; }\n\
+         .step-done { background: alpha(@accent_bg_color, 0.25); }\n\
+         .step-done .step-mark { background: rgba(255, 255, 255, 0.12); }\n\
+         .step-later { background: rgba(255, 255, 255, 0.08); }\n\
+         window.draw-layer .step-later label { color: rgba(255, 255, 255, 0.6); }\n\
+         .step-later .step-mark { background: rgba(255, 255, 255, 0.12); }\n\
          .dialog-content scrolledwindow > undershoot.bottom { box-shadow: inset 0 -12px 12px -12px alpha(black, 0.25); }\n\
          .dialog-content scrolledwindow > undershoot.top { box-shadow: inset 0 12px 12px -12px alpha(black, 0.25); }\n"
     );
