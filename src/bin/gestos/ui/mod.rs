@@ -5,6 +5,7 @@ pub mod keyboard_steps;
 pub mod app_picker;
 pub mod gesture_canvas;
 pub mod gesture_demo;
+pub mod empty_gestures;
 pub mod gesture_recorder;
 pub mod editor;
 pub mod settings;

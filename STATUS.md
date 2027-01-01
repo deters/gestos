@@ -19,7 +19,7 @@ decided yet).
 | Main window hidden while the welcome is open, shown when it ends | done | pending | |
 | Try the gesture in the welcome without running its action | done | pending | Uses `editing::recognized` and `gestos_recognized_gesture` (macOS). |
 | Tour of the window: a spotlight on "Your Gestures", the actions and Settings, opening each page | done | pending | `macos/Sources/Tour.swift`. Ends on "Your Gestures". |
-| Empty "Your Gestures": three still pencil-sketch arrows with short notes point to the gestures list, the action categories and Settings | done | pending | Design "Três setas" (page "Lista vazia de gestos do Gestos"), drawn in pencil and still. `macos/Sources/EmptyGestures.swift`. Linux shows "No Gestures" with one sentence. |
+| Empty "Your Gestures": three still pencil-sketch arrows with short notes point to the gestures list, the action categories and Settings | done | done | Design "Três setas" (page "Lista vazia de gestos do Gestos"), drawn in pencil and still. `macos/Sources/EmptyGestures.swift`; Linux in `ui/empty_gestures.rs`, where a row scrolled out of sight is pointed to at the page's edge. |
 | Settings rows "Welcome to Gestos" and "Show Tour" | done | pending | Also in the Help menu on macOS. |
 | "Draw Gesture" as a card: the action's name, a dotted area, the three steps under it | done | pending | Linux draws over the whole screen too, with the older layout. |
 | "Draw Gesture" opens with an empty area, with no example, until a drawing is made | done | pending | `macos/Sources/GestureRecorder.swift`. |

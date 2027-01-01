@@ -25,6 +25,8 @@ pub struct AppState {
     pub show_after_search: Option<String>,
     pub dbus_conn: Option<zbus::blocking::Connection>,
     pub empty_state_box: adw::StatusPage,
+    /// The arrows "Your Gestures" shows while there are none, pointing to the sidebar.
+    pub empty_arrows: gtk::DrawingArea,
     pub action_options: Vec<EditorActionOption>,
     /// Action templates offered only for some apps, on their pages.
     pub app_templates: Vec<crate::action_templates::ActionTemplate>,
