@@ -157,7 +157,10 @@ impl StepsEditor {
         });
         add("copy", |editor| editor.add(KeyStep::Copy(CopyKind::Files)));
         add("paste", |editor| editor.add(KeyStep::Paste));
-        add("action", |editor| editor.choose_action(None));
+        add("action", |editor| {
+            let anchor = editor.add_menu.clone().upcast::<gtk::Widget>();
+            editor.choose_action(None, &anchor);
+        });
         add("wait", |editor| editor.add(KeyStep::Wait(NEW_WAIT_MILLIS)));
         add("run", |editor| editor.edit_command(None));
         add("show", |editor| editor.add(KeyStep::Show(NEW_SHOW_SECONDS)));
@@ -478,7 +481,7 @@ impl StepsEditor {
                 };
                 let button = value_button(Some(gtk::Image::from_icon_name(&icon)), &name, "Choose Another Action");
                 let editor = Rc::clone(self);
-                button.connect_clicked(move |_| editor.choose_action(Some(i)));
+                button.connect_clicked(move |button| editor.choose_action(Some(i), button.upcast_ref()));
                 content.append(&button);
             }
             KeyStep::Show(seconds) => {
@@ -497,11 +500,19 @@ impl StepsEditor {
         crate::ui::app_picker::open_app_picker(&self.parent, &[], false, move |app| editor.set(i, KeyStep::Open(app)));
     }
 
-    /// Asks for one of Gestos's actions. One that's a shortcut or a command is that step itself.
-    fn choose_action(self: &Rc<Self>, i: Option<usize>) {
+    /// Asks for one of Gestos's actions, in a popover on the step's value, or for a new step on
+    /// "Add Step…". One that's a shortcut or a command is that step itself.
+    fn choose_action(self: &Rc<Self>, i: Option<usize>, anchor: &gtk::Widget) {
         let Some(state_rc) = self.state.upgrade() else { return };
         let editor = Rc::clone(self);
-        crate::ui::action_wheels::choose_step(&state_rc, &self.parent, move |step| editor.set(i, step));
+        crate::ui::action_wheels::choose_step(&state_rc, anchor, move |step| editor.set(i, step));
+    }
+
+    /// Leaves out the sentence over the steps, for a heading over the editor that says it.
+    pub fn hide_intro(&self) {
+        if let Some(intro) = self.widget.first_child() {
+            intro.set_visible(false);
+        }
     }
 
     /// Opens the window to write a step's command in, or a new one's, which is only added once it's

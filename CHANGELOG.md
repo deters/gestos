@@ -37,9 +37,9 @@ and Gestos follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Make Images Half the Size" now puts "Small" at the start of the name, such as "Small Photo.png". (Linux)
 - "Compress PDFs" now says how many PDFs it made smaller. It no longer shows their sizes. (Linux)
 - "Run Command in Shell" can now have a name.
-- "Custom Keyboard Shortcut", "Run Command in Shell" and "Advanced Action" no longer ask for a drawing. They add the new action to the list, and you can set its gesture there.
-- The details of a custom keyboard shortcut, of "Run Command in Shell" and of "Advanced Action" now show everything in one window, as the details of an action wheel do. The name and the gesture are at the top, and the keys, the command or the steps are under them. Click the keys to record new ones. A new one opens this window, and Gestos keeps it when it has keys, a command or a step. (macOS)
-- "Do a Gestos Action" in "Advanced Action" now chooses the action in a popover next to the step, as a direction of an action wheel does. (macOS)
+- "Custom Keyboard Shortcut", "Run Command in Shell" and "Advanced Action" no longer ask for a drawing first. You can set the gesture in their details at any time.
+- The details of a custom keyboard shortcut, of "Run Command in Shell" and of "Advanced Action" now show everything in one window, as the details of an action wheel do. The name and the gesture are at the top, and the keys, the command or the steps are under them. Click the keys to record new ones. A new one opens this window, and Gestos keeps it when it has keys, a command or a step.
+- "Do a Gestos Action" in "Advanced Action" now chooses the action in a popover next to the step, as a direction of an action wheel does.
 - The row of a custom keyboard shortcut that has a name now also shows its keys, such as "New Note (Ctrl+Shift+P)", or "New Note (⇧⌘P)" on a Mac.
 - "Set Shortcut" now says when another gesture or a standard shortcut already uses the keys. You can still use them.
 - A new installation now starts with no gestures. Before, Gestos made nine gestures the first time it started on a Mac. On Linux, Gestos could copy gestures from a file that an older version left in a system folder. Gestures that you already have do not change.

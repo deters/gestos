@@ -2097,6 +2097,7 @@ pub fn build_ui(app: &gtk::Application) {
          .build-your-own label { font-weight: bold; }\n\
          .gesture-missing { border: 2px dashed alpha(@accent_color, 0.5); background: alpha(@accent_bg_color, 0.06); }\n\
          .gesture-drawn { background: alpha(currentColor, 0.04); }\n\
+         .keys-recording { box-shadow: inset 0 0 0 2px @accent_bg_color; background: alpha(@accent_bg_color, 0.12); }\n\
          togglebutton.key-held, button.key-held { box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.6); }\n\
          window.draw-layer { background: rgba(0, 0, 0, 0.4); animation: draw-layer-in 150ms; }\n\
          window.draw-layer.dark { background: rgba(0, 0, 0, 0.75); }\n\

@@ -387,8 +387,9 @@ pub fn shown_action(state: &AppState, written: &str) -> (String, String) {
     (action.get_icon_name().to_string(), name)
 }
 
-/// Asks for one of Gestos's actions for a step of an advanced action, over `parent`.
-pub fn choose_step(state_rc: &Rc<RefCell<AppState>>, parent: &gtk::Window, chosen: impl Fn(KeyStep) + 'static) {
+/// Asks for one of Gestos's actions for a step of an advanced action, in a popover on `anchor`, as
+/// a wheel's slot chooses its action.
+pub fn choose_step(state_rc: &Rc<RefCell<AppState>>, anchor: &impl IsA<gtk::Widget>, chosen: impl Fn(KeyStep) + 'static) {
     let step_of = |action: &ActionType| gestos::key_steps::step_for_action(&action.to_string());
     let mut options: Vec<(Category, EditorActionOption)> = state_rc
         .borrow()
@@ -398,44 +399,37 @@ pub fn choose_step(state_rc: &Rc<RefCell<AppState>>, parent: &gtk::Window, chose
         .map(|option| (category_of(option), option.clone()))
         .collect();
     options.sort_by_key(|(category, _)| *category);
-    let window = chooser_window("Choose an Action", parent);
+    let popover = gtk::Popover::new();
+    popover.set_parent(anchor);
+    // It goes once it's closed, as the steps are made again after a change.
+    popover.connect_closed(|popover| {
+        let popover = popover.clone();
+        glib::idle_add_local_once(move || popover.unparent());
+    });
     let pick: Rc<dyn Fn(ActionType)> = {
-        let window = window.clone();
+        let popover = popover.downgrade();
+        let chosen = Rc::new(chosen);
         Rc::new(move |action| {
-            window.close();
+            if let Some(popover) = popover.upgrade() {
+                popover.popdown();
+            }
+            // Once the popover has closed, as the step it's on is made again.
             if let Some(step) = step_of(&action) {
-                chosen(step);
+                let chosen = Rc::clone(&chosen);
+                glib::idle_add_local_once(move || chosen(step));
             }
         })
     };
     let content = chooser_content();
+    content.set_size_request(CHOOSER_WIDTH, CHOOSER_HEIGHT);
+    let heading = gtk::Label::new(Some("Do a Gestos Action"));
+    heading.add_css_class("heading");
+    heading.set_xalign(0.0);
+    content.append(&heading);
     let search = add_action_list(&content, options, None, None, pick);
-    window.set_child(Some(&content));
-    window.present();
+    popover.set_child(Some(&content));
+    popover.popup();
     search.grab_focus();
-}
-
-/// A window to choose an action in, which Escape closes.
-fn chooser_window(title: &str, parent: &gtk::Window) -> gtk::Window {
-    let window = gtk::Window::builder()
-        .title(title)
-        .transient_for(parent)
-        .modal(true)
-        .default_width(460)
-        .default_height(600)
-        .build();
-    window.set_titlebar(Some(&gtk::HeaderBar::new()));
-    let keys = gtk::EventControllerKey::new();
-    let closing = window.downgrade();
-    keys.connect_key_pressed(move |_, key, _, _| match closing.upgrade() {
-        Some(window) if key == gdk::Key::Escape => {
-            window.close();
-            glib::Propagation::Stop
-        }
-        _ => glib::Propagation::Proceed,
-    });
-    window.add_controller(keys);
-    window
 }
 
 fn chooser_content() -> gtk::Box {
