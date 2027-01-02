@@ -2098,15 +2098,13 @@ pub fn build_ui(app: &gtk::Application) {
          .gesture-missing { border: 2px dashed alpha(@accent_color, 0.5); background: alpha(@accent_bg_color, 0.06); }\n\
          .gesture-drawn { background: alpha(currentColor, 0.04); }\n\
          togglebutton.key-held, button.key-held { box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.6); }\n\
-         window.draw-layer { background: rgba(0, 0, 0, 0.88); color: white; animation: draw-layer-in 150ms; }\n\
-         window.draw-layer label { color: white; }\n\
-         window.draw-layer button:not(.suggested-action) { background-color: rgba(255, 255, 255, 0.15); }\n\
-         window.draw-layer button:not(.suggested-action):hover { background-color: rgba(255, 255, 255, 0.25); }\n\
+         window.draw-layer { background: rgba(0, 0, 0, 0.4); animation: draw-layer-in 150ms; }\n\
+         window.draw-layer.dark { background: rgba(0, 0, 0, 0.75); }\n\
          @keyframes draw-layer-in { from { opacity: 0; } to { opacity: 1; } }\n\
-         window.draw-layer { background: rgba(0, 0, 0, 0.75); }\n\
-         .draw-card { background: rgb(28, 28, 28); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 20px; padding: 28px 36px 22px 36px; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5); }\n\
-         .draw-area { background: rgb(18, 18, 36); border-radius: 16px; }\n\
-         .apps-chip { padding: 3px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); }\n\
+         .draw-card { background: @window_bg_color; color: @window_fg_color; border: 1px solid alpha(@window_fg_color, 0.1); border-radius: 20px; padding: 28px 36px 22px 36px; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5); }\n\
+         .draw-area { background: @view_bg_color; border: 1px solid alpha(@window_fg_color, 0.12); border-radius: 16px; }\n\
+         window.draw-layer.dark .draw-area { background: rgb(18, 18, 36); }\n\
+         .apps-chip { padding: 3px 10px; border-radius: 999px; background: alpha(@window_fg_color, 0.07); }\n\
          .step-chip { padding: 5px 12px 5px 6px; border-radius: 999px; }\n\
          .step-chip .step-mark { min-width: 18px; min-height: 18px; border-radius: 999px; font-size: 0.8em; font-weight: bold; }\n\
          .step-chip .step-text { font-weight: 600; }\n\
@@ -2114,10 +2112,10 @@ pub fn build_ui(app: &gtk::Application) {
          window.draw-layer .step-now label { color: black; }\n\
          window.draw-layer .step-now .step-mark { background: rgba(0, 0, 0, 0.75); color: white; }\n\
          .step-done { background: alpha(@accent_bg_color, 0.25); }\n\
-         .step-done .step-mark { background: rgba(255, 255, 255, 0.12); }\n\
-         .step-later { background: rgba(255, 255, 255, 0.08); }\n\
-         window.draw-layer .step-later label { color: rgba(255, 255, 255, 0.6); }\n\
-         .step-later .step-mark { background: rgba(255, 255, 255, 0.12); }\n\
+         .step-done .step-mark { background: alpha(@window_fg_color, 0.12); }\n\
+         .step-later { background: alpha(@window_fg_color, 0.07); }\n\
+         window.draw-layer .step-later label { color: alpha(@window_fg_color, 0.6); }\n\
+         .step-later .step-mark { background: alpha(@window_fg_color, 0.12); }\n\
          .welcome-drawing { border: 1.5px dashed alpha(@accent_color, 0.35); border-radius: 12px; background: alpha(currentColor, 0.03); }\n\
          .welcome-card { padding: 8px; border-radius: 10px; }\n\
          .welcome-card:checked { background: alpha(@accent_bg_color, 0.12); box-shadow: inset 0 0 0 2px @accent_bg_color; color: @window_fg_color; }\n\
