@@ -812,7 +812,7 @@ struct FlowSheet: View {
         case .newAction(let draft):
             NewActionSheet(draft: draft)
         case .newWheel(let id):
-            WheelSheet(id: id, isNew: true) { model.flow = nil }
+            DetailsSheet(details: ActionDetails(newWheel: id))
         }
     }
 }
