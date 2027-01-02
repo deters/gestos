@@ -45,6 +45,14 @@ struct HeldKeycaps: View {
     }
 }
 
+/// A color for the light appearance and one for the dark, which follows the system's, as the rest of
+/// Gestos does.
+private func drawColor(light: NSColor, dark: NSColor) -> Color {
+    Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+    })
+}
+
 /// A window without a frame that takes the keyboard, for Escape and the keys held.
 private final class DrawPanel: NSPanel {
     var cancelled: (() -> Void)?
@@ -75,7 +83,6 @@ private final class DrawPanel: NSPanel {
             panel.backgroundColor = .clear
             panel.hasShadow = false
             panel.isReleasedWhenClosed = false
-            panel.appearance = NSAppearance(named: .darkAqua)
             panel.cancelled = { close() }
             if screen == main {
                 panel.contentView = NSHostingView(rootView: DrawView(name: name, apps: draft.apps, except: draft.id, current: current, drawn: { drawing in
@@ -121,7 +128,8 @@ private final class DrawPanel: NSPanel {
 /// the keys held while drawing it. Escape leaves the gesture as it was. On the Mac, unlike Linux,
 /// the drawing shows here, and drawing again replaces it, until it's set.
 struct DrawView: View {
-    static var shade: some View { Color.black.opacity(0.75).ignoresSafeArea() }
+    /// Darker in Dark Mode, where the screen is dark already.
+    static var shade: some View { drawColor(light: NSColor.black.withAlphaComponent(0.4), dark: NSColor.black.withAlphaComponent(0.75)).ignoresSafeArea() }
 
     let name: String
     let apps: [String]
@@ -155,12 +163,11 @@ struct DrawView: View {
         .padding(.top, 28)
         .padding(.bottom, 22)
         .frame(width: 640)
-        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.white.opacity(0.1)))
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Self.shade)
-        .environment(\.colorScheme, .dark)
         .onAppear(perform: start)
         .onDisappear(perform: stop)
     }
@@ -182,7 +189,7 @@ struct DrawView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .background(Color.primary.opacity(0.07), in: Capsule())
             }
         }
     }
@@ -200,7 +207,9 @@ struct DrawView: View {
                 .padding(12)
         }
         .frame(height: 290)
-        .background(Color(red: 0.07, green: 0.07, blue: 0.14), in: RoundedRectangle(cornerRadius: 16))
+        .background(drawColor(light: .controlBackgroundColor, dark: NSColor(red: 0.07, green: 0.07, blue: 0.14, alpha: 1)),
+                    in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color(nsColor: .separatorColor)))
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
@@ -226,7 +235,7 @@ struct DrawView: View {
     @ViewBuilder private var caption: some View {
         if let similar {
             Label("Very similar to “\(similar)”. Draw again to replace it.", systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.yellow)
+                .foregroundStyle(drawColor(light: .systemOrange, dark: .systemYellow))
         } else if shown != nil {
             Text("Draw again to replace it")
         } else {
@@ -437,7 +446,7 @@ struct DotGrid: View {
             while y < size.height {
                 var x = gap / 2
                 while x < size.width {
-                    context.fill(Path(ellipseIn: CGRect(x: x - 1.2, y: y - 1.2, width: 2.4, height: 2.4)), with: .color(.white.opacity(0.1)))
+                    context.fill(Path(ellipseIn: CGRect(x: x - 1.2, y: y - 1.2, width: 2.4, height: 2.4)), with: .color(Color.primary.opacity(0.12)))
                     x += gap
                 }
                 y += gap
@@ -466,7 +475,7 @@ struct StepChip: View {
             }
             .font(.caption.weight(.bold))
             .frame(width: 18, height: 18)
-            .background(state == .now ? Color.black.opacity(0.75) : Color.white.opacity(0.12), in: Circle())
+            .background(state == .now ? Color.black.opacity(0.75) : Color.primary.opacity(0.1), in: Circle())
             .foregroundStyle(state == .now ? Color.white : Color.primary)
             Text(text)
                 .font(.callout.weight(.semibold))
@@ -484,7 +493,7 @@ struct StepChip: View {
         switch state {
         case .now: return Color(red: 0.29, green: 0.64, blue: 1)
         case .done: return Color.accentColor.opacity(0.18)
-        case .later: return Color.white.opacity(0.08)
+        case .later: return Color.primary.opacity(0.07)
         }
     }
 }
