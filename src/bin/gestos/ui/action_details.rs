@@ -1,7 +1,9 @@
-//! The details of an action, which its row opens, as on macOS: its gesture, drawn by clicking it,
-//! its name, which can be changed if the user made it, and its settings, if it has any. Every change
-//! is saved as it's made. Drawing, recording keys and the other settings each have a window of their
-//! own over it. What makes a new action, and what customizes a template's steps, are here too.
+//! The details of an action, which its row opens, all in one window, as an action wheel's are and
+//! as on macOS: its name, if the user made it, and its gesture, small, in a box at the top, with what
+//! else it has to set; then, for a wheel, a custom shortcut, a command or an advanced action, what it
+//! does, large, changed in place; and under it, Delete. Every change is saved as it's made. A new
+//! shortcut, command or advanced action opens the same window, and is kept once it does something.
+//! What customizes a template's steps is here too.
 
 use crate::daemon::reload_daemon;
 use crate::own_actions;
@@ -11,9 +13,8 @@ use crate::ui::editor::{
     opens_in_editor, option_for_gesture, raw_movement, shortcut_notice, unique_gesture_name,
 };
 use crate::ui::gesture_recorder::{drawing_corner, open_gesture_recorder, DrawFor, Drawing, ModifierKeys};
-use crate::ui::keyboard_steps::{command_summary, keycaps, StepsEditor};
+use crate::ui::keyboard_steps::{keycaps, StepsEditor};
 use crate::ui::main_window::{dialog_parent, refresh_gesture_list, show_new_gesture};
-use crate::ui::shortcut_recorder::open_shortcut_recorder;
 use adw::prelude::*;
 use gestos::command_variables::ShellCommand;
 use gestos::config::{generate_unique_id, ActionType, Gesture, OwnAction};
@@ -22,18 +23,19 @@ use gtk::glib;
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
-const WIDTH: i32 = 460;
-/// A wheel's details are wider, for the wheel drawn large.
-const WHEEL_WIDTH: i32 = 600;
-/// How large a wheel's gesture is drawn beside its buttons.
+/// Wide enough for a wheel drawn large, and the same for every action, as on macOS.
+const WIDTH: i32 = 600;
+/// How large the gesture is drawn beside its buttons.
 const SMALL_DRAWING_WIDTH: i32 = 112;
 const SMALL_DRAWING_HEIGHT: i32 = 56;
 const STEPS_WIDTH: i32 = 600;
 /// Tall enough for a few steps, as the window doesn't grow as they're added.
 const STEPS_HEIGHT: i32 = 600;
 const MARGIN: i32 = 24;
-const DRAWING_HEIGHT: i32 = 160;
+/// How long the typing of a command or of the steps stops before they're saved.
+const WRITTEN_DELAY: Duration = Duration::from_millis(600);
 
 /// The action whose details are open, with its gesture, if it has one.
 #[derive(Clone)]
@@ -115,6 +117,18 @@ impl Subject {
     fn as_own(&self) -> OwnAction {
         OwnAction { action: self.action.to_string(), name: self.name.clone(), apps: self.apps.clone() }
     }
+
+    /// Whether one the user made does nothing yet: a shortcut without keys, a command without its
+    /// text, or an advanced action without steps. What it still needs, if so.
+    fn missing(&self) -> Option<&'static str> {
+        match &self.action {
+            _ if !self.own => None,
+            ActionType::Keypress(keys) if keys.is_empty() => Some("Record the shortcut first"),
+            ActionType::Execute(command) if command.trim().is_empty() => Some("Write the command first"),
+            ActionType::Keyboard(steps) if steps.is_empty() => Some("Add a step first"),
+            _ => None,
+        }
+    }
 }
 
 struct Details {
@@ -128,6 +142,17 @@ struct Details {
     /// What offers to undo clearing the gesture, which would make a second one once another is drawn.
     undo: RefCell<Option<adw::Toast>>,
     made_on_main_page: Cell<bool>,
+    /// Whether the action is kept: false for a new one of the user's, until it does something.
+    kept: Cell<bool>,
+    /// What can't be used until a new one is kept: what draws its gesture, and Delete.
+    until_kept: RefCell<Vec<gtk::Widget>>,
+    /// Whether a new shortcut's keys are recorded as soon as they show.
+    record_now: Cell<bool>,
+    /// A command or steps written in place, saved once the typing stops for a moment.
+    written: RefCell<Option<ActionType>>,
+    waiting: RefCell<Option<glib::SourceId>>,
+    /// The steps written in place, kept for as long as they show.
+    steps_editor: RefCell<Option<Rc<StepsEditor>>>,
 }
 
 /// Opens a gesture's details, from its row.
@@ -294,7 +319,7 @@ fn open(state_rc: &Rc<RefCell<AppState>>, subject: Subject) {
     if subject.only_draws() && ready {
         draw_only(state_rc, subject);
     } else {
-        open_details(state_rc, subject);
+        open_details(state_rc, subject, true);
     }
 }
 
@@ -346,9 +371,12 @@ fn draw_only(state_rc: &Rc<RefCell<AppState>>, subject: Subject) {
     open_gesture_recorder(&parent, state_rc, draw_for, on_set, on_clear);
 }
 
-fn open_details(state_rc: &Rc<RefCell<AppState>>, subject: Subject) -> Rc<Details> {
+/// Opens an action's details. `kept` is false for a new one of the user's, which is kept once it
+/// does something.
+fn open_details(state_rc: &Rc<RefCell<AppState>>, subject: Subject, kept: bool) -> Rc<Details> {
     let parent = dialog_parent(&state_rc.borrow());
-    let width = if matches!(subject.action, ActionType::OpenActionWheel(_)) { WHEEL_WIDTH } else { WIDTH };
+    let width = WIDTH;
+    let record_now = !kept && matches!(&subject.action, ActionType::Keypress(keys) if keys.is_empty());
     let (window, header, title) = window(&parent, &subject.title(), width);
     window.set_resizable(false);
     let done = gtk::Button::with_mnemonic("_Done");
@@ -371,6 +399,12 @@ fn open_details(state_rc: &Rc<RefCell<AppState>>, subject: Subject) -> Rc<Detail
         subject: RefCell::new(subject),
         undo: RefCell::new(None),
         made_on_main_page: Cell::new(made_on_main_page),
+        kept: Cell::new(kept),
+        until_kept: RefCell::new(Vec::new()),
+        record_now: Cell::new(record_now),
+        written: RefCell::new(None),
+        waiting: RefCell::new(None),
+        steps_editor: RefCell::new(None),
     });
     // The name is saved once it's typed: with Enter, on leaving the field, or with Done.
     details.name.connect_activate({
@@ -399,8 +433,19 @@ fn open_details(state_rc: &Rc<RefCell<AppState>>, subject: Subject) -> Rc<Detail
     done.connect_clicked({
         let details = Rc::clone(&details);
         move |_| {
+            details.save_written();
             if details.save_name() {
                 details.window.destroy();
+            }
+        }
+    });
+    // What's still being written is saved when it closes another way too, as with Escape. The
+    // details are kept until then, as the window lets go of its button first, and let go of then.
+    details.window.connect_destroy({
+        let details = Cell::new(Some(Rc::clone(&details)));
+        move |_| {
+            if let Some(details) = details.take() {
+                details.save_written();
             }
         }
     });
@@ -419,7 +464,7 @@ pub fn open_new_wheel(state_rc: &Rc<RefCell<AppState>>, id: &str) {
     let first_name = state_rc.borrow().config.action_wheels.find(id).map(|wheel| wheel.name);
     let name = option.name.clone();
     let subject = Subject { option, action: wheel_action.clone(), name, apps: Vec::new(), gesture: None, own: false };
-    let details = open_details(state_rc, subject);
+    let details = open_details(state_rc, subject, true);
     let (state_weak, id) = (Rc::downgrade(state_rc), id.to_string());
     details.window.connect_destroy(move |_| {
         let (state_weak, id, first_name, wheel_action) = (state_weak.clone(), id.clone(), first_name.clone(), wheel_action.clone());
@@ -453,17 +498,19 @@ impl Details {
         }
         let subject = self.subject.borrow().clone();
         self.show_title();
+        self.until_kept.borrow_mut().clear();
+        *self.steps_editor.borrow_mut() = None;
         if let ActionType::OpenActionWheel(id) = &subject.action {
             self.show_wheel(&state_rc, &subject, id);
             return;
         }
-        self.content.append(&self.gesture_button(&subject));
 
         let list = boxed_list();
         if subject.own {
             self.name.set_placeholder_text(Some(&subject.default_name()));
             list.append(&setting_row("Name", &self.name));
         }
+        list.append(&setting_row("Gesture", &self.gesture_row(&subject)));
         self.add_settings(&list, &subject);
         if !subject.apps.is_empty() {
             let apps = gtk::Label::new(Some(&crate::ui::app_picker::apps_named(&subject.apps)));
@@ -471,9 +518,8 @@ impl Details {
             apps.set_ellipsize(gtk::pango::EllipsizeMode::End);
             list.append(&setting_row("Works in", &apps));
         }
-        if list.first_child().is_some() {
-            self.content.append(&list);
-        }
+        self.content.append(&list);
+        self.add_middle(&state_rc, &subject);
         let status = state_rc.borrow().extension_status.clone();
         if let Some(needs) = subject.needs(&status) {
             self.content.append(&note(needs));
@@ -493,19 +539,9 @@ impl Details {
             self.name.set_placeholder_text(None);
             list.append(&setting_row("Name", &self.name));
         }
-        list.append(&setting_row("Gesture", &self.wheel_gesture(subject)));
+        list.append(&setting_row("Gesture", &self.gesture_row(subject)));
         self.content.append(&list);
-
-        let heading = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        let actions = gtk::Label::new(Some("Actions"));
-        actions.add_css_class("heading");
-        heading.append(&actions);
-        let hint = gtk::Label::new(Some("Click a direction to choose its action"));
-        hint.add_css_class("dim-label");
-        hint.set_hexpand(true);
-        hint.set_xalign(1.0);
-        heading.append(&hint);
-        self.content.append(&heading);
+        self.content.append(&part_heading("Actions", "Click a direction to choose its action"));
 
         let changed: Rc<dyn Fn()> = {
             let details = Rc::downgrade(self);
@@ -558,8 +594,9 @@ impl Details {
         self.content.append(&buttons);
     }
 
-    /// A wheel's gesture, small, which draws it when clicked, and the buttons that draw and clear it.
-    fn wheel_gesture(self: &Rc<Self>, subject: &Subject) -> gtk::Box {
+    /// The gesture, small, which draws it when clicked, and the buttons that draw and clear it. A new
+    /// action of the user's has to do something before its gesture is drawn.
+    fn gesture_row(self: &Rc<Self>, subject: &Subject) -> gtk::Box {
         let value = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let drawn = gtk::Button::new();
         drawn.set_size_request(SMALL_DRAWING_WIDTH, SMALL_DRAWING_HEIGHT);
@@ -609,6 +646,13 @@ impl Details {
         });
         value.append(&drawn);
         value.append(&side);
+        if let (false, Some(missing)) = (self.kept.get(), subject.missing()) {
+            for widget in [drawn.upcast_ref::<gtk::Widget>(), side.upcast_ref()] {
+                widget.set_sensitive(false);
+                widget.set_tooltip_text(Some(missing));
+                self.until_kept.borrow_mut().push(widget.clone());
+            }
+        }
         value
     }
 
@@ -618,54 +662,8 @@ impl Details {
         self.title.set_text(&title);
     }
 
-    /// The gesture, large, or room for one. Clicking it draws it.
-    fn gesture_button(self: &Rc<Self>, subject: &Subject) -> gtk::Button {
-        let inside = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        let button = gtk::Button::new();
-        button.set_size_request(-1, DRAWING_HEIGHT);
-        let label = match &subject.gesture {
-            Some(gesture) => {
-                let drawing = gtk::DrawingArea::new();
-                drawing.set_vexpand(true);
-                let points = gesture.points.clone();
-                drawing.set_draw_func(move |_, cr, width, height| {
-                    crate::ui::components::draw_gesture_path(cr, &points, width as f64, height as f64, None, true);
-                });
-                let overlay = gtk::Overlay::new();
-                overlay.set_child(Some(&drawing));
-                // The keys to hold show on the drawing, as they're part of the gesture.
-                overlay.add_overlay(&drawing_corner(&ModifierKeys::new(gesture.modifiers)));
-                inside.append(&overlay);
-                let again = gtk::Label::new(Some("Click to draw again"));
-                again.add_css_class("dim-label");
-                inside.append(&again);
-                button.add_css_class("gesture-drawn");
-                "Draw the gesture again"
-            }
-            None => {
-                inside.set_valign(gtk::Align::Center);
-                let icon = gtk::Image::from_icon_name("document-edit-symbolic");
-                icon.set_pixel_size(32);
-                icon.add_css_class("accent");
-                inside.append(&icon);
-                inside.append(&gtk::Label::new(Some("Click to draw a gesture")));
-                button.add_css_class("gesture-missing");
-                "Draw a gesture"
-            }
-        };
-        button.set_child(Some(&inside));
-        button.update_property(&[gtk::accessible::Property::Label(label)]);
-        let details = Rc::downgrade(self);
-        button.connect_clicked(move |_| {
-            if let Some(details) = details.upgrade() {
-                details.draw();
-            }
-        });
-        button
-    }
-
-    /// What the action has to set, each opened by a button, or only told, for keys that aren't the
-    /// user's.
+    /// What the action has to set that isn't its name or gesture, in the box with them: keys that
+    /// aren't the user's, only told, and a template's steps, opened by a button.
     fn add_settings(self: &Rc<Self>, list: &gtk::ListBox, subject: &Subject) {
         let button = |label: &str, open: fn(&Rc<Details>)| {
             let button = gtk::Button::with_label(label);
@@ -678,29 +676,9 @@ impl Details {
             button
         };
         match &subject.action {
-            ActionType::Keypress(keys) if subject.own => {
-                let change = button("", Details::record_keys);
-                change.set_child(Some(&keycaps(keys)));
-                change.set_tooltip_text(Some("Set Shortcut"));
-                list.append(&setting_row("Shortcut", &change));
-            }
             // A standard shortcut's name says its keys, and an app's doesn't.
-            ActionType::Keypress(keys) if !subject.apps.is_empty() => {
+            ActionType::Keypress(keys) if !subject.own && !subject.apps.is_empty() => {
                 list.append(&setting_row("Shortcut", &keycaps(keys)));
-            }
-            ActionType::Execute(command) if subject.own => {
-                let value = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-                let shown = gtk::Label::new(Some(&command_summary(command)));
-                shown.add_css_class("monospace");
-                shown.add_css_class("dim-label");
-                shown.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                shown.set_max_width_chars(20);
-                value.append(&shown);
-                value.append(&button("Edit Command\u{2026}", Details::edit_command));
-                list.append(&setting_row("Command", &value));
-            }
-            ActionType::Keyboard(_) if subject.own => {
-                list.append(&setting_row("Steps", &button("Edit Steps\u{2026}", Details::edit_steps)));
             }
             ActionType::Template(id) if gestos::action_templates::find(id).is_some() => {
                 list.append(&setting_row("Steps", &button("Customize Steps\u{2026}", Details::customize_template)));
@@ -709,28 +687,121 @@ impl Details {
         }
     }
 
+    /// What the action does, large, under its heading: a custom shortcut's keys, recorded by
+    /// clicking them, a command or the steps of an advanced action, written in place.
+    fn add_middle(self: &Rc<Self>, state_rc: &Rc<RefCell<AppState>>, subject: &Subject) {
+        if !subject.own {
+            return;
+        }
+        match &subject.action {
+            ActionType::Keypress(keys) => {
+                self.content.append(&part_heading("Shortcut", "Click to record a new shortcut"));
+                let id = subject.gesture.as_ref().map(|gesture| gesture.id.clone());
+                let in_use = shortcut_notice(state_rc, id);
+                let current = keys.clone();
+                let notice: Rc<dyn Fn(&str) -> Option<String>> =
+                    Rc::new(move |keys| if keys == current { None } else { in_use(keys) });
+                let details = Rc::downgrade(self);
+                let on_set: Rc<dyn Fn(String)> = Rc::new(move |keys| {
+                    if let Some(details) = details.upgrade() {
+                        details.change_and_show(|subject| subject.action = ActionType::Keypress(keys));
+                    }
+                });
+                let record_now = self.record_now.replace(false);
+                self.content.append(&crate::ui::shortcut_recorder::keys_area(keys, notice, on_set, record_now));
+            }
+            ActionType::Execute(command) => {
+                self.content.append(&part_heading("Command", "Runs in the shell when you draw the gesture"));
+                let details = Rc::downgrade(self);
+                let changed: Rc<dyn Fn(ShellCommand)> = Rc::new(move |command| {
+                    if let Some(details) = details.upgrade() {
+                        details.write(ActionType::Execute(command));
+                    }
+                });
+                self.content.append(&crate::ui::command_editor::command_field(&self.window, command, changed));
+            }
+            ActionType::Keyboard(steps) => {
+                self.content.append(&part_heading("Steps", "Gestos does them in order"));
+                let details = Rc::downgrade(self);
+                // Only steps that are filled in are kept, as they're written.
+                let changed: Rc<dyn Fn(&[KeyStep])> = Rc::new(move |steps| {
+                    if let Some(details) = details.upgrade() {
+                        details.write(ActionType::Keyboard(parse_steps(&format_steps(steps))));
+                    }
+                });
+                let editor = StepsEditor::new(&self.window, state_rc, &format_steps(steps), changed);
+                editor.hide_intro();
+                let scrolled = gtk::ScrolledWindow::new();
+                scrolled.set_hscrollbar_policy(gtk::PolicyType::Never);
+                scrolled.set_min_content_height(280);
+                scrolled.set_max_content_height(420);
+                scrolled.set_propagate_natural_height(true);
+                scrolled.set_child(Some(&editor.widget));
+                self.content.append(&scrolled);
+                *self.steps_editor.borrow_mut() = Some(editor);
+            }
+            _ => {}
+        }
+    }
+
+    /// Delete, for an action the user made, once it's kept.
     fn add_buttons(self: &Rc<Self>, subject: &Subject) {
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        buttons.set_halign(gtk::Align::Center);
-        let add = |label: &str, run: fn(&Rc<Details>)| {
-            let button = gtk::Button::with_mnemonic(label);
-            let details = Rc::downgrade(self);
-            button.connect_clicked(move |_| {
-                if let Some(details) = details.upgrade() {
-                    run(&details);
-                }
-            });
-            buttons.append(&button);
-            button
+        if !subject.own {
+            return;
+        }
+        let label = match &subject.action {
+            ActionType::Keypress(_) => "D_elete Shortcut",
+            ActionType::Execute(_) => "D_elete Command",
+            _ => "D_elete Action",
         };
-        if subject.gesture.is_some() {
-            add("_Clear Gesture", Details::clear);
+        let delete = gtk::Button::with_mnemonic(label);
+        delete.add_css_class("destructive-action");
+        delete.set_halign(gtk::Align::Center);
+        let details = Rc::downgrade(self);
+        delete.connect_clicked(move |_| {
+            if let Some(details) = details.upgrade() {
+                details.delete();
+            }
+        });
+        if !self.kept.get() {
+            delete.set_visible(false);
+            self.until_kept.borrow_mut().push(delete.clone().upcast());
         }
-        if subject.own {
-            add("D_elete", Details::delete).add_css_class("destructive-action");
+        self.content.append(&delete);
+    }
+
+    /// Keeps a command or steps written in place, to save once the typing stops for a moment.
+    /// Steps that are all taken out aren't saved, as an advanced action needs one.
+    fn write(self: &Rc<Self>, action: ActionType) {
+        if matches!(&action, ActionType::Keyboard(steps) if steps.is_empty()) {
+            return;
         }
-        if buttons.first_child().is_some() {
-            self.content.append(&buttons);
+        *self.written.borrow_mut() = Some(action);
+        if let Some(waiting) = self.waiting.take() {
+            waiting.remove();
+        }
+        let details = Rc::downgrade(self);
+        let waiting = glib::timeout_add_local_once(WRITTEN_DELAY, move || {
+            if let Some(details) = details.upgrade() {
+                details.waiting.take();
+                details.save_written();
+            }
+        });
+        *self.waiting.borrow_mut() = Some(waiting);
+    }
+
+    /// Saves what's still being written. What the window shows isn't made again, as that's where
+    /// it's written.
+    fn save_written(self: &Rc<Self>) {
+        if let Some(waiting) = self.waiting.take() {
+            waiting.remove();
+        }
+        let Some(action) = self.written.take() else { return };
+        if self.subject.borrow().action == action {
+            return;
+        }
+        if self.change(|subject| subject.action = action) {
+            self.show_title();
         }
     }
 
@@ -742,9 +813,18 @@ impl Details {
         let old = self.subject.borrow().clone();
         let mut new = old.clone();
         make(&mut new);
+        // A new action of the user's is kept only once it does something.
+        if !self.kept.get() && new.missing().is_some() {
+            say(&self.problem, None);
+            *self.subject.borrow_mut() = new;
+            return true;
+        }
         match save(&state_rc, &old, &mut new) {
             Ok(()) => {
                 say(&self.problem, None);
+                if !self.kept.replace(true) {
+                    self.now_kept(&state_rc, &new);
+                }
                 let made = old.gesture.is_none().then(|| new.gesture.as_ref().map(|gesture| gesture.name.clone())).flatten();
                 let named = new.gesture.as_ref().map(|gesture| gesture.name.clone());
                 *self.subject.borrow_mut() = new;
@@ -797,6 +877,22 @@ impl Details {
         saved
     }
 
+    /// Once a new action of the user's is kept, what draws its gesture and Delete can be used, and
+    /// its category's page shows it, as Save used to.
+    fn now_kept(self: &Rc<Self>, state_rc: &Rc<RefCell<AppState>>, subject: &Subject) {
+        for widget in self.until_kept.take() {
+            widget.set_sensitive(true);
+            widget.set_tooltip_text(None);
+            widget.set_visible(true);
+        }
+        let (state_weak, own) = (Rc::downgrade(state_rc), subject.as_own());
+        glib::idle_add_local_once(move || {
+            if let Some(state_rc) = state_weak.upgrade() {
+                crate::ui::main_window::show_own_action(&state_rc, &own);
+            }
+        });
+    }
+
     fn change_and_show(self: &Rc<Self>, make: impl FnOnce(&mut Subject)) {
         self.save_name();
         if self.change(make) {
@@ -806,6 +902,7 @@ impl Details {
 
     fn draw(self: &Rc<Self>) {
         let Some(state_rc) = self.state.upgrade() else { return };
+        self.save_written();
         self.save_name();
         let subject = self.subject.borrow().clone();
         let details = Rc::downgrade(self);
@@ -815,45 +912,6 @@ impl Details {
             }
         });
         open_gesture_recorder(&self.window, &state_rc, subject.draw_for(), on_set, None);
-    }
-
-    fn record_keys(self: &Rc<Self>) {
-        let Some(state_rc) = self.state.upgrade() else { return };
-        let subject = self.subject.borrow().clone();
-        let recorded = gtk::Entry::new();
-        let id = subject.gesture.as_ref().map(|gesture| gesture.id.clone());
-        let details = Rc::downgrade(self);
-        let keys_set = recorded.clone();
-        let on_set: Rc<dyn Fn()> = Rc::new(move || {
-            let keys = keys_set.text().to_string();
-            if let (Some(details), false) = (details.upgrade(), keys.is_empty()) {
-                details.change_and_show(|subject| subject.action = ActionType::Keypress(keys));
-            }
-        });
-        open_shortcut_recorder(&self.window, &subject.title(), &recorded, Some(shortcut_notice(&state_rc, id)), on_set);
-    }
-
-    fn edit_command(self: &Rc<Self>) {
-        let ActionType::Execute(command) = self.subject.borrow().action.clone() else { return };
-        let details = Rc::downgrade(self);
-        let on_set: Rc<dyn Fn(ShellCommand)> = Rc::new(move |command| {
-            if let Some(details) = details.upgrade() {
-                details.change_and_show(|subject| subject.action = ActionType::Execute(command));
-            }
-        });
-        crate::ui::command_editor::open_command_editor(&self.window, &command, on_set);
-    }
-
-    fn edit_steps(self: &Rc<Self>) {
-        let Some(state_rc) = self.state.upgrade() else { return };
-        let steps = self.subject.borrow().detail();
-        let details = Rc::downgrade(self);
-        steps_window(&state_rc, &self.window, "Edit Steps", None, &steps, None, "_Set", move |steps| {
-            if let Some(details) = details.upgrade() {
-                details.change_and_show(|subject| subject.action = ActionType::Keyboard(steps));
-            }
-            Ok(())
-        });
     }
 
     /// Renames one of the user's wheels as its name is typed, and shows its new name. An empty name
@@ -910,6 +968,7 @@ impl Details {
     /// Deletes the gesture, which can be undone, and leaves the action, which can have another.
     fn clear(self: &Rc<Self>) {
         let Some(state_rc) = self.state.upgrade() else { return };
+        self.save_written();
         self.save_name();
         let subject = self.subject.borrow().clone();
         let Some(gesture) = subject.gesture.as_ref() else { return };
@@ -925,6 +984,11 @@ impl Details {
     /// Deletes an action the user made, and its gesture, which can be undone.
     fn delete(self: &Rc<Self>) {
         let Some(state_rc) = self.state.upgrade() else { return };
+        // Nothing still being written is saved after it's gone.
+        if let Some(waiting) = self.waiting.take() {
+            waiting.remove();
+        }
+        self.written.take();
         let subject = self.subject.borrow().clone();
         own_actions::replace(&mut state_rc.borrow_mut().config.own_actions, Some(&subject.as_own()), None);
         match &subject.gesture {
@@ -1117,145 +1181,26 @@ fn scrolled(content: &gtk::Box) -> gtk::ScrolledWindow {
     scrolled
 }
 
-/// Asks for a new shortcut, command or advanced action: its name, and what it does. Saved, it's in
-/// its list, where its gesture can be drawn.
+/// Opens the details of a new shortcut, command or advanced action, where its keys, command or
+/// steps are filled in, and its name and gesture too. It's kept once it does something.
 fn new_action(state_rc: &Rc<RefCell<AppState>>, option: EditorActionOption, apps: &[String]) {
-    let parent = dialog_parent(&state_rc.borrow());
-    let is_steps = matches!(option.action_type, ActionType::Keyboard(_));
-    let title = if is_steps { "New Advanced Action" } else { option.name.as_str() };
-    let (window, header, _) = window(&parent, title, if is_steps { STEPS_WIDTH } else { WIDTH });
-    let cancel = gtk::Button::with_mnemonic("_Cancel");
-    cancel.connect_clicked({
-        let window = window.clone();
-        move |_| window.destroy()
-    });
-    header.pack_start(&cancel);
-    let save_button = gtk::Button::with_mnemonic("_Save");
-    save_button.add_css_class("suggested-action");
-    save_button.set_sensitive(false);
-    header.pack_end(&save_button);
-
-    let content = content_box();
-    let list = boxed_list();
-    let name = gtk::Entry::new();
-    name.set_width_chars(26);
-    name.set_placeholder_text(Some(&option.name));
-    name.set_activates_default(true);
     // Named after what was searched for, as that's what it's for.
-    if let Some(searched) = name_from_search(&state_rc.borrow().search_entry.text(), &option.name) {
-        name.set_text(&searched);
-    }
-    list.append(&setting_row("Name", &name));
-    content.append(&list);
+    let name = name_from_search(&state_rc.borrow().search_entry.text(), &option.name).unwrap_or_default();
+    let action = option.action_type.clone();
+    let subject = Subject { option, action, name, apps: apps.to_vec(), gesture: None, own: true };
+    open_details(state_rc, subject, false);
+}
 
-    let action = Rc::new(RefCell::new(option.action_type.clone()));
-    let set: Rc<dyn Fn(ActionType)> = {
-        let (action, save_button, name, option) = (Rc::clone(&action), save_button.clone(), name.clone(), option.clone());
-        Rc::new(move |new| {
-            let filled = EditorActionOption { action_type: new.clone(), ..option.clone() };
-            save_button.set_sensitive(!own_actions::makes_own(&filled));
-            let subject = Subject {
-                option: option.clone(),
-                action: new.clone(),
-                name: String::new(),
-                apps: Vec::new(),
-                gesture: None,
-                own: true,
-            };
-            name.set_placeholder_text(Some(&subject.default_name()));
-            *action.borrow_mut() = new;
-        })
-    };
-    let mut steps_editor = None;
-    match &option.action_type {
-        ActionType::Keypress(_) => {
-            let button = gtk::Button::with_label("Set Shortcut\u{2026}");
-            list.append(&setting_row("Shortcut", &button));
-            let (window, state_weak, set, name) = (window.clone(), Rc::downgrade(state_rc), Rc::clone(&set), name.clone());
-            button.connect_clicked(move |button| {
-                let Some(state_rc) = state_weak.upgrade() else { return };
-                let recorded = gtk::Entry::new();
-                let (keys_set, set, button) = (recorded.clone(), Rc::clone(&set), button.clone());
-                let on_set: Rc<dyn Fn()> = Rc::new(move || {
-                    let keys = keys_set.text().to_string();
-                    if !keys.is_empty() {
-                        button.set_child(Some(&keycaps(&keys)));
-                        button.set_tooltip_text(Some("Set Shortcut"));
-                        set(ActionType::Keypress(keys));
-                    }
-                });
-                open_shortcut_recorder(&window, &name.text(), &recorded, Some(shortcut_notice(&state_rc, None)), on_set);
-            });
-        }
-        ActionType::Execute(_) => {
-            let value = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            let shown = gtk::Label::new(Some("None"));
-            shown.add_css_class("dim-label");
-            shown.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            shown.set_max_width_chars(20);
-            value.append(&shown);
-            let button = gtk::Button::with_label("Edit Command\u{2026}");
-            value.append(&button);
-            list.append(&setting_row("Command", &value));
-            let (window, set, action) = (window.clone(), Rc::clone(&set), Rc::clone(&action));
-            button.connect_clicked(move |_| {
-                let ActionType::Execute(command) = action.borrow().clone() else { return };
-                let (set, shown) = (Rc::clone(&set), shown.clone());
-                let on_set: Rc<dyn Fn(ShellCommand)> = Rc::new(move |command| {
-                    shown.set_text(&command_summary(&command));
-                    shown.add_css_class("monospace");
-                    set(ActionType::Execute(command));
-                });
-                crate::ui::command_editor::open_command_editor(&window, &command, on_set);
-            });
-        }
-        _ => {
-            let set = Rc::clone(&set);
-            // Only steps that are filled in are kept, as they're written.
-            let changed: Rc<dyn Fn(&[KeyStep])> =
-                Rc::new(move |steps| set(ActionType::Keyboard(parse_steps(&format_steps(steps)))));
-            let editor = StepsEditor::new(&window, state_rc, "", changed);
-            content.append(&editor.widget);
-            steps_editor = Some(editor);
-        }
-    }
-    let problem = problem_label();
-    content.append(&problem);
-
-    let (state_weak, apps) = (Rc::downgrade(state_rc), apps.to_vec());
-    save_button.connect_clicked({
-        let (window, name) = (window.clone(), name.clone());
-        move |_| {
-            // This closure keeps the editor for as long as the window has its button.
-            let _ = &steps_editor;
-            let Some(state_rc) = state_weak.upgrade() else { return };
-            let own = OwnAction {
-                action: action.borrow().to_string(),
-                name: name.text().trim().to_string(),
-                apps: apps.clone(),
-            };
-            let saved = {
-                let mut state = state_rc.borrow_mut();
-                let before = state.config.own_actions.clone();
-                own_actions::replace(&mut state.config.own_actions, None, Some(own.clone()));
-                state.config.save_to_file().inspect_err(|_| state.config.own_actions = before)
-            };
-            if let Err(e) = saved {
-                say(&problem, Some(&format!("Couldn't save the action: {e}")));
-                return;
-            }
-            window.destroy();
-            crate::ui::main_window::show_own_action(&state_rc, &own);
-        }
-    });
-    if is_steps {
-        window.set_default_size(STEPS_WIDTH, STEPS_HEIGHT);
-        window.set_child(Some(&scrolled(&content)));
-    } else {
-        window.set_resizable(false);
-        window.set_child(Some(&content));
-    }
-    window.set_default_widget(Some(&save_button));
-    window.present();
-    name.grab_focus();
+/// The heading over what an action does, with what to do there at its end.
+fn part_heading(name: &str, hint: &str) -> gtk::Box {
+    let heading = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let label = gtk::Label::new(Some(name));
+    label.add_css_class("heading");
+    heading.append(&label);
+    let hint = gtk::Label::new(Some(hint));
+    hint.add_css_class("dim-label");
+    hint.set_hexpand(true);
+    hint.set_xalign(1.0);
+    heading.append(&hint);
+    heading
 }

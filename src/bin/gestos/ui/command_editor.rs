@@ -43,53 +43,9 @@ pub fn open_command_editor(parent: &gtk::Window, command: &ShellCommand, on_set:
     content.set_margin_bottom(24);
     dialog.set_child(Some(&content));
 
-    // Several lines, as a script has, so Enter starts a new line and Ctrl+Enter sets it. Tab
-    // moves on to the next control, as everywhere else, rather than being typed.
-    let view = gtk::TextView::new();
-    view.buffer().set_text(command);
-    view.add_css_class("monospace");
-    view.set_wrap_mode(gtk::WrapMode::WordChar);
-    view.set_accepts_tab(false);
-    view.set_top_margin(8);
-    view.set_bottom_margin(8);
-    view.set_left_margin(8);
-    view.set_right_margin(8);
-    view.update_property(&[gtk::accessible::Property::Label("Command")]);
-    highlight_shell(&view.buffer(), &dialog);
-    let scrolled = gtk::ScrolledWindow::new();
-    scrolled.set_child(Some(&view));
-    scrolled.set_has_frame(true);
-    scrolled.set_hscrollbar_policy(gtk::PolicyType::Never);
-    scrolled.set_min_content_height(160);
-    scrolled.set_max_content_height(400);
-    scrolled.set_propagate_natural_height(true);
-    // Made taller with the window, for a long script.
-    scrolled.set_vexpand(true);
-    // An example while it's empty, as a text field has.
-    let placeholder = gtk::Label::new(Some("e.g. firefox"));
-    placeholder.add_css_class("monospace");
-    placeholder.add_css_class("dim-label");
-    placeholder.set_halign(gtk::Align::Start);
-    placeholder.set_valign(gtk::Align::Start);
-    placeholder.set_margin_start(9);
-    placeholder.set_margin_top(9);
-    placeholder.set_can_target(false);
-    placeholder.set_visible(command.is_empty());
-    let field = gtk::Overlay::new();
-    field.set_child(Some(&scrolled));
-    field.add_overlay(&placeholder);
+    let (field, view, placeholder, variables, check, menu) = command_parts(&dialog, command);
     content.append(&field);
-
-    let (variables, check, menu) = crate::ui::variables_menu::variables_controls(
-        &view,
-        command.variables,
-        crate::ui::variables_menu::VariablesFor::Command,
-    );
-    variables.set_halign(gtk::Align::Start);
     content.append(&variables);
-    // The menu writes the variables as a shell reads them, which a script for another program,
-    // like #!/usr/bin/python3, doesn't.
-    menu.set_visible(command.is_shell());
 
     // Only once there's a command to run.
     set_btn.set_sensitive(!command.trim().is_empty());
@@ -124,6 +80,94 @@ pub fn open_command_editor(parent: &gtk::Window, command: &ShellCommand, on_set:
     dialog.set_default_widget(Some(&set_btn));
     dialog.present();
     view.grab_focus();
+}
+
+/// The box a command is written in, with an example while it's empty, and under it what gives it
+/// the variables. The menu of variables shows only for a shell's command.
+fn command_parts(
+    window: &gtk::Window,
+    command: &ShellCommand,
+) -> (gtk::Overlay, gtk::TextView, gtk::Label, gtk::Box, gtk::CheckButton, gtk::MenuButton) {
+    // Several lines, as a script has, so Enter starts a new line. Tab moves on to the next control,
+    // as everywhere else, rather than being typed.
+    let view = gtk::TextView::new();
+    view.buffer().set_text(command);
+    view.add_css_class("monospace");
+    view.set_wrap_mode(gtk::WrapMode::WordChar);
+    view.set_accepts_tab(false);
+    view.set_top_margin(8);
+    view.set_bottom_margin(8);
+    view.set_left_margin(8);
+    view.set_right_margin(8);
+    view.update_property(&[gtk::accessible::Property::Label("Command")]);
+    highlight_shell(&view.buffer(), window);
+    let scrolled = gtk::ScrolledWindow::new();
+    scrolled.set_child(Some(&view));
+    scrolled.set_has_frame(true);
+    scrolled.set_hscrollbar_policy(gtk::PolicyType::Never);
+    scrolled.set_min_content_height(160);
+    scrolled.set_max_content_height(400);
+    scrolled.set_propagate_natural_height(true);
+    // Made taller with the window, for a long script.
+    scrolled.set_vexpand(true);
+    // An example while it's empty, as a text field has.
+    let placeholder = gtk::Label::new(Some("e.g. firefox"));
+    placeholder.add_css_class("monospace");
+    placeholder.add_css_class("dim-label");
+    placeholder.set_halign(gtk::Align::Start);
+    placeholder.set_valign(gtk::Align::Start);
+    placeholder.set_margin_start(9);
+    placeholder.set_margin_top(9);
+    placeholder.set_can_target(false);
+    placeholder.set_visible(command.is_empty());
+    let field = gtk::Overlay::new();
+    field.set_child(Some(&scrolled));
+    field.add_overlay(&placeholder);
+
+    let (variables, check, menu) = crate::ui::variables_menu::variables_controls(
+        &view,
+        command.variables,
+        crate::ui::variables_menu::VariablesFor::Command,
+    );
+    variables.set_halign(gtk::Align::Start);
+    // The menu writes the variables as a shell reads them, which a script for another program,
+    // like #!/usr/bin/python3, doesn't.
+    menu.set_visible(command.is_shell());
+    (field, view, placeholder, variables, check, menu)
+}
+
+/// A command written in place, in the details of "Run Command in Shell", with what gives it the
+/// variables. `changed` is given the command each time it changes, unless it's empty.
+pub fn command_field(window: &gtk::Window, command: &ShellCommand, changed: Rc<dyn Fn(ShellCommand)>) -> gtk::Box {
+    let (field, view, placeholder, variables, check, menu) = command_parts(window, command);
+    let scrolled = field.child().and_downcast::<gtk::ScrolledWindow>();
+    if let Some(scrolled) = scrolled {
+        scrolled.set_min_content_height(140);
+        scrolled.set_max_content_height(240);
+    }
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.append(&field);
+    content.append(&variables);
+    let tell: Rc<dyn Fn()> = {
+        let (buffer, check) = (view.buffer(), check.clone());
+        Rc::new(move || {
+            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).trim().to_string();
+            if !text.is_empty() {
+                changed(ShellCommand { text, variables: check.is_active() });
+            }
+        })
+    };
+    view.buffer().connect_changed({
+        let tell = Rc::clone(&tell);
+        move |buffer| {
+            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+            placeholder.set_visible(buffer.char_count() == 0);
+            menu.set_visible(ShellCommand::from(text.as_str()).is_shell());
+            tell();
+        }
+    });
+    check.connect_toggled(move |_| tell());
+    content
 }
 
 /// The colors of a command's parts, for a light style and a dark one, from GNOME's palette. The
