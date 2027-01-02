@@ -202,10 +202,15 @@ impl Steps {
     }
 }
 
-/// Dots on the area a gesture is drawn in, as on graph paper.
-fn draw_dots(cr: &gtk::cairo::Context, width: f64, height: f64) {
+/// Dots on the area a gesture is drawn in, as on graph paper: light ones on a dark area, and dark
+/// ones on a light one.
+fn draw_dots(cr: &gtk::cairo::Context, width: f64, height: f64, dark: bool) {
     let gap = 22.0;
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.1);
+    if dark {
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.1);
+    } else {
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.12);
+    }
     let mut y = gap / 2.0;
     while y < height {
         let mut x = gap / 2.0;
@@ -298,6 +303,12 @@ pub fn open_gesture_recorder(
     dialog.set_decorated(false);
     dialog.set_title(Some("Draw Gesture"));
     dialog.add_css_class("draw-layer");
+    // Light or dark, as the rest of the app is. Dark, it's darker around the card, and its area is
+    // the deep blue of macOS's.
+    let dark = adw::StyleManager::default().is_dark();
+    if dark {
+        dialog.add_css_class("dark");
+    }
     crate::ui::components::close_with_keys(&dialog);
 
     let cancel_btn = gtk::Button::with_mnemonic("_Cancel");
@@ -387,7 +398,7 @@ pub fn open_gesture_recorder(
         let chosen = Rc::clone(&chosen);
         let is_recording = Rc::clone(&is_recording);
         canvas.set_draw_func(move |_, cr, width, height| {
-            draw_dots(cr, f64::from(width), f64::from(height));
+            draw_dots(cr, f64::from(width), f64::from(height), dark);
             let points = points.borrow();
             if is_recording.get() {
                 if has_drawing(&points) {
