@@ -372,8 +372,8 @@ final class GesturesWindowModel: ObservableObject {
         revision += 1
     }
 
-    /// Opens an action's details, where its gesture is drawn. A custom shortcut, a command or an
-    /// advanced action is made first, and its own row then opens its details.
+    /// Opens an action's details, where its gesture is drawn. A new custom shortcut, command or
+    /// advanced action is filled in there too, and kept once it does something.
     func create(from option: OptionShown) {
         var draft = Draft.new(option: option, query: onGesturesPage ? search : "")
         // "Other Folder" opens the folder chosen first.
@@ -383,7 +383,7 @@ final class GesturesWindowModel: ObservableObject {
         }
         // One of an app's shortcuts, or an action already made, has its keys, command or steps.
         if option.detail == nil, option.key == "keypress" || draft.usesEditor {
-            flow = .newAction(draft)
+            open(ActionDetails(newOwn: draft))
         } else if case .success(let existing?) = call(gestos_existing_gesture, draft, as: Shown?.self) {
             // An action has one gesture, as on Linux.
             edit(existing)
@@ -546,15 +546,12 @@ final class GesturesWindowModel: ObservableObject {
 enum Flow: Identifiable {
     /// An action's details, with its gesture.
     case details(ActionDetails)
-    /// A new shortcut, command or advanced action of the user's, as it's filled in.
-    case newAction(Draft)
     /// An action wheel just made, by its ID.
     case newWheel(String)
 
     var id: String {
         switch self {
         case .details: return "details"
-        case .newAction: return "newAction"
         case .newWheel: return "newWheel"
         }
     }
@@ -809,8 +806,6 @@ struct FlowSheet: View {
         switch flow {
         case .details(let details):
             DetailsSheet(details: details)
-        case .newAction(let draft):
-            NewActionSheet(draft: draft)
         case .newWheel(let id):
             DetailsSheet(details: ActionDetails(newWheel: id))
         }

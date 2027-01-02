@@ -401,6 +401,124 @@ struct ShortcutSheet: View {
     }
 }
 
+/// A custom shortcut's keys, large, in its details. Clicking them records new ones in place, as
+/// "Set Shortcut" does, and Escape stops. Keys that there's something to say about are set once the
+/// user has seen it, or others are typed.
+struct KeysArea: View {
+    let keys: String
+    @Binding var recording: Bool
+    var notice: ((String) -> String?)? = nil
+    let set: (String) -> Void
+
+    @State private var monitor: Any?
+    @State private var unknown = false
+    /// The keys typed that there's something to say about, and what.
+    @State private var typed: (keys: String, notice: String)?
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Button { recording.toggle() } label: {
+                VStack(spacing: 10) {
+                    if recording {
+                        if let typed {
+                            Keycaps(keys: typed.keys, large: true)
+                        } else {
+                            Image(systemName: "keyboard").font(.system(size: 28)).foregroundStyle(Color.accentColor)
+                        }
+                        Text(unknown ? "Gestos doesn't know that key. Try another one." : "Press the new shortcut.")
+                            .foregroundStyle(.secondary)
+                    } else if keys.isEmpty {
+                        Image(systemName: "keyboard").font(.system(size: 28)).foregroundStyle(Color.accentColor)
+                        Text("Click to record the shortcut")
+                    } else {
+                        Keycaps(keys: keys, large: true)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity)
+                .frame(height: 140)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: 10)
+                    if recording {
+                        shape.fill(Color.accentColor.opacity(0.08))
+                        shape.strokeBorder(Color.accentColor, lineWidth: 2)
+                    } else if keys.isEmpty {
+                        shape.strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    } else {
+                        shape.fill(Color(nsColor: .controlBackgroundColor))
+                        shape.strokeBorder(Color(nsColor: .separatorColor))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(spoken))
+            if recording, let typed {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(typed.notice)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Set") {
+                        let keys = typed.keys
+                        recording = false
+                        set(keys)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .onChange(of: recording) { _, on in
+            if on { start() } else { stop() }
+        }
+        .onAppear {
+            if recording { start() }
+        }
+        .onDisappear(perform: stop)
+    }
+
+    /// What VoiceOver says for the keys.
+    private var spoken: String {
+        keys.isEmpty ? "Record the shortcut" : "Shortcut \(shortcutLabel(keys)). Record a new one"
+    }
+
+    private func start() {
+        guard monitor == nil else { return }
+        typed = nil
+        unknown = false
+        // So typing the tiling shortcut here doesn't switch tiling.
+        gestos_pause_shortcut(true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 {
+                recording = false
+                return nil
+            }
+            let flags = UInt64(event.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue)
+            if let pressed = taken(gestos_shortcut_text(event.keyCode, flags)) {
+                unknown = false
+                if let said = notice?(pressed) {
+                    typed = (pressed, said)
+                } else {
+                    recording = false
+                    set(pressed)
+                }
+            } else {
+                unknown = true
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            gestos_pause_shortcut(false)
+        }
+        monitor = nil
+        typed = nil
+        unknown = false
+    }
+}
+
 /// "Edit Command": the command, with room for it, whether it's given the variables, and a menu
 /// of them, as the Linux app's command window.
 struct CommandSheet: View {

@@ -122,6 +122,8 @@ enum Steps {
 
 struct StepsEditor: View {
     @Binding var text: String
+    /// Whether it starts by saying what the steps are, which a heading over it may say instead.
+    var intro = true
     @State private var recording: Int?
     /// The command step whose command is being written, -1 for a new one, which is only added once
     /// it has a command, as on Linux.
@@ -147,8 +149,10 @@ struct StepsEditor: View {
         // The sheets hang on this stack: on the list of steps, they'd hang on each step, and with
         // none there'd be none to open.
         VStack(alignment: .leading, spacing: 8) {
-            Text("When you draw the gesture, Gestos does this in order:")
-                .foregroundStyle(.secondary)
+            if intro {
+                Text("When you draw the gesture, Gestos does this in order:")
+                    .foregroundStyle(.secondary)
+            }
             Boxed {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     row(step, at: index, in: steps)
@@ -177,18 +181,6 @@ struct StepsEditor: View {
         }
         .onAppear {
             if case .success(let found) = answer(gestos_step_actions(), as: [WheelActionGroup].self) { actions = found }
-        }
-        .sheet(isPresented: Binding(get: { choosingAction != nil }, set: { if !$0 { choosingAction = nil } })) {
-            StepActionSheet(groups: actions) { action in
-                if let index = choosingAction {
-                    change(Steps.read(text)) { steps in
-                        if steps.indices.contains(index) { steps[index] = .action(action.action) } else { steps.append(.action(action.action)) }
-                    }
-                }
-                choosingAction = nil
-            } cancel: {
-                choosingAction = nil
-            }
         }
         .sheet(isPresented: Binding(get: { pickingApp != nil }, set: { if !$0 { pickingApp = nil } })) {
             AppPickerSheet { app in
@@ -307,8 +299,8 @@ struct StepsEditor: View {
         }
     }
 
-    /// Every kind of step, in one menu where the next step goes. Those with "…" open a window, and
-    /// are added once they're set.
+    /// Every kind of step, in one menu where the next step goes. Those with "…" open a window, or
+    /// for a Gestos action a popover, and are added once they're set.
     private func addMenu(_ steps: [Step]) -> some View {
         Menu {
             Section("Common") {
@@ -339,6 +331,31 @@ struct StepsEditor: View {
         .menuIndicator(.hidden)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        // A new step's action is chosen beside "Add Step…", as a wheel's slot is.
+        .popover(isPresented: choosing(-1), arrowEdge: .bottom) { actionChooser }
+    }
+
+    /// Whether the popover that chooses the Gestos action of a step, or of a new one at -1, is open.
+    private func choosing(_ index: Int) -> Binding<Bool> {
+        Binding(get: { choosingAction == index }, set: { open in
+            if open {
+                choosingAction = index
+            } else if choosingAction == index {
+                choosingAction = nil
+            }
+        })
+    }
+
+    /// Chooses the Gestos action of the step whose popover is open, or adds a step that does it.
+    private var actionChooser: some View {
+        StepActionChooser(groups: actions) { action in
+            if let index = choosingAction {
+                change(Steps.read(text)) { steps in
+                    if steps.indices.contains(index) { steps[index] = .action(action.action) } else { steps.append(.action(action.action)) }
+                }
+            }
+            choosingAction = nil
+        }
     }
 
     private func addItem(_ name: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -409,6 +426,7 @@ struct StepsEditor: View {
             }
             .buttonStyle(StepValueStyle())
             .help("Choose Another Action")
+            .popover(isPresented: choosing(index), arrowEdge: .bottom) { actionChooser }
         case .show(let seconds):
             Stepper("\(seconds) s", value: Binding(get: { Int(seconds) }, set: { new in change(steps) { $0[index] = .show(UInt32(max(1, min(60, new)))) } }), in: 1...60)
         }
@@ -449,24 +467,18 @@ struct StepsEditor: View {
     }
 }
 
-/// Chooses the Gestos action a step does.
-private struct StepActionSheet: View {
+/// Chooses the Gestos action a step does, in a popover, as a wheel's slot chooses its action.
+private struct StepActionChooser: View {
     let groups: [WheelActionGroup]
     let pick: (WheelAction) -> Void
-    let cancel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Do a Gestos Action").font(.headline)
             ActionChooser(groups: groups, pick: pick) { EmptyView() }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel, action: cancel)
-                    .keyboardShortcut(.cancelAction)
-            }
         }
-        .padding(16)
-        .frame(width: 460, height: 600)
+        .padding(14)
+        .frame(width: 340, height: 440)
     }
 }
 
@@ -620,20 +632,22 @@ final class ScriptEditorFile: ObservableObject {
 /// Keys as keycaps, like ⌘ L, or a dimmed "None" before any are recorded, as on Linux.
 struct Keycaps: View {
     let keys: String
+    /// Large, as a custom shortcut's details show its keys.
+    var large = false
 
     var body: some View {
         let parts = keys.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        HStack(spacing: 4) {
+        HStack(spacing: large ? 8 : 4) {
             if parts.isEmpty {
                 Text("None").foregroundStyle(.tertiary)
             }
             ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                 Text(shortcutLabel(part))
-                    .font(.callout)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color(nsColor: .quaternaryLabelColor).opacity(0.4), in: RoundedRectangle(cornerRadius: 5))
-                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+                    .font(large ? .title2 : .callout)
+                    .padding(.horizontal, large ? 12 : 6)
+                    .padding(.vertical, large ? 6 : 2)
+                    .background(Color(nsColor: .quaternaryLabelColor).opacity(0.4), in: RoundedRectangle(cornerRadius: large ? 8 : 5))
+                    .overlay(RoundedRectangle(cornerRadius: large ? 8 : 5).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
             }
         }
     }
@@ -649,13 +663,7 @@ struct AppPickerSheet: View {
     var body: some View {
         let shown = search.isEmpty ? apps : apps.filter { $0.1.localizedCaseInsensitiveContains(search) }
         VStack(spacing: 12) {
-            HStack {
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Spacer()
-                Text("Add App").font(.headline)
-                Spacer()
-                Button("Cancel") {}.hidden()
-            }
+            Text("Add App").font(.headline)
             TextField("Search", text: $search)
                 .textFieldStyle(.roundedBorder)
             ScrollView {
@@ -677,6 +685,11 @@ struct AppPickerSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
             }
         }
         .padding(12)
