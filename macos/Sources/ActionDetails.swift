@@ -1,6 +1,9 @@
-// The details of an action, which its row opens: its gesture, drawn by clicking it, its name, which
-// can be changed if the user made it, and its settings, if it has any. Every change is saved as it's
-// made. Drawing, recording keys and the other settings each have a window of their own over it.
+// The details of an action, which its row opens, all in one window, as an action wheel's are: its
+// name, if the user made it, and its gesture, small, in a box at the top, with what else it has to
+// set; then, for a wheel, a custom shortcut, a command or an advanced action, what it does, large
+// in the middle, changed in place; and at the bottom, Delete and Done. Every change is saved as
+// it's made. A new shortcut, command or advanced action opens the same window, and is kept once it
+// does something.
 
 import SwiftUI
 
@@ -14,6 +17,8 @@ struct ActionDetails {
     var template: String?
     /// Whether it opens a wheel just made, which isn't kept if it's closed as it was made.
     var isNewWheel = false
+    /// Whether it's a shortcut, command or advanced action of the user's that isn't kept yet.
+    var isNewOwn = false
 
     init(gesture: Shown) {
         draft = Draft.existing(gesture)
@@ -41,6 +46,15 @@ struct ActionDetails {
         isNewWheel = true
     }
 
+    /// For a new shortcut, command or advanced action of the user's, which is filled in here.
+    init(newOwn draft: Draft) {
+        self.draft = draft
+        own = true
+        wheel = nil
+        template = nil
+        isNewOwn = true
+    }
+
     /// Whether its gesture is all there is to change, so that it's drawn without the details.
     var onlyDraws: Bool {
         !own && wheel == nil && template == nil && draft.info?.worksHere != false
@@ -56,6 +70,8 @@ struct DetailsSheet: View {
     private let wheel: String?
     private let template: String?
     private let isNewWheel: Bool
+    /// Whether the action is kept: false for a new one of the user's, until it does something.
+    @State private var isKept: Bool
 
     @ObservedObject private var model = GesturesWindowModel.shared
     @State private var info: OptionInfo?
@@ -68,18 +84,19 @@ struct DetailsSheet: View {
     @State private var firstWheelName: String?
     /// The wheel's slot whose action is being chosen.
     @State private var picking: Int?
-    @State private var opened: Opened?
+    /// Whether new keys for a custom shortcut are being recorded.
+    @State private var recordingKeys = false
+    /// A command, or the steps of an advanced action, as they're written, saved a moment after.
+    @State private var commandText: String
+    @State private var commandVariables: Bool
+    @State private var stepsText: String
+    @StateObject private var inserter = VariableInserter()
+    @State private var customizing = false
     @State private var removingWheel = false
     @State private var problem: String?
     /// The gesture cleared here, which Undo doesn't bring back once another is drawn.
     @State private var cleared: String?
     @FocusState private var naming: Bool
-
-    /// The window open over it.
-    private enum Opened: String, Identifiable {
-        case keys, command, steps, template
-        var id: String { rawValue }
-    }
 
     init(details: ActionDetails) {
         _draft = State(initialValue: details.draft)
@@ -88,6 +105,25 @@ struct DetailsSheet: View {
         wheel = details.wheel
         template = details.template
         isNewWheel = details.isNewWheel
+        _isKept = State(initialValue: !details.isNewOwn)
+        _commandText = State(initialValue: details.draft.detail)
+        _commandVariables = State(initialValue: details.draft.variables)
+        _stepsText = State(initialValue: details.draft.detail)
+    }
+
+    /// What an action of the user's does, which is shown large in the middle.
+    private enum Kind {
+        case keys, command, steps
+    }
+
+    private var kind: Kind? {
+        guard own, wheel == nil else { return nil }
+        switch info?.detail {
+        case "keys": return .keys
+        case "command": return .command
+        case "steps": return .steps
+        default: return nil
+        }
     }
 
     private var hasGesture: Bool { draft.id != nil }
@@ -106,116 +142,51 @@ struct DetailsSheet: View {
     /// Whether its name can be changed. One that can't is only in the title.
     private var hasName: Bool { own || ownWheel != nil }
 
-    /// The keys to show in a row: the user's, which can be changed, or others the title doesn't say.
+    /// Keys that aren't the user's, which are only told in a row, when the title doesn't say them.
     private var shownKeys: String? {
-        guard let keys, !keys.isEmpty, own || !title.contains(shortcutLabel(keys)) else { return nil }
+        guard !own, let keys, !keys.isEmpty, !title.contains(shortcutLabel(keys)) else { return nil }
         return keys
     }
 
-    private var hasSettings: Bool {
-        shownKeys != nil || info?.detail == "command" || info?.detail == "steps" || template != nil
+    /// Why its gesture can't be drawn yet: a new action of the user's has to do something first.
+    private var notReadyToDraw: String? {
+        isKept ? nil : info?.missingInAction
     }
 
     var body: some View {
-        Group {
-            if wheel != nil {
-                wheelContent
-            } else {
-                actionContent
-            }
-        }
-        .padding(20)
-        .frame(width: wheel != nil ? 600 : 440)
-        // Escape closes it too, as every change is saved as it's made, but not a name being typed.
-        .interactiveDismissDisabled()
-        .onExitCommand {
-            draft = saved
-            wheelName = ownWheel?.name ?? ""
-            finish()
-        }
-        .onAppear {
-            refresh()
-            loadWheel()
-        }
-        .onChange(of: draft) { _, _ in refresh() }
-        .onChange(of: naming) { _, isNaming in
-            if !isNaming { saveName() }
-        }
-        .sheet(item: $opened) { window($0) }
-        .confirmationDialog("Delete the wheel \u{201c}\(ownWheel?.name ?? "")\u{201d}?", isPresented: $removingWheel) {
-            Button("Delete", role: .destructive, action: removeWheel)
-        } message: {
-            Text("Its gesture is deleted too. Slots of other wheels that open it become empty.")
-        }
-    }
-
-    /// The details of any action but a wheel.
-    private var actionContent: some View {
-        VStack(spacing: 16) {
-            Text(title).font(.headline).lineLimit(1).truncationMode(.middle)
-            gestureButton
-            if hasName || hasSettings || !draft.apps.isEmpty {
-                Boxed {
-                    if hasName { nameRow }
-                    if hasName && hasSettings { RowDivider() }
-                    settings
-                    if !draft.apps.isEmpty {
-                        if hasName || hasSettings { RowDivider() }
-                        SettingsRow(title: "Works in") {
-                            ForEach(draft.apps, id: \.self) { app in
-                                AppIcon(bundleID: app, size: 16)
-                                Text(appName(app)).foregroundStyle(.secondary).lineLimit(1)
-                            }
+        VStack(spacing: 14) {
+            Text(wheelPage?.title ?? title).font(.headline).lineLimit(1).truncationMode(.middle)
+            Boxed {
+                if hasName {
+                    nameRow
+                    RowDivider()
+                }
+                SettingsRow(title: "Gesture") { gestureControls }
+                if let keys = shownKeys {
+                    RowDivider()
+                    SettingsRow(title: "Shortcut") {
+                        Text(shortcutLabel(keys)).foregroundStyle(.secondary)
+                    }
+                }
+                if template != nil {
+                    RowDivider()
+                    SettingsRow(title: "Steps") {
+                        Button("Customize Steps…") { customizing = true }
+                    }
+                }
+                if !draft.apps.isEmpty {
+                    RowDivider()
+                    SettingsRow(title: "Works in") {
+                        ForEach(draft.apps, id: \.self) { app in
+                            AppIcon(bundleID: app, size: 16)
+                            Text(appName(app)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                 }
             }
+            middle
             if info?.worksHere == false {
                 Text("This action doesn't work on macOS.").foregroundStyle(.secondary)
-            }
-            if let problem {
-                Label(problem, systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 12) {
-                if hasGesture {
-                    Button("Clear Gesture", action: clear)
-                }
-                if own || ownWheel != nil {
-                    Button(ownWheel != nil ? "Delete Wheel" : "Delete", role: .destructive, action: delete)
-                }
-                Spacer()
-                Button("Done", action: done).keyboardShortcut(.defaultAction)
-            }
-        }
-    }
-
-    /// A wheel's details, all in one window, as the wheel opens: its name, if the user made it,
-    /// its gesture, and its slots around it, each of which chooses its action in a popover.
-    private var wheelContent: some View {
-        VStack(spacing: 14) {
-            Text(wheelPage?.title ?? title).font(.headline).lineLimit(1).truncationMode(.middle)
-            Boxed {
-                if ownWheel != nil {
-                    nameRow
-                    RowDivider()
-                }
-                SettingsRow(title: "Gesture") { wheelGesture }
-            }
-            HStack(alignment: .firstTextBaseline) {
-                Text("Actions").fontWeight(.semibold)
-                Spacer()
-                Text("Click a direction to choose its action").font(.callout).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 4)
-            if let wheelPage {
-                WheelEditor(wheel: wheelPage, picked: $picking) { slot in
-                    SlotChooser(wheel: wheelPage, slot: slot) { change in
-                        picking = nil
-                        changeWheel(change)
-                    }
-                }
             }
             if let problem {
                 Label(problem, systemImage: "exclamationmark.circle")
@@ -229,21 +200,134 @@ struct DetailsSheet: View {
                         .help("Make every slot do what Gestos has there")
                 } else if ownWheel != nil {
                     Button("Delete Wheel", role: .destructive, action: delete)
+                } else if own && isKept {
+                    Button(deleteLabel, role: .destructive, action: delete)
                 }
                 Spacer()
                 Button("Done", action: done).keyboardShortcut(.defaultAction)
             }
         }
+        .padding(20)
+        .frame(width: 600)
+        // Escape closes it too, as every change is saved as it's made, but not a name being typed.
+        .interactiveDismissDisabled()
+        .onExitCommand {
+            draft.name = saved.name
+            wheelName = ownWheel?.name ?? ""
+            commitPending()
+            finish()
+        }
+        .onAppear {
+            refresh()
+            loadWheel()
+            // A new custom shortcut starts by recording its keys.
+            if !isKept, kind == .keys, draft.detail.isEmpty { recordingKeys = true }
+        }
+        .onChange(of: draft) { _, _ in refresh() }
+        .onChange(of: naming) { _, isNaming in
+            if isNaming {
+                recordingKeys = false
+            } else {
+                saveName()
+            }
+        }
+        // What's written is saved once the typing stops for a moment.
+        .task(id: stepsText) {
+            guard (try? await Task.sleep(nanoseconds: 600_000_000)) != nil else { return }
+            commitSteps()
+        }
+        .task(id: "\(commandVariables) \(commandText)") {
+            guard (try? await Task.sleep(nanoseconds: 600_000_000)) != nil else { return }
+            commitCommand()
+        }
+        .sheet(isPresented: $customizing) {
+            if let template {
+                TemplateSheet(id: template) { customizing = false }
+            }
+        }
+        .confirmationDialog("Delete the wheel \u{201c}\(ownWheel?.name ?? "")\u{201d}?", isPresented: $removingWheel) {
+            Button("Delete", role: .destructive, action: removeWheel)
+        } message: {
+            Text("Its gesture is deleted too. Slots of other wheels that open it become empty.")
+        }
     }
 
-    /// A wheel's gesture, small, which draws it when clicked, and the buttons that draw and clear it.
-    @ViewBuilder private var wheelGesture: some View {
+    private var deleteLabel: String {
+        switch kind {
+        case .keys: return "Delete Shortcut"
+        case .command: return "Delete Command"
+        default: return "Delete Action"
+        }
+    }
+
+    // MARK: What it shows
+
+    /// What the action does, large, under its heading: a wheel's slots, a shortcut's keys, a
+    /// command or the steps of an advanced action.
+    @ViewBuilder private var middle: some View {
+        if wheel != nil {
+            partHeading("Actions", hint: "Click a direction to choose its action")
+            if let wheelPage {
+                WheelEditor(wheel: wheelPage, picked: $picking) { slot in
+                    SlotChooser(wheel: wheelPage, slot: slot) { change in
+                        picking = nil
+                        changeWheel(change)
+                    }
+                }
+            }
+        } else {
+            switch kind {
+            case .keys:
+                partHeading("Shortcut", hint: recordingKeys ? "Press Escape to stop" : "Click to record a new shortcut")
+                KeysArea(keys: draft.detail, recording: $recordingKeys, notice: { keys in
+                    keys == draft.detail ? nil : shortcutInUse(keys, by: draft.id)
+                }) { keys in
+                    change { $0.detail = keys }
+                }
+            case .command:
+                partHeading("Command", hint: "Runs in the shell when you draw the gesture")
+                ScriptTextView(text: $commandText, monospaced: true, inserter: inserter)
+                    .frame(height: 140)
+                    .overlay(alignment: .topLeading) {
+                        if commandText.isEmpty {
+                            Text("e.g. open -a Notes").foregroundStyle(.tertiary).font(.body.monospaced())
+                                .padding(.horizontal, 9).padding(.vertical, 7).allowsHitTesting(false)
+                        }
+                    }
+                    .accessibilityLabel("Command")
+                VariablesControls(variables: $commandVariables, target: .command, inserter: inserter)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            case .steps:
+                partHeading("Steps", hint: "Gestos does them in order")
+                ScrollView {
+                    StepsEditor(text: $stepsText, intro: false)
+                        .padding(.bottom, 2)
+                }
+                .frame(height: 320)
+            case nil:
+                EmptyView()
+            }
+        }
+    }
+
+    private func partHeading(_ name: String, hint: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(name).fontWeight(.semibold)
+            Spacer()
+            Text(hint).font(.callout).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    /// The gesture, small, which draws it when clicked, and the buttons that draw and clear it.
+    @ViewBuilder private var gestureControls: some View {
         Button(action: draw) {
             Group {
                 if hasGesture {
                     DrawingThumbnail(points: draft.points, held: draft.held, apps: [])
                 } else {
-                    Image(systemName: "hand.draw").font(.system(size: 20)).foregroundStyle(Color.accentColor)
+                    Image(systemName: "hand.draw").font(.system(size: 20))
+                        .foregroundStyle(notReadyToDraw == nil ? Color.accentColor : Color.secondary)
                 }
             }
             .padding(6)
@@ -260,46 +344,17 @@ struct DetailsSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(notReadyToDraw != nil)
+        .help(notReadyToDraw ?? "")
         .accessibilityLabel(hasGesture ? "Draw the gesture again" : "Draw Gesture")
         VStack(alignment: .leading, spacing: 6) {
             Button(hasGesture ? "Draw Again…" : "Draw Gesture…", action: draw)
+                .disabled(notReadyToDraw != nil)
+                .help(notReadyToDraw ?? "")
             if hasGesture {
                 Button("Clear Gesture", action: clear)
             }
         }
-    }
-
-    // MARK: What it shows
-
-    /// The gesture, large, or room for one. Clicking it draws it.
-    private var gestureButton: some View {
-        Button(action: draw) {
-            VStack(spacing: 6) {
-                if hasGesture {
-                    DrawingThumbnail(points: draft.points, held: draft.held, apps: [])
-                        .frame(maxWidth: .infinity)
-                    Text("Click to draw again").font(.callout).foregroundStyle(.secondary)
-                } else {
-                    Image(systemName: "hand.draw").font(.system(size: 28)).foregroundStyle(Color.accentColor)
-                    Text("Click to draw a gesture")
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity)
-            .frame(height: 160)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 10)
-                if hasGesture {
-                    shape.fill(Color(nsColor: .controlBackgroundColor))
-                    shape.strokeBorder(Color(nsColor: .separatorColor))
-                } else {
-                    shape.strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(hasGesture ? "Draw the gesture again" : "Draw Gesture")
     }
 
     @ViewBuilder private var nameRow: some View {
@@ -319,81 +374,13 @@ struct DetailsSheet: View {
             .frame(maxWidth: 260)
     }
 
-    /// What the action has to set, each opened by a button, or only told, for keys that aren't the
-    /// user's.
-    @ViewBuilder private var settings: some View {
-        if let keys = shownKeys {
-            SettingsRow(title: "Shortcut") {
-                if own {
-                    Button(shortcutLabel(keys)) { opened = .keys }.help("Set Shortcut")
-                } else {
-                    Text(shortcutLabel(keys)).foregroundStyle(.secondary)
-                }
-            }
-        }
-        if info?.detail == "command" {
-            SettingsRow(title: "Command") {
-                Text(draft.detail)
-                    .font(.body.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Button("Edit Command…") { opened = .command }
-            }
-        }
-        if info?.detail == "steps" {
-            SettingsRow(title: "Steps") {
-                Button("Edit Steps…") { opened = .steps }
-            }
-        }
-        if template != nil {
-            SettingsRow(title: "Steps") {
-                Button("Customize Steps…") { opened = .template }
-            }
-        }
-    }
-
     private func draw() {
+        recordingKeys = false
+        commitPending()
         DrawLayer.open(name: title, draft: draft) { drawing in
             change {
                 $0.points = drawing.points
                 $0.held = drawing.held
-            }
-        }
-    }
-
-    @ViewBuilder private func window(_ which: Opened) -> some View {
-        let close = { opened = nil }
-        switch which {
-        case .keys:
-            ShortcutSheet(title: title, keys: draft.detail, notice: { keys in
-                keys == draft.detail ? nil : shortcutInUse(keys, by: draft.id)
-            }) { keys in
-                close()
-                change { $0.detail = keys }
-            } cancel: {
-                close()
-            }
-        case .command:
-            CommandSheet(command: draft.detail, variables: draft.variables) { command, variables in
-                close()
-                change {
-                    $0.detail = command
-                    $0.variables = variables
-                }
-            } cancel: {
-                close()
-            }
-        case .steps:
-            StepsSheet(steps: draft.detail) { steps in
-                close()
-                change { $0.detail = steps }
-            } cancel: {
-                close()
-            }
-        case .template:
-            if let template {
-                TemplateSheet(id: template, close: close)
             }
         }
     }
@@ -428,6 +415,34 @@ struct DetailsSheet: View {
         }
     }
 
+    /// Saves the steps written, if they changed and there's at least one.
+    private func commitSteps() {
+        guard kind == .steps else { return }
+        let steps = Steps.read(stepsText)
+        guard !steps.isEmpty, steps != Steps.read(draft.detail) else { return }
+        let written = stepsText
+        change { $0.detail = written }
+    }
+
+    /// Saves the command written, if it changed and isn't empty.
+    private func commitCommand() {
+        guard kind == .command else { return }
+        guard !commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              commandText != draft.detail || commandVariables != draft.variables else { return }
+        let command = commandText
+        let variables = commandVariables
+        change {
+            $0.detail = command
+            $0.variables = variables
+        }
+    }
+
+    /// Saves what's still being written, before the window closes or the gesture is drawn.
+    private func commitPending() {
+        commitSteps()
+        commitCommand()
+    }
+
     /// Changes what isn't its name, and saves it. If it can't be saved, only the name typed stays.
     private func change(_ make: (inout Draft) -> Void) {
         make(&draft)
@@ -438,15 +453,30 @@ struct DetailsSheet: View {
         }
     }
 
-    /// Saves what changed: the gesture, or the action itself, while it has none. Whether it could.
+    /// Saves what changed: the gesture, or the action itself, while it has none. A new action of the
+    /// user's is only kept once it does something, and its category's page then shows it. Whether
+    /// it could.
     @discardableResult
     private func save() -> Bool {
         guard draft != saved else {
             problem = nil
             return true
         }
-        problem = draft.points.isEmpty ? model.keepOwn(OwnChange(old: own ? saved : nil, new: draft), then: show)
-            : keepGesture()
+        if !isKept, draft.points.isEmpty, draft.info?.missingInAction != nil {
+            problem = nil
+            return true
+        }
+        if draft.points.isEmpty {
+            let first = !isKept
+            let madeOnMainPage = draft.madeOnMainPage
+            problem = model.keepOwn(OwnChange(old: own && isKept ? saved : nil, new: draft), following: first, then: show)
+            if problem == nil, first {
+                isKept = true
+                if madeOnMainPage { model.search = "" }
+            }
+        } else {
+            problem = keepGesture()
+        }
         return problem == nil
     }
 
@@ -492,11 +522,14 @@ struct DetailsSheet: View {
     }
 
     private func done() {
+        recordingKeys = false
+        commitPending()
         if saveName() { finish() }
     }
 
     /// Closes it. A wheel just made is then selected in the list, or isn't kept if it was left as
-    /// it was made, with no actions, gesture or other name.
+    /// it was made, with no actions, gesture or other name. A new action of the user's that does
+    /// nothing yet isn't kept either, as it never was.
     private func finish() {
         if isNewWheel, let wheel {
             let page = WheelPage.find(wheel)
@@ -557,36 +590,5 @@ struct DetailsSheet: View {
         }
         model.changed()
         if problem == nil { model.flow = nil }
-    }
-}
-
-/// "Edit Steps": what an advanced action does.
-struct StepsSheet: View {
-    @State var steps: String
-    let set: (String) -> Void
-    let cancel: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text("Edit Steps").font(.headline).padding(.top, 16)
-            ScrollView {
-                Clamped {
-                    StepsEditor(text: $steps)
-                        .padding(.vertical, 18)
-                }
-            }
-            Divider()
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel, action: cancel)
-                    .keyboardShortcut(.cancelAction)
-                Button("Set") { set(steps) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(Steps.read(steps).isEmpty)
-            }
-            .padding()
-        }
-        .frame(width: 600)
-        .frame(minHeight: 360, idealHeight: 480)
     }
 }
