@@ -24,6 +24,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const WIDTH: i32 = 460;
+/// A wheel's details are wider, for the wheel drawn large.
+const WHEEL_WIDTH: i32 = 600;
+/// How large a wheel's gesture is drawn beside its buttons.
+const SMALL_DRAWING_WIDTH: i32 = 112;
+const SMALL_DRAWING_HEIGHT: i32 = 56;
 const STEPS_WIDTH: i32 = 600;
 /// Tall enough for a few steps, as the window doesn't grow as they're added.
 const STEPS_HEIGHT: i32 = 600;
@@ -341,15 +346,16 @@ fn draw_only(state_rc: &Rc<RefCell<AppState>>, subject: Subject) {
     open_gesture_recorder(&parent, state_rc, draw_for, on_set, on_clear);
 }
 
-fn open_details(state_rc: &Rc<RefCell<AppState>>, subject: Subject) {
+fn open_details(state_rc: &Rc<RefCell<AppState>>, subject: Subject) -> Rc<Details> {
     let parent = dialog_parent(&state_rc.borrow());
-    let (window, header, title) = window(&parent, &subject.title(), WIDTH);
+    let width = if matches!(subject.action, ActionType::OpenActionWheel(_)) { WHEEL_WIDTH } else { WIDTH };
+    let (window, header, title) = window(&parent, &subject.title(), width);
     window.set_resizable(false);
     let done = gtk::Button::with_mnemonic("_Done");
     done.add_css_class("suggested-action");
     header.pack_end(&done);
     let content = content_box();
-    content.set_size_request(WIDTH - 2 * MARGIN, -1);
+    content.set_size_request(width - 2 * MARGIN, -1);
     window.set_child(Some(&content));
     let name = gtk::Entry::new();
     name.set_width_chars(26);
@@ -401,6 +407,37 @@ fn open_details(state_rc: &Rc<RefCell<AppState>>, subject: Subject) {
     details.show();
     details.window.present();
     done.grab_focus();
+    details
+}
+
+/// Opens the details of a wheel just made, to choose its actions and draw its gesture. It isn't
+/// kept if it's closed as it was made, with no actions, gesture or other name.
+pub fn open_new_wheel(state_rc: &Rc<RefCell<AppState>>, id: &str) {
+    let wheel_action = ActionType::OpenActionWheel(id.to_string());
+    let option = state_rc.borrow().action_options.iter().find(|option| option.action_type == wheel_action).cloned();
+    let Some(option) = option else { return };
+    let first_name = state_rc.borrow().config.action_wheels.find(id).map(|wheel| wheel.name);
+    let name = option.name.clone();
+    let subject = Subject { option, action: wheel_action.clone(), name, apps: Vec::new(), gesture: None, own: false };
+    let details = open_details(state_rc, subject);
+    let (state_weak, id) = (Rc::downgrade(state_rc), id.to_string());
+    details.window.connect_destroy(move |_| {
+        let (state_weak, id, first_name, wheel_action) = (state_weak.clone(), id.clone(), first_name.clone(), wheel_action.clone());
+        glib::idle_add_local_once(move || {
+            let Some(state_rc) = state_weak.upgrade() else { return };
+            let (wheel, has_gesture) = {
+                let state = state_rc.borrow();
+                let has_gesture = state.config.gestures.iter().any(|gesture| {
+                    !gesture.is_deleted && gesture.actions.first() == Some(&wheel_action)
+                });
+                (state.config.action_wheels.find(&id), has_gesture)
+            };
+            let Some(wheel) = wheel else { return };
+            if !has_gesture && wheel.slots.iter().all(Option::is_none) && Some(&wheel.name) == first_name.as_ref() {
+                crate::ui::action_wheels::change(&state_rc, |wheels| wheels.remove_own(&id));
+            }
+        });
+    });
 }
 
 impl Details {
@@ -416,6 +453,10 @@ impl Details {
         }
         let subject = self.subject.borrow().clone();
         self.show_title();
+        if let ActionType::OpenActionWheel(id) = &subject.action {
+            self.show_wheel(&state_rc, &subject, id);
+            return;
+        }
         self.content.append(&self.gesture_button(&subject));
 
         let list = boxed_list();
@@ -439,6 +480,136 @@ impl Details {
         }
         self.content.append(&self.problem);
         self.add_buttons(&subject);
+    }
+
+    /// A wheel's details, all in one window, as the wheel opens: its name, if the user made it,
+    /// its gesture, and its slots around it, each of which chooses its action in a popover.
+    fn show_wheel(self: &Rc<Self>, state_rc: &Rc<RefCell<AppState>>, subject: &Subject, id: &str) {
+        let wheel = state_rc.borrow().config.action_wheels.find(id);
+        let Some(wheel) = wheel else { return };
+        let list = boxed_list();
+        if !wheel.built_in {
+            self.name.set_text(&wheel.name);
+            self.name.set_placeholder_text(None);
+            list.append(&setting_row("Name", &self.name));
+        }
+        list.append(&setting_row("Gesture", &self.wheel_gesture(subject)));
+        self.content.append(&list);
+
+        let heading = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let actions = gtk::Label::new(Some("Actions"));
+        actions.add_css_class("heading");
+        heading.append(&actions);
+        let hint = gtk::Label::new(Some("Click a direction to choose its action"));
+        hint.add_css_class("dim-label");
+        hint.set_hexpand(true);
+        hint.set_xalign(1.0);
+        heading.append(&hint);
+        self.content.append(&heading);
+
+        let changed: Rc<dyn Fn()> = {
+            let details = Rc::downgrade(self);
+            Rc::new(move || {
+                if let Some(details) = details.upgrade() {
+                    details.show();
+                }
+            })
+        };
+        self.content.append(&crate::ui::action_wheels::wheel_view(state_rc, &wheel, changed));
+
+        let status = state_rc.borrow().extension_status.clone();
+        if let Some(needs) = subject.needs(&status) {
+            self.content.append(&note(needs));
+        }
+        self.content.append(&self.problem);
+
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        buttons.set_halign(gtk::Align::Center);
+        if wheel.built_in {
+            let restore = gtk::Button::with_mnemonic("_Restore Wheel");
+            restore.set_tooltip_text(Some("Make every slot do what Gestos has there"));
+            restore.set_sensitive(state_rc.borrow().config.action_wheels.wheel_is_changed(id));
+            let (details, id) = (Rc::downgrade(self), id.to_string());
+            restore.connect_clicked(move |_| {
+                let Some(details) = details.upgrade() else { return };
+                let Some(state_rc) = details.state.upgrade() else { return };
+                if crate::ui::action_wheels::change(&state_rc, |wheels| wheels.restore_wheel(&id)) {
+                    details.show();
+                }
+            });
+            buttons.append(&restore);
+        } else {
+            let remove = gtk::Button::with_mnemonic("D_elete Wheel");
+            remove.add_css_class("destructive-action");
+            let (details, id, name) = (Rc::downgrade(self), id.to_string(), wheel.name.clone());
+            remove.connect_clicked(move |_| {
+                let Some(details) = details.upgrade() else { return };
+                let Some(state_rc) = details.state.upgrade() else { return };
+                let window = details.window.downgrade();
+                let removed: Rc<dyn Fn()> = Rc::new(move || {
+                    if let Some(window) = window.upgrade() {
+                        window.destroy();
+                    }
+                });
+                crate::ui::action_wheels::confirm_removal(&state_rc, &details.window, &id, &name, removed);
+            });
+            buttons.append(&remove);
+        }
+        self.content.append(&buttons);
+    }
+
+    /// A wheel's gesture, small, which draws it when clicked, and the buttons that draw and clear it.
+    fn wheel_gesture(self: &Rc<Self>, subject: &Subject) -> gtk::Box {
+        let value = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let drawn = gtk::Button::new();
+        drawn.set_size_request(SMALL_DRAWING_WIDTH, SMALL_DRAWING_HEIGHT);
+        let side = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        side.set_valign(gtk::Align::Center);
+        let add = |label: &str, run: fn(&Rc<Details>)| {
+            let button = gtk::Button::with_mnemonic(label);
+            let details = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(details) = details.upgrade() {
+                    run(&details);
+                }
+            });
+            side.append(&button);
+        };
+        match &subject.gesture {
+            Some(gesture) => {
+                let drawing = gtk::DrawingArea::new();
+                let points = gesture.points.clone();
+                drawing.set_draw_func(move |_, cr, width, height| {
+                    crate::ui::components::draw_gesture_path(cr, &points, width as f64, height as f64, None, true);
+                });
+                let overlay = gtk::Overlay::new();
+                overlay.set_child(Some(&drawing));
+                overlay.add_overlay(&drawing_corner(&ModifierKeys::new(gesture.modifiers)));
+                drawn.set_child(Some(&overlay));
+                drawn.add_css_class("gesture-drawn");
+                drawn.update_property(&[gtk::accessible::Property::Label("Draw the gesture again")]);
+                add("Draw _Again\u{2026}", Details::draw);
+                add("_Clear Gesture", Details::clear);
+            }
+            None => {
+                let icon = gtk::Image::from_icon_name("document-edit-symbolic");
+                icon.set_pixel_size(24);
+                icon.add_css_class("accent");
+                drawn.set_child(Some(&icon));
+                drawn.add_css_class("gesture-missing");
+                drawn.update_property(&[gtk::accessible::Property::Label("Draw a gesture")]);
+                add("_Draw Gesture\u{2026}", Details::draw);
+            }
+        }
+        let details = Rc::downgrade(self);
+        drawn.connect_clicked(move |_| {
+            if let Some(details) = details.upgrade() {
+                details.draw();
+            }
+        });
+        value.append(&drawn);
+        value.append(&side);
+        value
     }
 
     fn show_title(&self) {
@@ -531,9 +702,6 @@ impl Details {
             ActionType::Keyboard(_) if subject.own => {
                 list.append(&setting_row("Steps", &button("Edit Steps\u{2026}", Details::edit_steps)));
             }
-            ActionType::OpenActionWheel(_) => {
-                list.append(&setting_row("Slots", &button("Edit Wheel\u{2026}", Details::edit_wheel)));
-            }
             ActionType::Template(id) if gestos::action_templates::find(id).is_some() => {
                 list.append(&setting_row("Steps", &button("Customize Steps\u{2026}", Details::customize_template)));
             }
@@ -607,6 +775,13 @@ impl Details {
     /// Saves the name typed, and says whether it could. What the window shows isn't made again, as
     /// the button that was clicked would go with it.
     fn save_name(self: &Rc<Self>) -> bool {
+        let wheel = match &self.subject.borrow().action {
+            ActionType::OpenActionWheel(id) => Some(id.clone()),
+            _ => None,
+        };
+        if let Some(id) = wheel {
+            return self.save_wheel_name(&id);
+        }
         let typed = self.name.text().trim().to_string();
         let unchanged = {
             let subject = self.subject.borrow();
@@ -681,32 +856,34 @@ impl Details {
         });
     }
 
-    fn edit_wheel(self: &Rc<Self>) {
-        let Some(state_rc) = self.state.upgrade() else { return };
-        let ActionType::OpenActionWheel(id) = self.subject.borrow().action.clone() else { return };
-        let details = Rc::downgrade(self);
-        let wheel = id.clone();
-        let closed: Rc<dyn Fn()> = Rc::new(move || {
-            let Some((details, state_rc)) = details.upgrade().and_then(|details| Some((details.clone(), details.state.upgrade()?))) else {
-                return;
-            };
-            // It may have another name now, or be gone, with what these details are of.
-            let option = state_rc.borrow().action_options.iter().find(|option| {
-                option.action_type == ActionType::OpenActionWheel(wheel.clone())
-            }).cloned();
-            match option {
-                Some(option) => {
-                    {
-                        let mut subject = details.subject.borrow_mut();
-                        subject.name = option.name.clone();
-                        subject.option = option;
-                    }
-                    details.show_title();
-                }
-                None => details.window.destroy(),
-            }
-        });
-        crate::ui::action_wheels::open_wheel(&state_rc, &self.window, &id, false, Some(closed));
+    /// Renames one of the user's wheels as its name is typed, and shows its new name. An empty name
+    /// goes back to the one it has.
+    fn save_wheel_name(self: &Rc<Self>, id: &str) -> bool {
+        let Some(state_rc) = self.state.upgrade() else { return false };
+        let typed = self.name.text().trim().to_string();
+        let wheel = state_rc.borrow().config.action_wheels.find(id);
+        let Some(wheel) = wheel.filter(|wheel| !wheel.built_in) else { return true };
+        if typed.is_empty() {
+            self.name.set_text(&wheel.name);
+            return true;
+        }
+        if typed == wheel.name {
+            return true;
+        }
+        if !crate::ui::action_wheels::change(&state_rc, |wheels| wheels.rename_own(id, &typed)) {
+            self.name.set_text(&wheel.name);
+            return false;
+        }
+        // Its action has the new name, and so does the gesture that opens it, in the lists.
+        let action = ActionType::OpenActionWheel(id.to_string());
+        let option = state_rc.borrow().action_options.iter().find(|option| option.action_type == action).cloned();
+        if let Some(option) = option {
+            let mut subject = self.subject.borrow_mut();
+            subject.name = option.name.clone();
+            subject.option = option;
+        }
+        self.show_title();
+        true
     }
 
     fn customize_template(self: &Rc<Self>) {
